@@ -351,3 +351,18 @@ func TestParseDNSAnswersTXT(t *testing.T) {
 		t.Fatal("NXDOMAIN must error")
 	}
 }
+
+// Probes run concurrently: two 300ms probes must finish well under
+// the 600ms serial time (connect-speed fix).
+func TestResolveEffectiveRemoteDNSParallelProbe(t *testing.T) {
+	start := time.Now()
+	_, _, warning, err := ResolveEffectiveRemoteDNSWithWarning(
+		"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query", true,
+		func(string) error { time.Sleep(300 * time.Millisecond); return fmt.Errorf("timeout") })
+	if err != nil || warning == "" {
+		t.Fatalf("both-fail must warn not error: warning=%q err=%v", warning, err)
+	}
+	if elapsed := time.Since(start); elapsed > 550*time.Millisecond {
+		t.Fatalf("probes appear serial: %v", elapsed)
+	}
+}

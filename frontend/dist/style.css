@@ -1016,3 +1016,23 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 .groupCapsuleCount { font-size: 11px; opacity: .75; background: rgba(127,140,160,.22); border-radius: 999px; padding: 1px 7px; }
 
 .radioRow { display: flex; align-items: center; gap: 10px; padding: 8px 2px; cursor: pointer; }
+
+/* 主界面集中一屏（Liu）：900x600 及默认尺寸不上下滑动 */
+#page-dashboard { max-width: 760px; }
+#page-dashboard .homeHead { gap: 10px; margin-bottom: 0; }
+#page-dashboard .capsuleRow { margin-top: 8px; }
+#page-dashboard .infoCapsule { padding: 5px 14px; }
+#page-dashboard .catWrap { padding: 8px 0 4px; }
+#page-dashboard .catBtn { width: 156px; height: 156px; }
+#page-dashboard .chainSlot { min-height: 18px; margin: 0 0 6px; }
+#page-dashboard .trafficCard { padding: 8px 16px; }
+#page-dashboard .trafficCardRow { padding: 4px 2px; }
+#page-dashboard .homeBottomBar { margin-top: 10px; gap: 10px; }
+#page-dashboard .bottomCell { padding: 8px 8px; gap: 1px; }
+#page-dashboard .homeFoot { margin-top: 6px; min-height: 0; }
+@media (max-height: 700px) {
+  .content { padding-top: 10px; padding-bottom: 8px; }
+  #page-dashboard .catBtn { width: 132px; height: 132px; }
+  #page-dashboard .catWrap { padding: 4px 0 2px; }
+  #page-dashboard .bottomCellSub { display: none; }
+}

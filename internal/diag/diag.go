@@ -239,9 +239,18 @@ func ResolveEffectiveRemoteDNSWithWarning(primary, backup string, backupEnabled 
 	if verr := ValidateDoHURL(backup); verr != nil {
 		return "", false, "", fmt.Errorf("备用 DNS 地址不合法（%s）: %v，已启用备用 DNS，未连接", backup, verr)
 	}
-	if perr := probe(primary); perr == nil {
+	// Probe primary and backup concurrently: serial probing added up
+	// to 2x timeout to every connect when direct DoH is blocked.
+	type probeResult struct{ err error }
+	pch := make(chan probeResult, 1)
+	bch := make(chan probeResult, 1)
+	go func() { pch <- probeResult{probe(primary)} }()
+	go func() { bch <- probeResult{probe(backup)} }()
+	perr := (<-pch).err
+	berr := (<-bch).err
+	if perr == nil {
 		return primary, false, "", nil
-	} else if berr := probe(backup); berr == nil {
+	} else if berr == nil {
 		return backup, true, "", nil
 	} else {
 		return primary, false, fmt.Sprintf(

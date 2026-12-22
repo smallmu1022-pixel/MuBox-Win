@@ -547,8 +547,12 @@ if (typeof systemDarkQuery.addEventListener === "function") {
     if (rt().WindowToggleMaximise) rt().WindowToggleMaximise();
     setTimeout(syncMaximised, 120);
   };
-  // 关闭走后端 OnBeforeClose：点 X 进托盘不断连，托盘退出才真退出
-  $("winCloseBtn").onclick = () => { if (rt().WindowClose) rt().WindowClose(); };
+  // 红叉直达后端 HideToTray：点 X 隐藏进托盘不断连，托盘退出才真退出
+  // （不依赖 WindowClose 触发 OnBeforeClose，真机曾直接退出）
+  $("winCloseBtn").onclick = async () => {
+    try { if (window.go && window.go.main && window.go.main.App) await window.go.main.App.HideToTray(); return; } catch (e) {}
+    if (rt().WindowHide) rt().WindowHide();
+  };
   $("titlebar").ondblclick = (ev) => {
     if (ev.target.closest(".titlebarBtns")) return;
     $("winMaxBtn").click();

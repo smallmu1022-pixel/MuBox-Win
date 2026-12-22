@@ -28,7 +28,7 @@ func (a *App) GetAppInfo() appinfo.Info { return appinfo.Get() }
 const updateAPIURL = "https://api.github.com/repos/smallmu1022-pixel/MuBox-Win/releases/latest"
 
 // backupDNSProbeTimeout bounds each direct DoH probe before connect.
-const backupDNSProbeTimeout = 2500 * time.Millisecond
+const backupDNSProbeTimeout = 1200 * time.Millisecond
 
 // effectiveRemoteDNSLocked resolves the remote DoH for this
 // connection. With backup DNS enabled it validates the backup
@@ -50,7 +50,9 @@ func (a *App) effectiveRemoteDNSLocked() (string, error) {
 		return "", err
 	}
 	if warning != "" {
-		a.dnsNote = warning
+		// Direct-probe failure is not a connection failure (the DoH
+		// still runs through the proxy): log only, never surface as
+		// a scary failure line under a working connection (Liu).
 		a.logLocked(warning)
 	}
 	if switched {

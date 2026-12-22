@@ -136,6 +136,30 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	return true // prevent close: minimized to tray, connection untouched
 }
 
+// HideToTray is called directly by the self-drawn titlebar X
+// (frameless window): hide to tray, connection untouched. This
+// does not rely on OnBeforeClose firing for runtime.WindowClose,
+// which Liu's device showed exiting instead of hiding. Only the
+// tray 退出 (quitting) truly exits; if the user disabled
+// close-to-tray in settings, X quits as configured.
+func (a *App) HideToTray() {
+	a.mu.Lock()
+	quitting := a.quitting
+	closeToTray := a.settings.CloseToTray
+	a.mu.Unlock()
+	if a.ctx == nil {
+		return
+	}
+	if quitting || !closeToTray {
+		a.mu.Lock()
+		a.quitting = true
+		a.mu.Unlock()
+		runtime.Quit(a.ctx)
+		return
+	}
+	runtime.WindowHide(a.ctx)
+}
+
 func (a *App) shutdown(ctx context.Context) {
 	a.stopTrafficPoll()
 	_ = a.engine.Stop()
@@ -324,26 +348,58 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	// stay, exactly as the Android dialog promises).
 	serverIP := map[string]string{}
 	var frontNames []string
-	resolveNode := func(n *node.Node) {
+	for _, f := range fronts {
+		frontNames = append(frontNames, f.Name)
+	}
+	hitExit := a.fronts.Cached(exit.Server)
+	// Parallel pre-resolution (Liu: connect was slow). Only DNS-
+	// override nodes block connect (their IP goes into the config),
+	// and those resolve concurrently; plain pre-resolve just warms
+	// the cache in the background and never delays connecting.
+	type resolveJob struct {
+		n        *node.Node
+		serverIP string
+	}
+	var overrideJobs []resolveJob
+	seen := map[string]bool{}
+	collect := func(n *node.Node) {
+		if seen[n.Name] {
+			return
+		}
+		seen[n.Name] = true
 		preResolve, serverIPAddr, override := true, "1.1.1.1", false
 		if g, ok := a.groupByIDLocked(n.GroupID); ok {
 			preResolve, serverIPAddr, override = g.PreResolveEnabled(), g.PreResolveServerIP(), g.DNSOverrideEnabled()
 		}
-		if !preResolve && !override {
-			return
-		}
-		if ip, _, err := a.fronts.ResolveVia(serverIPAddr, n.Server); err == nil && override {
-			serverIP[n.Name] = ip
+		switch {
+		case override:
+			overrideJobs = append(overrideJobs, resolveJob{n, serverIPAddr})
+		case preResolve:
+			go func(server, host string) { _, _, _ = a.fronts.ResolveVia(server, host) }(serverIPAddr, n.Server)
 		}
 	}
 	for _, f := range fronts {
-		frontNames = append(frontNames, f.Name)
-		resolveNode(f)
+		collect(f)
 	}
-	hitExit := a.fronts.Cached(exit.Server)
-	resolveNode(exit)
+	collect(exit)
 	for _, e := range exits {
-		resolveNode(e.Node)
+		collect(e.Node)
+	}
+	if len(overrideJobs) > 0 {
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for _, job := range overrideJobs {
+			wg.Add(1)
+			go func(job resolveJob) {
+				defer wg.Done()
+				if ip, _, err := a.fronts.ResolveVia(job.serverIP, job.n.Server); err == nil {
+					mu.Lock()
+					serverIP[job.n.Name] = ip
+					mu.Unlock()
+				}
+			}(job)
+		}
+		wg.Wait()
 	}
 	exitOverride := false
 	if g, ok := a.groupByIDLocked(exit.GroupID); ok {
@@ -418,7 +474,9 @@ func (a *App) connectLocked() Status {
 	if a.engine.Running() {
 		return a.statusLocked("已连接")
 	}
+	connectStart := time.Now()
 	cfg, frontNames, err := a.buildConfigLocked()
+	a.logLocked(fmt.Sprintf("connect timing config_ms=%d", time.Since(connectStart).Milliseconds()))
 	if err != nil {
 		tray.SetConnected(false)
 		a.logLocked("connect config error: " + err.Error())
@@ -446,7 +504,7 @@ func (a *App) connectLocked() Status {
 	if a.activeMode == settings.ModeSmart {
 		modeName = "智能分流"
 	}
-	a.logLocked("connected mode=" + a.activeMode)
+	a.logLocked(fmt.Sprintf("connected mode=%s total_ms=%d", a.activeMode, time.Since(connectStart).Milliseconds()))
 	takeover := "TUN"
 	if a.settings.TakeoverMode == "proxy" {
 		takeover = "纯代理"
