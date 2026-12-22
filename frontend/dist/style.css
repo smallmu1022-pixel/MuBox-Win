@@ -1005,3 +1005,12 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 .secretWrap input { flex: 1; min-width: 0; }
 .eyeBtn { flex: 0 0 auto; }
 #manualEditFields .fieldRow[hidden] { display: none; }
+
+/* 横向分组胶囊（节点页） */
+.groupCapsuleBar { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: thin; }
+.groupCapsule { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border, rgba(255,255,255,.18)); background: var(--card, rgba(255,255,255,.06)); color: inherit; cursor: pointer; font-size: 13px; white-space: nowrap; transition: background .2s, border-color .2s; }
+.groupCapsule:hover { border-color: rgba(80,200,140,.55); }
+.groupCapsule.active { background: linear-gradient(135deg, rgba(46,160,110,.32), rgba(40,110,200,.28)); border-color: rgba(80,220,150,.75); font-weight: 600; }
+.groupCapsuleDot { width: 8px; height: 8px; border-radius: 50%; background: rgba(160,170,180,.55); flex: 0 0 auto; }
+.groupCapsule.active .groupCapsuleDot { background: #2ee06f; box-shadow: 0 0 8px rgba(46,224,111,.9); }
+.groupCapsuleCount { font-size: 11px; opacity: .75; background: rgba(127,140,160,.22); border-radius: 999px; padding: 1px 7px; }

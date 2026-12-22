@@ -16,6 +16,7 @@ let connectedSinceMs = 0;
 let wasConnected = false;
 let exitIpFetchToken = 0;
 const collapsedGroups = new Set();
+let selectedNodeGroup = "";
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
 function setMessage(text) { $("message").textContent = text || ""; }
@@ -852,30 +853,37 @@ function renderNodes() {
     byGroup.get(k).push(n);
   });
 
-  for (const name of order) {
-    const items = byGroup.get(name);
-    if (!items.length) continue;
-    const block = document.createElement("div");
-    block.className = "groupBlock" + (collapsedGroups.has(name) ? " collapsed" : "");
-    const head = document.createElement("button");
-    head.type = "button";
-    head.className = "groupHead";
-    const caret = document.createElement("span");
-    caret.className = "caret";
-    caret.textContent = "▼";
-    const title = document.createElement("span");
-    title.textContent = name;
-    const count = document.createElement("span");
-    count.className = "groupCount";
-    count.textContent = t("groupNodeCount", { n: items.length });
-    head.append(caret, title, count);
-    head.onclick = () => {
-      if (collapsedGroups.has(name)) collapsedGroups.delete(name);
-      else collapsedGroups.add(name);
-      block.classList.toggle("collapsed");
-    };
-    block.appendChild(head);
+  // 横向分组胶囊：可横向滚动，胶囊=分组名+节点数，选中高亮绿点；
+  // 点胶囊只显示该组节点（自建节点同为一胶囊）。搜索时跨组显示匹配。
+  const nonEmpty = order.filter((name) => byGroup.get(name).length > 0);
+  if (!nonEmpty.includes(selectedNodeGroup)) {
+    const selNode = nodes.find((n) => n.selected);
+    selectedNodeGroup = selNode && nonEmpty.includes(keyOf(selNode)) ? keyOf(selNode) : (nonEmpty[0] || "");
+  }
+  const capsuleBar = document.createElement("div");
+  capsuleBar.className = "groupCapsuleBar";
+  for (const name of nonEmpty) {
+    const cap = document.createElement("button");
+    cap.type = "button";
+    cap.className = "groupCapsule" + (name === selectedNodeGroup && !query ? " active" : "");
+    const dot = document.createElement("span");
+    dot.className = "groupCapsuleDot";
+    const label = document.createElement("span");
+    label.textContent = name;
+    const cnt = document.createElement("span");
+    cnt.className = "groupCapsuleCount";
+    cnt.textContent = String(byGroup.get(name).length);
+    cap.append(dot, label, cnt);
+    cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
+    capsuleBar.appendChild(cap);
+  }
+  if (nonEmpty.length) wrap.appendChild(capsuleBar);
 
+  const showGroups = query ? nonEmpty : nonEmpty.filter((name) => name === selectedNodeGroup);
+  for (const name of showGroups) {
+    const items = byGroup.get(name);
+    const block = document.createElement("div");
+    block.className = "groupBlock";
     const ul = document.createElement("ul");
     ul.className = "nodeList";
     for (const n of sortNodes(items)) {
@@ -2373,6 +2381,8 @@ $("importNodesFile").onchange = () => run(async () => {
   await refresh();
 });
 $("locateCurrentBtn").onclick = () => {
+  const selNode = nodes.find((n) => n.selected);
+  if (selNode) { selectedNodeGroup = selNode.groupName || selNode.source || t("selfBuilt"); $("nodeSearch").value = ""; renderNodes(); }
   const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
   if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
   else setMessage("未找到当前节点（可能被搜索过滤）");
