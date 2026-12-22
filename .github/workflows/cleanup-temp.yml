@@ -1,0 +1,81 @@
+name: cleanup-temp
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cleanup old runs artifacts and caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error
+          token=os.environ['GH_TOKEN']; repo=os.environ['REPO']; current=int(os.environ['CURRENT_RUN_ID'])
+          base=f'https://api.github.com/repos/{repo}'
+          def req(method,path):
+              r=urllib.request.Request(base+path,method=method,headers={'Authorization':f'Bearer {token}','Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+              try:
+                  with urllib.request.urlopen(r) as resp:
+                      body=resp.read().decode()
+                      return resp.status,(json.loads(body) if body else {})
+              except urllib.error.HTTPError as e:
+                  return e.code,e.read().decode()
+          def list_all(path,key):
+              out=[]; page=1
+              while True:
+                  sep='&' if '?' in path else '?'
+                  s,d=req('GET',f'{path}{sep}per_page=100&page={page}')
+                  assert s==200,(path,s,d)
+                  items=d.get(key,[]); out.extend(items)
+                  if len(items)<100: break
+                  page+=1
+              return out
+          runs=list_all('/actions/runs','workflow_runs')
+          keep=[r for r in runs if r.get('run_number')==33 and r.get('head_sha','').startswith('0271c09') and r.get('conclusion')=='success']
+          assert len(keep)==1,[(r.get('id'),r.get('run_number'),r.get('head_sha'),r.get('conclusion'),r.get('path')) for r in runs]
+          keep=keep[0]; keep_id=keep['id']
+          print('KEEP',keep_id,keep.get('name'),keep.get('path'),keep.get('head_sha'))
+          arts=list_all('/actions/artifacts','artifacts')
+          caches=list_all('/actions/caches','actions_caches')
+          result={'keep_run_id':keep_id,'keep_run_number':33,'keep_head':keep.get('head_sha'),'before_runs':len(runs),'before_artifacts':len(arts),'before_caches':len(caches),'deleted_runs':0,'deleted_artifacts':0,'deleted_caches':0,'artifact_bytes_freed':0,'cache_bytes_freed':0,'errors':[]}
+          for a in arts:
+              wr=(a.get('workflow_run') or {}).get('id')
+              if wr==keep_id: continue
+              s,d=req('DELETE',f"/actions/artifacts/{a['id']}")
+              print('artifact',a['id'],a.get('name'),a.get('size_in_bytes'),'run',wr,s)
+              if s in (204,404,410):
+                  result['deleted_artifacts']+=1; result['artifact_bytes_freed']+=a.get('size_in_bytes') or 0
+              else: result['errors'].append(f"artifact {a['id']} {s} {d}")
+          for c in caches:
+              s,d=req('DELETE',f"/actions/caches/{c['id']}")
+              print('cache',c['id'],c.get('key'),c.get('size_in_bytes'),s)
+              if s in (204,404):
+                  result['deleted_caches']+=1; result['cache_bytes_freed']+=c.get('size_in_bytes') or 0
+              else: result['errors'].append(f"cache {c['id']} {s} {d}")
+          for r in runs:
+              if r['id'] in (keep_id,current): continue
+              s,d=req('DELETE',f"/actions/runs/{r['id']}")
+              print('run',r['id'],r.get('name'),r.get('run_number'),r.get('conclusion'),s)
+              if s in (204,404): result['deleted_runs']+=1
+              else: result['errors'].append(f"run {r['id']} {s} {d}")
+          runs2=list_all('/actions/runs','workflow_runs')
+          arts2=list_all('/actions/artifacts','artifacts')
+          caches2=list_all('/actions/caches','actions_caches')
+          result['after_runs']=[{'id':r['id'],'name':r.get('name'),'run_number':r.get('run_number'),'head_sha':r.get('head_sha')} for r in runs2]
+          result['after_artifacts']=[{'id':a['id'],'name':a.get('name'),'size_in_bytes':a.get('size_in_bytes'),'run_id':(a.get('workflow_run') or {}).get('id')} for a in arts2]
+          result['after_caches']=len(caches2)
+          result['total_bytes_freed']=result['artifact_bytes_freed']+result['cache_bytes_freed']
+          print('CLEANUP_RESULT '+json.dumps(result,ensure_ascii=False))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('## Cleanup result\n\n```json\n'+json.dumps(result,indent=2,ensure_ascii=False)+'\n```\n')
+          assert not result['errors'],result['errors']
+          assert set(r['id'] for r in runs2)=={keep_id,current},result['after_runs']
+          assert all((a.get('workflow_run') or {}).get('id')==keep_id for a in arts2),result['after_artifacts']
+          assert len(caches2)==0
+          PY
