@@ -64,7 +64,7 @@ func TestSmartProcessAndRuleSetsGlobalExcludes(t *testing.T) {
 	s := string(raw)
 	for _, want := range []string{
 		`"process_name"`, "wechat.exe", "chrome.exe", `"exit-0"`,
-		"geosite-cn", "geoip-cn", "geoip-private", "geosite-geolocation-!cn",
+		"geosite-cn", "geoip-cn", "geosite-private", "geosite-geolocation-!cn",
 		"geosite-category-ads-all", `"update_interval": "24h"`,
 		`"protocol": "quic"`, `"server": "direct-dns"`,
 	} {

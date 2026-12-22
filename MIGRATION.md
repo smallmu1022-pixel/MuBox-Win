@@ -40,3 +40,10 @@ verification. Phase 1+2 ship as one combined preview.
       true front switching. Android's live detour re-switch has no
       exact Windows equivalent; urltest interrupt_exist_connections
       is off so existing connections are not cut on front switch.
+- [~] Preview-feedback round: UI rebuilt to Android MuBox layout
+      (drawer->sidebar, home cat button, chain line below cat),
+      one-tap through-proxy delay test + latency sort + fastest pick,
+      subscription group management (update/disable/edit/delete,
+      traffic/expiry from subscription-userinfo), NSIS installer
+      MuBox-Setup.exe (main package) + portable MuBox.exe, close-to-tray
+      (X hides to tray, connection stays; tray quit exits and restores)

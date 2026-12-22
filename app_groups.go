@@ -1,0 +1,631 @@
+package main
+
+// Subscription group management and through-proxy delay testing.
+//
+// Delay is measured through each node itself (a throwaway sing-box
+// instance with one outbound per node, probed via clash_api delay),
+// never by TCP-connecting to the node server: a node with wrong
+// credentials must measure as timeout/failure, not low latency.
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"mubox-win/internal/configgen"
+	"mubox-win/internal/core"
+	"mubox-win/internal/delay"
+	"mubox-win/internal/group"
+	"mubox-win/internal/node"
+)
+
+// GroupView is the credential-free group card shown in 配置管理.
+type GroupView struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	URL         string `json:"url"`
+	Enabled     bool   `json:"enabled"`
+	NodeCount   int    `json:"nodeCount"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	TrafficText string `json:"trafficText"`
+	ExpireText  string `json:"expireText"`
+}
+
+func (a *App) ensureManualLocked() {
+	for _, g := range a.groups {
+		if g.ID == group.ManualGroupID {
+			return
+		}
+	}
+	a.groups = append(a.groups, group.ManualGroup())
+}
+
+func (a *App) groupByIDLocked(id string) (group.Group, bool) {
+	for _, g := range a.groups {
+		if g.ID == id {
+			return g, true
+		}
+	}
+	return group.Group{}, false
+}
+
+func (a *App) nodeDisabledLocked(n *node.Node) bool {
+	g, ok := a.groupByIDLocked(n.GroupID)
+	return ok && !g.Enabled
+}
+
+func (a *App) nodeExistsLocked(id, groupID string) bool {
+	for _, n := range a.nodes {
+		if n.ID() == id && n.GroupID == groupID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) syncSubsLocked() {
+	a.subs = nil
+	for _, g := range a.groups {
+		if g.Kind == group.KindSubscription && g.URL != "" {
+			a.subs = append(a.subs, g.URL)
+		}
+	}
+}
+
+// ListGroups returns subscription/manual groups for 配置管理 and the
+// node page grouping.
+func (a *App) ListGroups() []GroupView {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	out := make([]GroupView, 0, len(a.groups))
+	for _, g := range a.groups {
+		count := 0
+		for _, n := range a.nodes {
+			if n.GroupID == g.ID {
+				count++
+			}
+		}
+		out = append(out, GroupView{
+			ID: g.ID, Name: g.Name, Kind: g.Kind, URL: g.URL,
+			Enabled: g.Enabled, NodeCount: count, UpdatedAt: g.UpdatedAt,
+			TrafficText: g.TrafficText(), ExpireText: g.ExpireText(),
+		})
+	}
+	return out
+}
+
+type fetchedSub struct {
+	nodes   []*node.Node
+	skipped int
+	errors  []string
+	info    group.UserInfo
+}
+
+func fetchSubscription(rawURL string) (*fetchedSub, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("订阅地址必须以 http:// 或 https:// 开头")
+	}
+	client := &http.Client{Timeout: 20 * time.Second}
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Panels key traffic/expiry headers and node format off the UA.
+	req.Header.Set("User-Agent", "MuBox-Win/0.2")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("订阅下载失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("订阅下载失败: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, fmt.Errorf("订阅读取失败: %w", err)
+	}
+	res := node.ParseImport(string(body))
+	return &fetchedSub{
+		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
+		info: group.ParseUserInfo(resp.Header.Get("subscription-userinfo")),
+	}, nil
+}
+
+// AddSubscription creates a subscription group (or updates the group
+// with the same URL) and imports its nodes into that group only.
+func (a *App) AddSubscription(name, rawURL string) ImportSummary {
+	rawURL = strings.TrimSpace(rawURL)
+	fetched, err := fetchSubscription(rawURL)
+	if err != nil {
+		return ImportSummary{Errors: []string{err.Error()}}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	var g *group.Group
+	for i := range a.groups {
+		if a.groups[i].Kind == group.KindSubscription && a.groups[i].URL == rawURL {
+			g = &a.groups[i]
+			break
+		}
+	}
+	created := false
+	if g == nil {
+		ng := group.Group{
+			ID: group.NewID(), Kind: group.KindSubscription,
+			URL: rawURL, Enabled: true,
+		}
+		a.groups = append(a.groups, ng)
+		g = &a.groups[len(a.groups)-1]
+		created = true
+	}
+	if strings.TrimSpace(name) != "" {
+		g.Name = strings.TrimSpace(name)
+	} else if g.Name == "" {
+		if u, uerr := url.Parse(rawURL); uerr == nil {
+			g.Name = u.Host
+		}
+	}
+	msg := a.replaceGroupNodesLocked(g, fetched)
+	a.saveNodesLocked()
+	verb := "订阅已更新"
+	if created {
+		verb = "订阅已添加"
+	}
+	if msg != "" {
+		verb += "；" + msg
+	}
+	return ImportSummary{
+		Added: len(fetched.nodes), Skipped: fetched.skipped,
+		Errors: fetched.errors, Total: len(a.nodes), Message: verb,
+	}
+}
+
+// UpdateSubscription re-downloads one subscription group, replacing
+// only its nodes. The selected node is preserved by name; if it
+// disappeared the selection is cleared with an explicit message.
+func (a *App) UpdateSubscription(id string) ImportSummary {
+	a.mu.Lock()
+	g, ok := a.groupByIDLocked(id)
+	a.mu.Unlock()
+	if !ok || g.Kind != group.KindSubscription {
+		return ImportSummary{Errors: []string{"订阅分组不存在"}}
+	}
+	fetched, err := fetchSubscription(g.URL)
+	if err != nil {
+		return ImportSummary{Errors: []string{err.Error()}}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.groups {
+		if a.groups[i].ID == id {
+			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
+			a.saveNodesLocked()
+			m := "订阅「" + a.groups[i].Name + "」已更新"
+			if msg != "" {
+				m += "；" + msg
+			}
+			return ImportSummary{
+				Added: len(fetched.nodes), Skipped: fetched.skipped,
+				Errors: fetched.errors, Total: len(a.nodes), Message: m,
+			}
+		}
+	}
+	return ImportSummary{Errors: []string{"订阅分组不存在"}}
+}
+
+// replaceGroupNodesLocked swaps a group's nodes for freshly fetched
+// ones, preserving the selected node by name. Returns a warning when
+// the previously selected node vanished.
+func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) string {
+	selectedName := ""
+	selectedInGroup := false
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		selectedName = a.nodes[a.selected].Name
+		selectedInGroup = a.nodes[a.selected].GroupID == g.ID
+	}
+	kept := a.nodes[:0]
+	for _, n := range a.nodes {
+		if n.GroupID != g.ID {
+			kept = append(kept, n)
+		}
+	}
+	a.nodes = kept
+	for _, n := range fetched.nodes {
+		n.GroupID = g.ID
+		n.Source = g.Name
+		if !a.nodeExistsLocked(n.ID(), g.ID) {
+			a.nodes = append(a.nodes, n)
+		}
+	}
+	g.UpdatedAt = time.Now().Unix()
+	g.Upload, g.Download = fetched.info.Upload, fetched.info.Download
+	g.Total, g.Expire = fetched.info.Total, fetched.info.Expire
+	// Restore selection by name (same group first, then anywhere).
+	a.selected = -1
+	for i, n := range a.nodes {
+		if n.Name == selectedName && n.GroupID == g.ID {
+			a.selected = i
+			break
+		}
+	}
+	if a.selected < 0 {
+		for i, n := range a.nodes {
+			if n.Name == selectedName {
+				a.selected = i
+				break
+			}
+		}
+	}
+	if a.selected < 0 && len(a.nodes) > 0 && !selectedInGroup {
+		a.selected = 0
+	}
+	if selectedInGroup && !group.PreserveSelection(selectedName, fetched.nodes) {
+		return "原选中节点「" + selectedName + "」已不在订阅中，请重新选择（不会静默直连）"
+	}
+	return ""
+}
+
+// EditSubscription renames a group and/or changes its URL (no fetch;
+// use 更新 to pull nodes from the new URL).
+func (a *App) EditSubscription(id, name, rawURL string) ImportSummary {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.groups {
+		if a.groups[i].ID == id && a.groups[i].Kind == group.KindSubscription {
+			if strings.TrimSpace(name) != "" {
+				a.groups[i].Name = strings.TrimSpace(name)
+			}
+			if strings.TrimSpace(rawURL) != "" {
+				a.groups[i].URL = strings.TrimSpace(rawURL)
+			}
+			a.saveNodesLocked()
+			return ImportSummary{Total: len(a.nodes), Message: "订阅已保存，点更新拉取节点"}
+		}
+	}
+	return ImportSummary{Errors: []string{"订阅分组不存在"}}
+}
+
+// SetGroupEnabled disables/enables a whole group. Disabled nodes
+// cannot be selected, tested or connected through.
+func (a *App) SetGroupEnabled(id string, enabled bool) Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.groups {
+		if a.groups[i].ID == id {
+			a.groups[i].Enabled = enabled
+			a.saveNodesLocked()
+			if enabled {
+				return a.statusLocked("分组「" + a.groups[i].Name + "」已启用")
+			}
+			return a.statusLocked("分组「" + a.groups[i].Name + "」已禁用，其节点不可选/不可测速")
+		}
+	}
+	return a.statusLocked("分组不存在")
+}
+
+// DeleteGroup removes a subscription group and its nodes. The manual
+// group cannot be deleted (delete its nodes one by one).
+func (a *App) DeleteGroup(id string) Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if id == group.ManualGroupID {
+		return a.statusLocked("自建节点分组不能删除，请在节点页逐个删除")
+	}
+	idx := -1
+	for i, g := range a.groups {
+		if g.ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return a.statusLocked("分组不存在")
+	}
+	name := a.groups[idx].Name
+	selectedName := ""
+	if a.selected >= 0 && a.selected < len(a.nodes) &&
+		a.nodes[a.selected].GroupID != id {
+		selectedName = a.nodes[a.selected].Name
+	}
+	kept := a.nodes[:0]
+	for _, n := range a.nodes {
+		if n.GroupID != id {
+			kept = append(kept, n)
+		}
+	}
+	a.nodes = kept
+	a.groups = append(a.groups[:idx], a.groups[idx+1:]...)
+	a.selected = -1
+	for i, n := range a.nodes {
+		if n.Name == selectedName {
+			a.selected = i
+			break
+		}
+	}
+	if a.selected < 0 && len(a.nodes) > 0 {
+		a.selected = 0
+	}
+	a.saveNodesLocked()
+	return a.statusLocked("已删除订阅分组「" + name + "」")
+}
+
+// ---------- selection by id / fastest ----------
+
+func (a *App) indexByIDLocked(id string) int {
+	for i, n := range a.nodes {
+		if n.ID() == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// SelectNodeByID selects the exit node by stable id.
+func (a *App) SelectNodeByID(id string) Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := a.indexByIDLocked(id)
+	if idx < 0 {
+		return a.statusLocked("节点不存在")
+	}
+	if a.nodeDisabledLocked(a.nodes[idx]) {
+		return a.statusLocked("该节点所属分组已禁用，请先启用分组")
+	}
+	a.selected = idx
+	a.saveNodesLocked()
+	return a.statusLocked("已选择 " + a.nodes[idx].Name)
+}
+
+// DeleteNodeByID removes one node by stable id.
+func (a *App) DeleteNodeByID(id string) Status {
+	a.mu.Lock()
+	idx := a.indexByIDLocked(id)
+	a.mu.Unlock()
+	if idx < 0 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.statusLocked("节点不存在")
+	}
+	return a.DeleteNode(idx)
+}
+
+// SelectFastest picks the enabled node with the lowest measured
+// through-proxy delay. Untested/timeout nodes never win.
+func (a *App) SelectFastest() Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var results []delay.Result
+	for _, n := range a.nodes {
+		if a.nodeDisabledLocked(n) {
+			continue
+		}
+		results = append(results, delay.Result{
+			ID: n.ID(), Name: n.Name, DelayMs: a.delays[n.ID()],
+		})
+	}
+	fastest := delay.Fastest(results)
+	if fastest == "" {
+		return a.statusLocked("还没有测速结果，请先一键测速")
+	}
+	idx := a.indexByIDLocked(fastest)
+	a.selected = idx
+	a.saveNodesLocked()
+	return a.statusLocked(fmt.Sprintf("已选最快：%s（%d ms）",
+		a.nodes[idx].Name, a.delays[fastest]))
+}
+
+// ---------- through-proxy delay test ----------
+
+const delayClashPort = 19090
+
+// TestAllDelays measures every enabled node's real through-proxy
+// delay with a throwaway core instance. Progress is emitted as
+// "delay-progress" events {done,total,id,delayMs}.
+func (a *App) TestAllDelays() []delay.Result {
+	a.mu.Lock()
+	var nodes []*node.Node
+	for _, n := range a.nodes {
+		if !a.nodeDisabledLocked(n) {
+			nodes = append(nodes, n)
+		}
+	}
+	// Selected node first: the delay config's selector (used for
+	// remote DNS) defaults to the first outbound, so a known-live
+	// node there avoids a dead first node poisoning DNS for all.
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		sel := a.nodes[a.selected]
+		for i, n := range nodes {
+			if n == sel && i > 0 {
+				nodes[0], nodes[i] = nodes[i], nodes[0]
+			}
+		}
+	}
+	a.mu.Unlock()
+	return a.runDelayTest(nodes)
+}
+
+// TestNodeDelay measures one node's through-proxy delay.
+func (a *App) TestNodeDelay(id string) delay.Result {
+	a.mu.Lock()
+	idx := a.indexByIDLocked(id)
+	if idx < 0 {
+		a.mu.Unlock()
+		return delay.Result{ID: id, DelayMs: -1, Error: "节点不存在"}
+	}
+	n := a.nodes[idx]
+	disabled := a.nodeDisabledLocked(n)
+	a.mu.Unlock()
+	if disabled {
+		return delay.Result{ID: id, Name: n.Name, DelayMs: -1,
+			Error: "所属分组已禁用"}
+	}
+	results := a.runDelayTest([]*node.Node{n})
+	if len(results) == 0 {
+		return delay.Result{ID: id, Name: n.Name, DelayMs: -1, Error: "测速失败"}
+	}
+	return results[0]
+}
+
+// CancelDelayTest aborts a running delay test.
+func (a *App) CancelDelayTest() {
+	a.mu.Lock()
+	cancel := a.delayCancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
+	failAll := func(msg string) []delay.Result {
+		out := make([]delay.Result, 0, len(nodes))
+		for _, n := range nodes {
+			out = append(out, delay.Result{
+				ID: n.ID(), Name: n.Name, DelayMs: -1, Error: msg,
+			})
+		}
+		a.recordDelays(out)
+		return out
+	}
+	if len(nodes) == 0 {
+		return []delay.Result{}
+	}
+	engine := core.New()
+	if !engine.BuiltIn() {
+		return failAll("此构建未包含 sing-box 内核，无法测速")
+	}
+	cfg, tags, err := configgen.GenerateDelayTest(nodes, delayClashPort)
+	if err != nil {
+		return failAll(err.Error())
+	}
+	if err := engine.Start(cfg); err != nil {
+		return failAll("测速核心启动失败: " + err.Error())
+	}
+	defer engine.Stop()
+
+	// Wait for clash_api to accept connections.
+	a.mu.Lock()
+	timeoutMs := a.settings.LatencyTimeout
+	concurrency := a.settings.LatencyConcurrency
+	a.mu.Unlock()
+	client := &delay.Client{
+		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", delayClashPort),
+		TimeoutMsOverride: timeoutMs,
+	}
+	ready := false
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, herr := (&http.Client{Timeout: time.Second}).Get(
+			client.BaseURL + "/proxies")
+		if herr == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		return failAll("测速核心未就绪（clash_api 无响应）")
+	}
+
+	refs := make([]delay.TagRef, len(nodes))
+	for i, n := range nodes {
+		refs[i] = delay.TagRef{ID: n.ID(), Name: n.Name, Tag: tags[i]}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.mu.Lock()
+	a.delayCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		a.delayCancel = nil
+		a.mu.Unlock()
+	}()
+	results := client.TestAll(ctx, refs, concurrency,
+		func(done, total int, r delay.Result) {
+			a.recordDelays([]delay.Result{r})
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
+					"done": done, "total": total,
+					"id": r.ID, "delayMs": r.DelayMs,
+				})
+			}
+		})
+	a.recordDelays(results)
+	return results
+}
+
+func (a *App) recordDelays(results []delay.Result) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.delays == nil {
+		a.delays = map[string]int{}
+	}
+	for _, r := range results {
+		a.delays[r.ID] = r.DelayMs
+	}
+}
+
+// ClearDelays forgets all measured delays （清空延迟）.
+func (a *App) ClearDelays() Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.delays = map[string]int{}
+	return a.statusLocked("延迟已清空")
+}
+
+// ClearRunningLog truncates the running log file.
+func (a *App) ClearRunningLog() string {
+	path, err := configFilePath("running.log")
+	if err != nil {
+		return "清空失败"
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return "清空失败: " + err.Error()
+	}
+	return "运行日志已清空"
+}
+
+// UpdateAllSubscriptions refreshes every enabled subscription group
+// （仪表盘底栏 更新订阅）.
+func (a *App) UpdateAllSubscriptions() ImportSummary {
+	a.mu.Lock()
+	var ids []string
+	for _, g := range a.groups {
+		if g.Kind == group.KindSubscription && g.Enabled {
+			ids = append(ids, g.ID)
+		}
+	}
+	a.mu.Unlock()
+	if len(ids) == 0 {
+		return ImportSummary{Message: "没有可更新的订阅"}
+	}
+	total := ImportSummary{}
+	for _, id := range ids {
+		sum := a.UpdateSubscription(id)
+		total.Added += sum.Added
+		total.Skipped += sum.Skipped
+		total.Errors = append(total.Errors, sum.Errors...)
+	}
+	a.mu.Lock()
+	total.Total = len(a.nodes)
+	a.mu.Unlock()
+	total.Message = fmt.Sprintf("已更新 %d 个订阅", len(ids))
+	return total
+}

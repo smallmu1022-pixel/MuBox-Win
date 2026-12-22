@@ -33,17 +33,43 @@ type Settings struct {
 	BlockQUIC       bool            `json:"blockQuic"`
 	RuleSets        map[string]bool `json:"ruleSets"`
 	RunningLog      bool            `json:"runningLog"` // default off
+	// Android-layout settings (连接与启动/路由设置/DNS 设置/设置组).
+	FollowSystem          bool   `json:"followSystem"`
+	HideExitIP            bool   `json:"hideExitIp"`
+	AutoConnect           bool   `json:"autoConnect"`
+	CloseToTray           bool   `json:"closeToTray"`
+	TrayShowSpeed         bool   `json:"trayShowSpeed"`
+	ProxyPort             int    `json:"proxyPort"`
+	AllowLAN              bool   `json:"allowLan"`
+	LatencyConcurrency    int    `json:"latencyConcurrency"`
+	LatencyTimeout        int    `json:"latencyTimeout"` // ms
+	DefaultRule           string `json:"defaultRule"`    // direct|proxy|reject
+	BypassLAN             bool   `json:"bypassLan"`
+	LocalDNS              string `json:"localDns"`
+	RemoteDNS             string `json:"remoteDns"`
+	DNSCache              bool   `json:"dnsCache"`
+	RuleSetAutoUpdate     bool   `json:"ruleSetAutoUpdate"`
+	RuleSetUpdateInterval int    `json:"ruleSetUpdateInterval"` // minutes
+	AutoCheckUpdate       bool   `json:"autoCheckUpdate"`
 }
 
 // Default mirrors Android defaults: global mode, QUIC blocked, all five
 // rule sets on, running log off.
 func Default() Settings {
 	return Settings{
-		Mode:      ModeGlobal,
+		Mode:      ModeSmart, // Android default: 智能分流
 		BlockQUIC: true,
 		RuleSets: map[string]bool{
-			"cn": true, "private": true, "geolocation-!cn": true, "ads": true,
+			"geosite-cn": true, "geoip-cn": true, "cn": true,
+			"private": true, "geolocation-!cn": true, "ads": true,
 		},
+		FollowSystem: true, CloseToTray: true, TrayShowSpeed: true,
+		ProxyPort: 2080, LatencyConcurrency: 10, LatencyTimeout: 5000,
+		DefaultRule: "proxy", BypassLAN: true,
+		LocalDNS:  "https://223.5.5.5/dns-query",
+		RemoteDNS: "https://1.1.1.1/dns-query",
+		DNSCache:  true, RuleSetAutoUpdate: true,
+		RuleSetUpdateInterval: 1440, AutoCheckUpdate: true,
 	}
 }
 
@@ -55,6 +81,36 @@ func (s *Settings) Normalize() {
 	}
 	if s.RuleSets == nil {
 		s.RuleSets = Default().RuleSets
+	}
+	// Legacy "cn" key covered geosite-cn+geoip-cn together.
+	if v, ok := s.RuleSets["cn"]; ok {
+		if _, has := s.RuleSets["geosite-cn"]; !has {
+			s.RuleSets["geosite-cn"] = v
+		}
+		if _, has := s.RuleSets["geoip-cn"]; !has {
+			s.RuleSets["geoip-cn"] = v
+		}
+	}
+	if s.ProxyPort < 1 || s.ProxyPort > 65535 {
+		s.ProxyPort = 2080
+	}
+	if s.LatencyConcurrency < 1 || s.LatencyConcurrency > 100 {
+		s.LatencyConcurrency = 10
+	}
+	if s.LatencyTimeout < 500 || s.LatencyTimeout > 60000 {
+		s.LatencyTimeout = 5000
+	}
+	if s.DefaultRule != "direct" && s.DefaultRule != "reject" {
+		s.DefaultRule = "proxy"
+	}
+	if s.LocalDNS == "" {
+		s.LocalDNS = "https://223.5.5.5/dns-query"
+	}
+	if s.RemoteDNS == "" {
+		s.RemoteDNS = "https://1.1.1.1/dns-query"
+	}
+	if s.RuleSetUpdateInterval < 15 {
+		s.RuleSetUpdateInterval = 1440
 	}
 	s.DirectProcesses = normalizeProcesses(s.DirectProcesses)
 	seen := map[string]bool{}

@@ -9,8 +9,12 @@
     "name": "smallmu1022-pixel"
   },
   "info": {
+    "companyName": "smallmu1022-pixel",
     "productName": "MuBox",
-    "productVersion": "0.1.0",
-    "comments": "MuBox for Windows (Go + Wails, acrylic glass)"
+    "productVersion": "0.2.0",
+    "comments": "MuBox for Windows (Go + Wails, acrylic glass)",
+    "windows": {
+      "executionLevel": "requireAdministrator"
+    }
   }
 }

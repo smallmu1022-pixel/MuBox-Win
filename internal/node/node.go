@@ -7,7 +7,9 @@
 package node
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -24,6 +26,7 @@ type Node struct {
 	Port     int
 	Raw      string
 	Source   string // subscription label or "" for manual import
+	GroupID  string // owning group id ("manual" for 自建节点); set by app layer
 
 	UUID     string // vless
 	Password string // trojan/hysteria2/anytls/socks/http
@@ -51,17 +54,43 @@ type Node struct {
 	DownMbps     int
 }
 
-// Summary is the credential-free view shown in the UI.
+// ID is the stable node identifier: the first 16 hex chars of
+// sha256(Raw). Same link -> same ID across restarts and subscription
+// refreshes; it reveals nothing about the credentials inside Raw.
+func (n *Node) ID() string {
+	if n == nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(n.Raw))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// Summary is the credential-free view shown in the UI. Summary()
+// fills ID and GroupID; GroupName/DelayMs/Selected/Disabled are
+// filled by the app layer (DelayMs: 0 = untested, -1 = timeout/failed).
 type Summary struct {
-	Name     string `json:"name"`
-	Protocol string `json:"protocol"`
-	Server   string `json:"server"`
-	Port     int    `json:"port"`
-	Source   string `json:"source"`
+	ID        string `json:"id"`
+	Index     int    `json:"index"`
+	Name      string `json:"name"`
+	Protocol  string `json:"protocol"`
+	Server    string `json:"server"`
+	Port      int    `json:"port"`
+	Source    string `json:"source"`
+	GroupID   string `json:"groupId"`
+	GroupName string `json:"groupName"`
+	DelayMs   int    `json:"delayMs"`
+	Selected  bool   `json:"selected"`
+	Disabled  bool   `json:"disabled"`
 }
 
 func (n *Node) Summary() Summary {
-	return Summary{Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port, Source: n.Source}
+	if n == nil {
+		return Summary{}
+	}
+	return Summary{
+		ID: n.ID(), Name: n.Name, Protocol: n.Protocol, Server: n.Server,
+		Port: n.Port, Source: n.Source, GroupID: n.GroupID,
+	}
 }
 
 // Detail is the masked node detail view: credentials and UUID are

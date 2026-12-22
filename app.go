@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +19,7 @@ import (
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
 	"mubox-win/internal/frontcache"
+	"mubox-win/internal/group"
 	"mubox-win/internal/node"
 	"mubox-win/internal/processlist"
 	"mubox-win/internal/settings"
@@ -39,6 +39,13 @@ type Status struct {
 	ChainText     string `json:"chainText"`  // "" when not chaining
 	TrafficUp     int64  `json:"trafficUp"`
 	TrafficDown   int64  `json:"trafficDown"`
+	SelectedID    string `json:"selectedId"`
+	NodeProtocol  string `json:"nodeProtocol"`
+	NodeDelayMs   int    `json:"nodeDelayMs"`
+	SpeedUp       int64  `json:"speedUp"`
+	SpeedDown     int64  `json:"speedDown"`
+	ExitIP        string `json:"exitIp"`
+	ConnectedAt   int64  `json:"connectedAt"`
 }
 
 // ImportSummary reports an import outcome without echoing credentials.
@@ -47,6 +54,7 @@ type ImportSummary struct {
 	Skipped int      `json:"skipped"`
 	Errors  []string `json:"errors"`
 	Total   int      `json:"total"`
+	Message string   `json:"message"`
 }
 
 // App holds application state and exposes methods to the frontend.
@@ -54,7 +62,17 @@ type App struct {
 	ctx         context.Context
 	mu          sync.Mutex
 	nodes       []*node.Node
+	groups      []group.Group
 	subs        []string
+	delays      map[string]int
+	delayCancel context.CancelFunc
+	speedUp     int64
+	speedDown   int64
+	lastUp      int64
+	lastDown    int64
+	lastPoll    time.Time
+	exitIP      string
+	connectedAt int64
 	selected    int
 	engine      core.Engine
 	settings    settings.Settings
@@ -63,13 +81,14 @@ type App struct {
 	traffic     *traffic.Tracker
 	fronts      *frontcache.Cache
 	stopPoll    chan struct{}
+	quitting    bool
 }
 
 func NewApp() *App {
 	return &App{
 		selected: -1, engine: core.New(),
 		settings: settings.Default(), traffic: traffic.New(),
-		fronts: frontcache.New(),
+		fronts: frontcache.New(), delays: map[string]int{}, groups: []group.Group{group.ManualGroup()},
 	}
 }
 
@@ -77,6 +96,26 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.loadState()
 	go a.runTray()
+	if a.settings.AutoConnect && a.selected >= 0 {
+		go func() { _ = a.Connect() }()
+	}
+}
+
+// beforeClose intercepts the window X button: hide to the system tray
+// instead of exiting, so the proxy connection and tray icon stay alive.
+// Only the tray menu's 退出 (which sets quitting) truly exits.
+func (a *App) beforeClose(ctx context.Context) bool {
+	a.mu.Lock()
+	quitting := a.quitting || !a.settings.CloseToTray
+	if quitting {
+		a.quitting = true
+	}
+	a.mu.Unlock()
+	if quitting {
+		return false // allow close: real exit path
+	}
+	runtime.WindowHide(ctx)
+	return true // prevent close: minimized to tray, connection untouched
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -96,10 +135,19 @@ func (a *App) importText(text, source string) ImportSummary {
 	res := node.ParseImport(text)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	added := 0
 	for _, n := range res.Nodes {
 		n.Source = source
+		n.GroupID = group.ManualGroupID
+		if a.nodeExistsLocked(n.ID(), group.ManualGroupID) {
+			res.Skipped++
+			continue
+		}
 		a.nodes = append(a.nodes, n)
+		added++
 	}
+	res.Nodes = res.Nodes[:added]
 	if a.selected < 0 && len(a.nodes) > 0 {
 		a.selected = 0
 	}
@@ -110,46 +158,10 @@ func (a *App) importText(text, source string) ImportSummary {
 	}
 }
 
-// FetchSubscription downloads a subscription URL and imports its nodes,
-// remembering the URL for backup (nodes/subscriptions only).
+// FetchSubscription is the legacy entry: adds/updates a subscription
+// group named after the host. See AddSubscription.
 func (a *App) FetchSubscription(rawURL string) ImportSummary {
-	rawURL = strings.TrimSpace(rawURL)
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return ImportSummary{Errors: []string{"订阅地址必须以 http:// 或 https:// 开头"}}
-	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
-	if err != nil {
-		return ImportSummary{Errors: []string{err.Error()}}
-	}
-	req.Header.Set("User-Agent", "MuBox-Win/0.2")
-	resp, err := client.Do(req)
-	if err != nil {
-		return ImportSummary{Errors: []string{"订阅下载失败: " + err.Error()}}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ImportSummary{Errors: []string{fmt.Sprintf("订阅下载失败: HTTP %d", resp.StatusCode)}}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return ImportSummary{Errors: []string{"订阅读取失败: " + err.Error()}}
-	}
-	sum := a.importText(string(body), u.Host)
-	a.mu.Lock()
-	found := false
-	for _, s := range a.subs {
-		if s == rawURL {
-			found = true
-		}
-	}
-	if !found {
-		a.subs = append(a.subs, rawURL)
-	}
-	a.saveNodesLocked()
-	a.mu.Unlock()
-	return sum
+	return a.AddSubscription("", rawURL)
 }
 
 // ListNodes returns credential-free node summaries (with source group).
@@ -157,8 +169,18 @@ func (a *App) ListNodes() []node.Summary {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := make([]node.Summary, 0, len(a.nodes))
-	for _, n := range a.nodes {
-		out = append(out, n.Summary())
+	for i, n := range a.nodes {
+		sum := n.Summary()
+		sum.Index = i
+		if g, ok := a.groupByIDLocked(n.GroupID); ok {
+			sum.GroupName = g.Name
+			sum.Disabled = !g.Enabled
+		} else {
+			sum.GroupName = "自建节点"
+		}
+		sum.DelayMs = a.delays[n.ID()]
+		sum.Selected = i == a.selected
+		out = append(out, sum)
 	}
 	return out
 }
@@ -178,7 +200,11 @@ func (a *App) SelectNode(index int) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if index >= 0 && index < len(a.nodes) {
+		if a.nodeDisabledLocked(a.nodes[index]) {
+			return a.statusLocked("该节点所属分组已禁用，请先启用分组")
+		}
 		a.selected = index
+		a.saveNodesLocked()
 	}
 	return a.statusLocked("")
 }
@@ -192,6 +218,9 @@ func (a *App) DeleteNode(index int) Status {
 		return a.statusLocked("节点不存在")
 	}
 	a.nodes = append(a.nodes[:index], a.nodes[index+1:]...)
+	if index < a.selected {
+		a.selected--
+	}
 	if a.selected >= len(a.nodes) {
 		a.selected = len(a.nodes) - 1
 	}
@@ -239,7 +268,17 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		return nil, nil, fmt.Errorf("请先导入并选择节点")
 	}
 	exit := a.nodes[a.selected]
+	if a.nodeDisabledLocked(exit) {
+		return nil, nil, fmt.Errorf("当前节点所属分组已禁用，请先启用分组或改选节点")
+	}
 	fronts, err := a.settings.ResolveFronts(a.nodes, exit)
+	if err == nil {
+		for _, f := range fronts {
+			if a.nodeDisabledLocked(f) {
+				return nil, nil, fmt.Errorf("链式前置 %s 所属分组已禁用（不会静默直连）", f.Name)
+			}
+		}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -253,6 +292,9 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 			return nil, nil, err
 		}
 		for _, r := range resolved {
+			if a.nodeDisabledLocked(r.Node) {
+				return nil, nil, fmt.Errorf("进程 %s 的指定出口 %s 所属分组已禁用（不会静默直连）", r.Process, r.Node.Name)
+			}
 			exits = append(exits, configgen.ProcessExit{Process: r.Process, Node: r.Node})
 		}
 	}
@@ -272,7 +314,23 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if a.settings.RunningLog {
 		logLevel = "info"
 	}
+	mixedListen := "127.0.0.1"
+	if a.settings.AllowLAN {
+		mixedListen = "0.0.0.0"
+	}
+	interval := "24h"
+	if a.settings.RuleSetAutoUpdate && a.settings.RuleSetUpdateInterval >= 15 {
+		interval = fmt.Sprintf("%dm", a.settings.RuleSetUpdateInterval)
+	}
 	cfg, err := configgen.Generate(exit, configgen.Options{
+		MixedPort:       a.settings.ProxyPort,
+		MixedListen:     mixedListen,
+		DefaultRule:     a.settings.DefaultRule,
+		BypassLAN:       &a.settings.BypassLAN,
+		LocalDNS:        a.settings.LocalDNS,
+		RemoteDNS:       a.settings.RemoteDNS,
+		DNSCache:        &a.settings.DNSCache,
+		RuleSetInterval: interval,
 		TUNEnabled:      true,
 		Smart:           smart,
 		BlockQUIC:       a.settings.BlockQUIC,
@@ -311,6 +369,7 @@ func (a *App) connectLocked() Status {
 	}
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
+	a.connectedAt = time.Now().Unix()
 	a.startTrafficPollLocked()
 	modeName := "全局"
 	if a.activeMode == settings.ModeSmart {
@@ -334,6 +393,8 @@ func (a *App) disconnectLocked() Status {
 	}
 	a.activeMode = ""
 	a.activeChain = nil
+	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}
+	a.connectedAt = 0
 	a.saveTrafficLocked()
 	a.logLocked("disconnected")
 	return a.statusLocked("已断开")
@@ -377,8 +438,17 @@ func (a *App) statusLocked(message string) Status {
 		TrafficUp:     up,
 		TrafficDown:   down,
 	}
+	st.SpeedUp, st.SpeedDown, st.ExitIP = a.speedUp, a.speedDown, a.exitIP
+	st.ConnectedAt = a.connectedAt
 	if a.selected >= 0 && a.selected < len(a.nodes) {
-		st.NodeName = a.nodes[a.selected].Name
+		sel := a.nodes[a.selected]
+		st.NodeName = sel.Name
+		st.SelectedID = sel.ID()
+		st.NodeProtocol = sel.Protocol
+		if sel.Flow != "" {
+			st.NodeProtocol += " · " + sel.Flow
+		}
+		st.NodeDelayMs = a.delays[sel.ID()]
 	}
 	if st.Connected && len(a.activeChain) > 0 {
 		st.ChainText = configgen.ChainText(st.NodeName, a.currentFront(), a.activeChain)
@@ -422,46 +492,48 @@ func (a *App) ExitIP() string {
 	if err != nil {
 		return "查询失败: " + err.Error()
 	}
-	return strings.TrimSpace(string(body))
-}
-
-// TCPLatency measures a plain TCP connect to the node server.
-func (a *App) TCPLatency(index int) int {
+	ip := strings.TrimSpace(string(body))
 	a.mu.Lock()
-	if index < 0 || index >= len(a.nodes) {
-		a.mu.Unlock()
-		return -1
-	}
-	target := net.JoinHostPort(a.nodes[index].Server, fmt.Sprint(a.nodes[index].Port))
+	a.exitIP = ip
 	a.mu.Unlock()
-	start := time.Now()
-	conn, err := net.DialTimeout("tcp", target, 5*time.Second)
-	if err != nil {
-		return -1
-	}
-	_ = conn.Close()
-	return int(time.Since(start).Milliseconds())
+	return ip
 }
 
 // ---------- backup (nodes/subscriptions only) ----------
 
-// ExportBackup returns the nodes-only backup JSON for download.
+// ExportBackup returns the nodes-only backup JSON (v2, grouping
+// preserved) for download. Settings/rules/theme are never included.
 func (a *App) ExportBackup() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	raws := make([]string, 0, len(a.nodes))
-	for _, n := range a.nodes {
-		raws = append(raws, n.Raw)
+	var manual []string
+	var groups []backup.GroupBackup
+	for _, g := range a.groups {
+		if g.Kind != group.KindSubscription {
+			continue
+		}
+		gb := backup.GroupBackup{Name: g.Name, URL: g.URL}
+		for _, n := range a.nodes {
+			if n.GroupID == g.ID {
+				gb.Nodes = append(gb.Nodes, n.Raw)
+			}
+		}
+		groups = append(groups, gb)
 	}
-	data, err := backup.Export(raws, a.subs)
+	for _, n := range a.nodes {
+		if n.GroupID == group.ManualGroupID || n.GroupID == "" {
+			manual = append(manual, n.Raw)
+		}
+	}
+	data, err := backup.ExportGroups(manual, groups)
 	if err != nil {
 		return ""
 	}
 	return string(data)
 }
 
-// ImportBackup replaces nodes/subscriptions from a backup file.
-// Settings, rules and theme are untouched (they are not in the file).
+// ImportBackup replaces nodes/subscriptions/groups from a backup
+// file. Settings, rules and theme are untouched.
 func (a *App) ImportBackup(text string) ImportSummary {
 	res, err := backup.Import([]byte(text))
 	if err != nil {
@@ -472,16 +544,51 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	if a.engine.Running() {
 		return ImportSummary{Errors: []string{"已连接时不能恢复备份，请先断开"}}
 	}
-	a.nodes = res.Nodes
-	a.subs = res.Subscriptions
+	a.groups = []group.Group{group.ManualGroup()}
+	a.nodes = nil
+	for _, n := range res.Nodes {
+		n.GroupID = group.ManualGroupID
+		a.nodes = append(a.nodes, n)
+	}
+	seenURL := map[string]bool{}
+	for _, gr := range res.Groups {
+		g := group.Group{
+			ID: group.NewID(), Name: gr.Name, Kind: group.KindSubscription,
+			URL: gr.URL, Enabled: true,
+		}
+		if g.Name == "" {
+			g.Name = gr.URL
+		}
+		a.groups = append(a.groups, g)
+		seenURL[gr.URL] = true
+		for _, n := range gr.Nodes {
+			n.GroupID = g.ID
+			n.Source = g.Name
+			a.nodes = append(a.nodes, n)
+		}
+	}
+	for _, u := range res.Subscriptions {
+		if seenURL[u] {
+			continue
+		}
+		name := u
+		if parsed, perr := url.Parse(u); perr == nil && parsed.Host != "" {
+			name = parsed.Host
+		}
+		a.groups = append(a.groups, group.Group{
+			ID: group.NewID(), Name: name, Kind: group.KindSubscription,
+			URL: u, Enabled: true,
+		})
+	}
 	a.selected = -1
 	if len(a.nodes) > 0 {
 		a.selected = 0
 	}
 	a.saveNodesLocked()
 	return ImportSummary{
-		Added: len(res.Nodes), Skipped: res.Skipped,
+		Added: len(a.nodes), Skipped: res.Skipped,
 		Errors: res.Errors, Total: len(a.nodes),
+		Message: "备份已恢复（仅节点与订阅分组）",
 	}
 }
 
@@ -566,6 +673,15 @@ func (a *App) pollTrafficOnce() {
 		return
 	}
 	a.mu.Lock()
+	now := time.Now()
+	if !a.lastPoll.IsZero() && body.UploadTotal >= a.lastUp && body.DownloadTotal >= a.lastDown {
+		secs := now.Sub(a.lastPoll).Seconds()
+		if secs > 0 {
+			a.speedUp = int64(float64(body.UploadTotal-a.lastUp) / secs)
+			a.speedDown = int64(float64(body.DownloadTotal-a.lastDown) / secs)
+		}
+	}
+	a.lastUp, a.lastDown, a.lastPoll = body.UploadTotal, body.DownloadTotal, now
 	a.traffic.Observe(body.UploadTotal, body.DownloadTotal)
 	a.mu.Unlock()
 	a.saveTraffic()
@@ -581,6 +697,7 @@ const (
 	trayModeSmart  = 1005
 	trayQuit       = 1006
 	trayNodeBase   = 2000
+	trayReset      = 1007
 )
 
 func (a *App) runTray() {
@@ -605,6 +722,7 @@ func (a *App) runTray() {
 				{ID: trayShow, Label: "显示 MuBox"},
 				{ID: trayConnect, Label: connectLabel},
 				{ID: trayDisconnect, Label: "断开"},
+				{ID: trayReset, Label: "重置连接"},
 				{Label: "-"},
 				{ID: 0, Label: "模式", Sub: []tray.MenuItem{
 					{ID: trayModeGlobal, Label: "全局代理", Checked: a.settings.Mode == settings.ModeGlobal},
@@ -619,12 +737,15 @@ func (a *App) runTray() {
 			switch {
 			case id == trayShow:
 				if a.ctx != nil {
+					runtime.WindowUnminimise(a.ctx)
 					runtime.WindowShow(a.ctx)
 				}
 			case id == trayConnect:
 				a.Connect()
 			case id == trayDisconnect:
 				a.Disconnect()
+			case id == trayReset:
+				a.Reconnect()
 			case id == trayModeGlobal || id == trayModeSmart:
 				a.mu.Lock()
 				if id == trayModeGlobal {
@@ -650,6 +771,12 @@ func (a *App) runTray() {
 					a.Reconnect() // tray node switch truly changes exit
 				}
 			case id == trayQuit:
+				// Real exit: stop the core first so TUN/routes are
+				// restored, then allow the window to close.
+				a.mu.Lock()
+				a.quitting = true
+				a.mu.Unlock()
+				a.Disconnect()
 				if a.ctx != nil {
 					runtime.Quit(a.ctx)
 				}
@@ -657,6 +784,7 @@ func (a *App) runTray() {
 		},
 		OnDoubleClick: func() {
 			if a.ctx != nil {
+				runtime.WindowUnminimise(a.ctx)
 				runtime.WindowShow(a.ctx)
 			}
 		},
@@ -674,13 +802,16 @@ func configFilePath(name string) (string, error) {
 }
 
 type storedNode struct {
-	Raw    string `json:"raw"`
-	Source string `json:"source"`
+	Raw     string `json:"raw"`
+	Source  string `json:"source"`
+	GroupID string `json:"groupId"`
 }
 
 type storedState struct {
-	Nodes []storedNode `json:"nodes"`
-	Subs  []string     `json:"subs"`
+	Nodes        []storedNode  `json:"nodes"`
+	Subs         []string      `json:"subs"` // legacy, derived from groups
+	Groups       []group.Group `json:"groups"`
+	SelectedName string        `json:"selectedName"`
 }
 
 func writeFile600(path string, data []byte) {
@@ -693,9 +824,16 @@ func (a *App) saveNodesLocked() {
 	if err != nil {
 		return
 	}
-	st := storedState{Subs: a.subs}
+	a.ensureManualLocked()
+	a.syncSubsLocked()
+	st := storedState{Subs: a.subs, Groups: a.groups}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		st.SelectedName = a.nodes[a.selected].Name
+	}
 	for _, n := range a.nodes {
-		st.Nodes = append(st.Nodes, storedNode{Raw: n.Raw, Source: n.Source})
+		st.Nodes = append(st.Nodes, storedNode{
+			Raw: n.Raw, Source: n.Source, GroupID: n.GroupID,
+		})
 	}
 	if data, err := json.Marshal(st); err == nil {
 		writeFile600(path, data)
@@ -729,14 +867,51 @@ func (a *App) saveTrafficLocked() {
 }
 
 func (a *App) loadState() {
+	a.groups = []group.Group{group.ManualGroup()}
+	selectedName := ""
 	if path, err := configFilePath("nodes.json"); err == nil {
 		if data, err := os.ReadFile(path); err == nil {
 			var st storedState
 			if json.Unmarshal(data, &st) == nil && st.Nodes != nil {
-				a.subs = st.Subs
+				selectedName = st.SelectedName
+				if len(st.Groups) > 0 {
+					a.groups = st.Groups
+				} else {
+					// Pre-group format: rebuild subscription groups
+					// from saved URLs, matched to nodes by source host.
+					for _, subURL := range st.Subs {
+						name := subURL
+						if u, uerr := url.Parse(subURL); uerr == nil && u.Host != "" {
+							name = u.Host
+						}
+						a.groups = append(a.groups, group.Group{
+							ID: group.NewID(), Name: name,
+							Kind: group.KindSubscription, URL: subURL,
+							Enabled: true,
+						})
+					}
+				}
+				a.ensureManualLocked()
+				bySource := map[string]string{}
+				for _, g := range a.groups {
+					if g.Kind == group.KindSubscription {
+						bySource[g.Name] = g.ID
+						if u, uerr := url.Parse(g.URL); uerr == nil {
+							bySource[u.Host] = g.ID
+						}
+					}
+				}
 				for _, sn := range st.Nodes {
 					if n, perr := node.ParseLink(sn.Raw); perr == nil && !node.IsInfoNode(n) {
 						n.Source = sn.Source
+						n.GroupID = sn.GroupID
+						if n.GroupID == "" {
+							if gid, ok := bySource[sn.Source]; ok {
+								n.GroupID = gid
+							} else {
+								n.GroupID = group.ManualGroupID
+							}
+						}
 						a.nodes = append(a.nodes, n)
 					}
 				}
@@ -746,6 +921,7 @@ func (a *App) loadState() {
 				if json.Unmarshal(data, &raws) == nil {
 					for _, raw := range raws {
 						if n, perr := node.ParseLink(raw); perr == nil && !node.IsInfoNode(n) {
+							n.GroupID = group.ManualGroupID
 							a.nodes = append(a.nodes, n)
 						}
 					}
@@ -753,13 +929,47 @@ func (a *App) loadState() {
 			}
 		}
 	}
-	if len(a.nodes) > 0 {
+	a.syncSubsLocked()
+	a.selected = -1
+	for i, n := range a.nodes {
+		if n.Name == selectedName && selectedName != "" {
+			a.selected = i
+			break
+		}
+	}
+	if a.selected < 0 && len(a.nodes) > 0 {
 		a.selected = 0
 	}
 	if path, err := configFilePath("settings.json"); err == nil {
 		if data, err := os.ReadFile(path); err == nil {
 			var s settings.Settings
 			if json.Unmarshal(data, &s) == nil {
+				// Fill defaults for keys older files do not have
+				// (booleans would otherwise read as false).
+				var raw map[string]json.RawMessage
+				_ = json.Unmarshal(data, &raw)
+				d := settings.Default()
+				if _, ok := raw["followSystem"]; !ok {
+					s.FollowSystem = d.FollowSystem
+				}
+				if _, ok := raw["closeToTray"]; !ok {
+					s.CloseToTray = d.CloseToTray
+				}
+				if _, ok := raw["trayShowSpeed"]; !ok {
+					s.TrayShowSpeed = d.TrayShowSpeed
+				}
+				if _, ok := raw["bypassLan"]; !ok {
+					s.BypassLAN = d.BypassLAN
+				}
+				if _, ok := raw["dnsCache"]; !ok {
+					s.DNSCache = d.DNSCache
+				}
+				if _, ok := raw["ruleSetAutoUpdate"]; !ok {
+					s.RuleSetAutoUpdate = d.RuleSetAutoUpdate
+				}
+				if _, ok := raw["autoCheckUpdate"]; !ok {
+					s.AutoCheckUpdate = d.AutoCheckUpdate
+				}
 				s.Normalize()
 				a.settings = s
 			}

@@ -8,7 +8,7 @@ AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
 ## 功能（预览分支 feature/phase1-preview，第一+二阶段合并预览）
 
 - 节点/订阅导入（六协议含 Reality/Vision）、信息节点过滤、按订阅分组、
-  延迟测速、节点详情打码
+  一键测速（经节点真实延迟）/延迟排序/选最快、订阅分组管理（更新/禁用/编辑/删除、流量到期显示）、节点详情打码
 - 全局代理 / 智能分流（按进程直连走本地 IP、指定出口、坏节点明确报错）、
   链式代理多前置 urltest、主界面链式小字行
 - 规则集 cn/private 直连、geolocation-!cn 代理、广告拦截（智能分流生效，
@@ -36,3 +36,6 @@ AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
 
 推送到 `main` / `feature/phase1-preview` 或手动触发 `windows-build`
 工作流后，在 Actions 产物中下载 `MuBox.exe`。
+
+- 界面按安卓 MuBox 排版：侧边栏对应抽屉（仪表盘/节点列表/配置管理/网络/工具/设置组/关于应用），主界面猫按钮居中、链式小字行在猫下方；点窗口 X 最小化到托盘不断连，托盘退出才真退出
+- CI 产出 NSIS 安装程序 MuBox-Setup.exe（主包，装到 Program Files\MuBox，桌面/开始菜单快捷方式+卸载入口，管理员权限）与便携 MuBox.exe（附带）
