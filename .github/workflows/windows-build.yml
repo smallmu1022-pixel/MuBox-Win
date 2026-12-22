@@ -79,7 +79,7 @@ jobs:
           while ($parts.Count -lt 4) { $parts += '0' }
           $version4 = ($parts[0..3] -join '.')
           Write-Host "Building MuBox-Setup.exe version $version ($version4)"
-          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=build\bin\MuBox.exe" "/DOUTPUT_FILE=build\bin\MuBox-Setup.exe" build\windows\installer\installer.nsi
+          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
           Get-Item build\bin\MuBox.exe, build\bin\MuBox-Setup.exe | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
