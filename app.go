@@ -97,6 +97,7 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.loadState()
 	a.restoreWindowState(ctx)
+	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
 	if a.settings.AutoCheckUpdate {
 		go func() {
@@ -352,9 +353,12 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		DirectProcesses: direct,
 		ProcessExits:    exits,
 		RuleSets:        configgen.DefaultRuleSets(a.settings.RuleSets),
-		ServerIP:        serverIP,
-		ClashAPI:        true,
-		LogLevel:        logLevel,
+		// Locally downloaded rule sets load from disk; the rest
+		// keep their remote definitions.
+		RuleSetLocalPaths: a.localRuleSetPathsLocked(),
+		ServerIP:          serverIP,
+		ClashAPI:          true,
+		LogLevel:          logLevel,
 		// 接通轮 settings, passed through verbatim (A 路 configgen
 		// owns their config semantics).
 		ICMPEcho:               a.settings.ICMPEcho,
@@ -384,13 +388,16 @@ func (a *App) connectLocked() Status {
 	}
 	cfg, frontNames, err := a.buildConfigLocked()
 	if err != nil {
+		tray.SetConnected(false)
 		a.logLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
 	if err := a.engine.Start(cfg); err != nil {
+		tray.SetConnected(false)
 		a.logLocked("connect error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
+	tray.SetConnected(true)
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
@@ -417,8 +424,10 @@ func (a *App) Disconnect() Status {
 func (a *App) disconnectLocked() Status {
 	a.stopTrafficPoll()
 	if err := a.engine.Stop(); err != nil {
+		tray.SetConnected(a.engine.Running())
 		return a.statusLocked("断开时出错: " + err.Error())
 	}
+	tray.SetConnected(false)
 	a.activeMode = ""
 	a.activeChain = nil
 	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}

@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <!-- 侧边栏 = 安卓抽屉对应结构：无头部、无猫头像，组标题 + 条目 -->
+  <!-- 侧边栏 = 安卓抽屉对应结构：无头部、无头像，组标题 + 条目 -->
   <aside class="sidebar">
     <nav class="nav" aria-label="主导航" data-i18n-aria="mainNavAria">
       <button class="navItem active" data-page="dashboard" type="button" data-i18n="navDashboard">仪表盘</button>
@@ -63,13 +63,25 @@
         </button>
         <button id="nodeCapsule" class="infoCapsule" type="button" title="打开节点列表" data-i18n-title="openNodesTitle">
           <span class="infoCapsuleLabel" data-i18n="nodeLabel">节点</span>
+          <span id="nodeCapsuleFlag" class="flagIcon" hidden></span>
           <span id="nodeCapsuleName" class="infoCapsuleName">未选择节点</span>
         </button>
       </div>
 
       <div class="catWrap">
         <button id="catBtn" class="catBtn" type="button">
-          <span class="catGlyph" data-i18n="catGlyph">猫</span>
+          <svg class="catSvg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+            <path d="M28 44 L22 14 L52 30 Z" fill="currentColor" opacity="0.85"></path>
+            <path d="M92 44 L98 14 L68 30 Z" fill="currentColor" opacity="0.85"></path>
+            <path d="M31 38 L28 22 L45 31 Z" fill="var(--surface-strong)"></path>
+            <path d="M89 38 L92 22 L75 31 Z" fill="var(--surface-strong)"></path>
+            <ellipse cx="60" cy="68" rx="42" ry="36" fill="none" stroke="currentColor" stroke-width="5"></ellipse>
+            <circle cx="44" cy="64" r="5" fill="currentColor"></circle>
+            <circle cx="76" cy="64" r="5" fill="currentColor"></circle>
+            <path d="M55 78 Q60 74 65 78 Q60 84 55 78 Z" fill="currentColor"></path>
+            <path d="M60 82 Q60 88 52 88 M60 82 Q60 88 68 88" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+            <path d="M14 72 L36 76 M16 86 L37 82 M106 72 L84 76 M104 86 L83 82" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+          </svg>
           <span id="catLabel" class="catLabel">点击连接</span>
         </button>
       </div>
@@ -122,7 +134,18 @@
 
     <!-- 节点列表 -->
     <section class="page" id="page-nodes">
-      <h1 class="pageTitle" data-i18n="navNodes">节点列表</h1>
+      <div class="pageTitleRow">
+        <h1 class="pageTitle" data-i18n="navNodes">节点列表</h1>
+        <div class="addMenuWrap">
+          <button id="nodesAddBtn" class="addBtn" type="button" aria-label="添加" data-i18n-aria="addAria" aria-haspopup="menu" aria-expanded="false">＋</button>
+          <div id="nodesAddMenu" class="menu addMenu" role="menu" hidden>
+            <button type="button" role="menuitem" data-add-action="sub" data-i18n="addSub">添加订阅</button>
+            <button type="button" role="menuitem" data-add-action="import" data-i18n="importLinks">导入链接</button>
+            <button type="button" role="menuitem" data-add-action="socks" data-i18n="addSocks">手动添加 SOCKS</button>
+            <button type="button" role="menuitem" data-add-action="clipboard" data-i18n="clipboardImport">剪贴板导入</button>
+          </div>
+        </div>
+      </div>
       <div class="toolbar">
         <button id="testAllBtn" class="primaryBtn" type="button" data-i18n="testAll">一键测速</button>
         <label class="sortToggle">
@@ -138,13 +161,42 @@
         <span id="progressText" class="muted">测速中…</span>
         <button id="cancelTestBtn" class="smallBtn" type="button" data-i18n="cancel">取消</button>
       </div>
-      <p class="hint" data-i18n="nodesHint">点选节点行 = 出口节点；勾选「前置」= 链式代理前置（可多选，自动测速切换）。禁用分组的节点不可选。</p>
+      <p class="hint" data-i18n="nodesHint">点选节点行 = 出口节点；自建节点点「编辑」可改名、勾选链式代理前置。禁用分组的节点不可选。</p>
+      <div id="manualEditPanel" class="card formCard" hidden>
+        <h2 data-i18n="editNodeTitle">编辑自建节点</h2>
+        <div class="fieldRow">
+          <label for="manualEditName" data-i18n="nodeNameLabel">节点名称</label>
+          <input id="manualEditName" type="text" placeholder="节点名称" data-i18n-ph="nodeNameLabel" />
+        </div>
+        <div class="fieldRow">
+          <span data-i18n="chainFrontsLabel">链式代理前置（可多选，自动测速切换）</span>
+          <div id="manualEditGroups" class="candidateGroups"></div>
+          <div id="manualEditCandidates" class="candidateList"></div>
+          <div id="manualEditCount" class="candidateCount"></div>
+        </div>
+        <p id="manualEditError" class="formError" role="alert"></p>
+        <div class="row">
+          <button id="manualEditSave" class="primaryBtn" type="button" data-i18n="save">保存</button>
+          <button id="manualEditCancel" type="button" data-i18n="cancel">取消</button>
+        </div>
+      </div>
       <div id="nodeGroups"></div>
     </section>
 
     <!-- 配置管理 -->
     <section class="page" id="page-config">
-      <h1 class="pageTitle" data-i18n="navConfig">配置管理</h1>
+      <div class="pageTitleRow">
+        <h1 class="pageTitle" data-i18n="navConfig">配置管理</h1>
+        <div class="addMenuWrap">
+          <button id="configAddBtn" class="addBtn" type="button" aria-label="添加" data-i18n-aria="addAria" aria-haspopup="menu" aria-expanded="false">＋</button>
+          <div id="configAddMenu" class="menu addMenu" role="menu" hidden>
+            <button type="button" role="menuitem" data-add-action="sub" data-i18n="addSub">添加订阅</button>
+            <button type="button" role="menuitem" data-add-action="import" data-i18n="importLinks">导入链接</button>
+            <button type="button" role="menuitem" data-add-action="socks" data-i18n="addSocks">手动添加 SOCKS</button>
+            <button type="button" role="menuitem" data-add-action="clipboard" data-i18n="clipboardImport">剪贴板导入</button>
+          </div>
+        </div>
+      </div>
       <div id="groupList"></div>
 
       <div class="card formCard">
@@ -234,28 +286,51 @@
       </div>
 
       <div class="card formCard">
-        <h2 data-i18n="manageRuleSets">管理规则集</h2>
+        <div class="cardHeadRow">
+          <h2 data-i18n="manageRuleSets">管理规则集</h2>
+          <button id="updateAllRuleSetsBtn" class="smallBtn" type="button" data-i18n="ruleSetUpdateAll">更新全部</button>
+        </div>
         <p class="hint" data-i18n="ruleSetsHint">智能分流生效，远程下载。</p>
-        <label class="switchRow">
+        <div class="switchRow">
           <span class="rowText"><span>geosite-cn</span><span class="rowSub" data-i18n="ruleDirect">直连</span></span>
-          <span class="switch"><input type="checkbox" id="rsGeositeCn" /><span class="track"></span></span>
-        </label>
-        <label class="switchRow">
+          <span class="rsActions">
+            <span id="rsUpdatedGeositeCn" class="rsUpdated">—</span>
+            <button class="smallBtn rsUpdateBtn" type="button" data-rs-key="geosite-cn" data-i18n="menuUpdate">更新</button>
+            <span class="switch"><input type="checkbox" id="rsGeositeCn" /><span class="track"></span></span>
+          </span>
+        </div>
+        <div class="switchRow">
           <span class="rowText"><span>geoip-cn</span><span class="rowSub" data-i18n="ruleDirect">直连</span></span>
-          <span class="switch"><input type="checkbox" id="rsGeoipCn" /><span class="track"></span></span>
-        </label>
-        <label class="switchRow">
+          <span class="rsActions">
+            <span id="rsUpdatedGeoipCn" class="rsUpdated">—</span>
+            <button class="smallBtn rsUpdateBtn" type="button" data-rs-key="geoip-cn" data-i18n="menuUpdate">更新</button>
+            <span class="switch"><input type="checkbox" id="rsGeoipCn" /><span class="track"></span></span>
+          </span>
+        </div>
+        <div class="switchRow">
           <span class="rowText"><span>geosite-geolocation-!cn</span><span class="rowSub" data-i18n="ruleProxy">代理</span></span>
-          <span class="switch"><input type="checkbox" id="rsGeo" /><span class="track"></span></span>
-        </label>
-        <label class="switchRow">
+          <span class="rsActions">
+            <span id="rsUpdatedGeo" class="rsUpdated">—</span>
+            <button class="smallBtn rsUpdateBtn" type="button" data-rs-key="geolocation-!cn" data-i18n="menuUpdate">更新</button>
+            <span class="switch"><input type="checkbox" id="rsGeo" /><span class="track"></span></span>
+          </span>
+        </div>
+        <div class="switchRow">
           <span class="rowText"><span>geosite-category-ads-all</span><span class="rowSub" data-i18n="ruleBlock">拦截</span></span>
-          <span class="switch"><input type="checkbox" id="rsAds" /><span class="track"></span></span>
-        </label>
-        <label class="switchRow">
+          <span class="rsActions">
+            <span id="rsUpdatedAds" class="rsUpdated">—</span>
+            <button class="smallBtn rsUpdateBtn" type="button" data-rs-key="ads" data-i18n="menuUpdate">更新</button>
+            <span class="switch"><input type="checkbox" id="rsAds" /><span class="track"></span></span>
+          </span>
+        </div>
+        <div class="switchRow">
           <span class="rowText"><span>geosite-private</span><span class="rowSub" data-i18n="ruleDirect">直连</span></span>
-          <span class="switch"><input type="checkbox" id="rsPrivate" /><span class="track"></span></span>
-        </label>
+          <span class="rsActions">
+            <span id="rsUpdatedPrivate" class="rsUpdated">—</span>
+            <button class="smallBtn rsUpdateBtn" type="button" data-rs-key="private" data-i18n="menuUpdate">更新</button>
+            <span class="switch"><input type="checkbox" id="rsPrivate" /><span class="track"></span></span>
+          </span>
+        </div>
         <label class="switchRow">
           <span class="rowText"><span data-i18n="ruleSetAutoUpdate">规则集定时更新</span><span class="rowSub" data-i18n="ruleSetAutoUpdateSub">按间隔自动更新远程规则集</span></span>
           <span class="switch"><input type="checkbox" id="ruleSetAutoUpdate" checked /><span class="track"></span></span>
@@ -435,6 +510,38 @@
 
     <p id="message" class="message" role="status"></p>
   </main>
+
+  <!-- 手动添加 SOCKS（两页＋菜单共用同一弹窗） -->
+  <div id="socksOverlay" class="overlay" hidden>
+    <div class="card socksDialog" role="dialog" aria-modal="true" aria-labelledby="socksTitle">
+      <h2 id="socksTitle" data-i18n="addSocks">手动添加 SOCKS</h2>
+      <div class="fieldRow">
+        <label for="socksName" data-i18n="nodeNameLabel">节点名称</label>
+        <input id="socksName" type="text" placeholder="节点名称" data-i18n-ph="nodeNameLabel" />
+      </div>
+      <div class="fieldRow">
+        <label for="socksServer" data-i18n="socksServer">服务器</label>
+        <input id="socksServer" type="text" placeholder="服务器地址" data-i18n-ph="socksServerPh" />
+      </div>
+      <div class="fieldRow">
+        <label for="socksPort" data-i18n="socksPort">端口</label>
+        <input id="socksPort" type="number" min="1" max="65535" step="1" placeholder="1080" />
+      </div>
+      <div class="fieldRow">
+        <label for="socksUsername" data-i18n="socksUsername">用户名（可选）</label>
+        <input id="socksUsername" type="text" autocomplete="off" />
+      </div>
+      <div class="fieldRow">
+        <label for="socksPassword" data-i18n="socksPassword">密码（可选）</label>
+        <input id="socksPassword" type="password" autocomplete="off" />
+      </div>
+      <p id="socksError" class="formError" role="alert"></p>
+      <div class="row">
+        <button id="socksSaveBtn" class="primaryBtn" type="button" data-i18n="save">保存</button>
+        <button id="socksCancelBtn" type="button" data-i18n="cancel">取消</button>
+      </div>
+    </div>
+  </div>
 
   <script src="./main.js"></script>
 </body>

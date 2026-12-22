@@ -4,9 +4,13 @@ package tray
 
 import (
 	"fmt"
+	"os"
 	"runtime"
+	"sync"
 	"syscall"
 	"unsafe"
+
+	"mubox-win/internal/caticon"
 )
 
 var (
@@ -21,7 +25,9 @@ var (
 	procTranslateMessage    = user32.NewProc("TranslateMessage")
 	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
 	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
-	procLoadIconW           = user32.NewProc("LoadIconW")
+	procLoadImageW          = user32.NewProc("LoadImageW")
+	procPostMessageW        = user32.NewProc("PostMessageW")
+	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
 	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
 	procAppendMenuW         = user32.NewProc("AppendMenuW")
 	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
@@ -34,9 +40,11 @@ var (
 
 const (
 	wmTrayCallback  = 0x8000 + 1 // WM_APP+1
+	wmTraySetIcon   = 0x8000 + 2 // WM_APP+2: apply SetConnected state
 	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
 	nimAdd          = 0x00000000
+	nimModify       = 0x00000001
 	nimDelete       = 0x00000002
 	nifMessage      = 0x00000001
 	nifIcon         = 0x00000002
@@ -47,7 +55,10 @@ const (
 	mfSeparator     = 0x00000800
 	tpmReturnCmd    = 0x00000100
 	tpmRightButton  = 0x00000002
-	idiApplication  = 32512
+	imageIcon       = 1 // IMAGE_ICON
+	lrLoadFromFile  = 0x00000010
+	smCxSmIcon      = 49
+	smCySmIcon      = 50
 )
 
 type wndClassEx struct {
@@ -95,7 +106,101 @@ type msg struct {
 }
 
 var activeCallbacks Callbacks
+
+// trayMu guards trayHwnd and the cached cat HICONs. SetConnected may
+// be called from any goroutine; the actual Shell_NotifyIcon update
+// happens on the tray message loop via wmTraySetIcon.
+var trayMu sync.Mutex
 var trayHwnd uintptr
+var catIcons = map[bool]uintptr{}
+
+// notifyConnected marshals a SetConnected call onto the tray window.
+// Before Run creates the window it is a no-op: Run reads Connected()
+// for the initial icon.
+func notifyConnected() {
+	trayMu.Lock()
+	hwnd := trayHwnd
+	trayMu.Unlock()
+	if hwnd != 0 {
+		procPostMessageW.Call(hwnd, wmTraySetIcon, 0, 0)
+	}
+}
+
+// catIcon returns the cached HICON for the state, creating it from
+// the programmatic cat ICO on first use. The ICO is written to a
+// temp file for LoadImage (LR_LOADFROMFILE picks the best of the
+// embedded sizes for the tray) and removed right after loading; the
+// HICON itself is cached for the process lifetime (two icons max).
+// There is deliberately no IDI_APPLICATION fallback: a generic icon
+// would silently hide a broken cat.
+func catIcon(connected bool) (uintptr, error) {
+	trayMu.Lock()
+	defer trayMu.Unlock()
+	if icon, ok := catIcons[connected]; ok && icon != 0 {
+		return icon, nil
+	}
+	data, err := caticon.ICO(connected, []int{16, 24, 32, 48})
+	if err != nil {
+		return 0, err
+	}
+	tmp, err := os.CreateTemp("", "mubox-tray-*.ico")
+	if err != nil {
+		return 0, fmt.Errorf("托盘图标临时文件创建失败: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return 0, fmt.Errorf("托盘图标写入失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, fmt.Errorf("托盘图标写入失败: %w", err)
+	}
+	cx, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
+	cy, _, _ := procGetSystemMetrics.Call(smCySmIcon)
+	if cx == 0 {
+		cx = 32
+	}
+	if cy == 0 {
+		cy = 32
+	}
+	icon, _, callErr := procLoadImageW.Call(0,
+		uintptr(unsafe.Pointer(utf16(tmpName))),
+		imageIcon, cx, cy, lrLoadFromFile)
+	if icon == 0 {
+		return 0, fmt.Errorf("托盘猫图标加载失败: %v", callErr)
+	}
+	catIcons[connected] = icon
+	return icon, nil
+}
+
+// trayTip is the hover text for the current state.
+func trayTip(connected bool) string {
+	if connected {
+		return "MuBox · 已连接"
+	}
+	return "MuBox · 未连接"
+}
+
+// applyIcon swaps the tray icon/tooltip to the current Connected()
+// state. Runs on the tray message loop only.
+func applyIcon(hwnd uintptr) {
+	connected := Connected()
+	icon, err := catIcon(connected)
+	if err != nil || icon == 0 {
+		return // keep the previous icon rather than a generic one
+	}
+	nid := notifyIconData{
+		cbSize: uint32(unsafe.Sizeof(notifyIconData{})),
+		hWnd:   hwnd,
+		uID:    1,
+		uFlags: nifIcon | nifTip,
+		hIcon:  icon,
+	}
+	tip, _ := syscall.UTF16FromString(trayTip(connected))
+	copy(nid.szTip[:], tip)
+	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+}
 
 func utf16(s string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(s)
@@ -103,6 +208,10 @@ func utf16(s string) *uint16 {
 }
 
 func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
+	if message == wmTraySetIcon {
+		applyIcon(hwnd)
+		return 0
+	}
 	if message == wmTrayCallback {
 		switch uint32(lParam) {
 		case wmLButtonDblClk:
@@ -181,8 +290,18 @@ func Run(cb Callbacks) error {
 	if hwnd == 0 {
 		return fmt.Errorf("托盘窗口创建失败: %v", err)
 	}
+	trayMu.Lock()
 	trayHwnd = hwnd
-	icon, _, _ := procLoadIconW.Call(0, idiApplication)
+	trayMu.Unlock()
+	defer func() {
+		trayMu.Lock()
+		trayHwnd = 0
+		trayMu.Unlock()
+	}()
+	icon, err := catIcon(Connected())
+	if err != nil {
+		return err
+	}
 	nid := notifyIconData{
 		cbSize:           uint32(unsafe.Sizeof(notifyIconData{})),
 		hWnd:             hwnd,
@@ -191,7 +310,7 @@ func Run(cb Callbacks) error {
 		uCallbackMessage: wmTrayCallback,
 		hIcon:            icon,
 	}
-	tip, _ := syscall.UTF16FromString("MuBox")
+	tip, _ := syscall.UTF16FromString(trayTip(Connected()))
 	copy(nid.szTip[:], tip)
 	if r, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid))); r == 0 {
 		return fmt.Errorf("托盘图标添加失败: %v", err)

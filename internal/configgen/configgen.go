@@ -24,8 +24,11 @@ import (
 	"mubox-win/internal/processlist"
 )
 
-// RuleSet is one remote rule set definition.
+// RuleSet is one remote rule set definition. Key is the settings
+// key (geosite-cn/geoip-cn/geolocation-!cn/ads/private) the UI and
+// settings.RuleSets use; Tag is the sing-box rule-set tag.
 type RuleSet struct {
+	Key    string
 	Tag    string
 	URL    string
 	Action string // direct|proxy|reject
@@ -39,11 +42,11 @@ func DefaultRuleSets(enabled map[string]bool) []RuleSet {
 		key string
 		rs  RuleSet
 	}{
-		{"ads", RuleSet{"geosite-category-ads-all", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs", "reject"}},
-		{"private", RuleSet{"geosite-private", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-private.srs", "direct"}},
-		{"geosite-cn", RuleSet{"geosite-cn", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs", "direct"}},
-		{"geoip-cn", RuleSet{"geoip-cn", "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs", "direct"}},
-		{"geolocation-!cn", RuleSet{"geosite-geolocation-!cn", "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs", "proxy"}},
+		{"ads", RuleSet{Key: "ads", Tag: "geosite-category-ads-all", URL: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs", Action: "reject"}},
+		{"private", RuleSet{Key: "private", Tag: "geosite-private", URL: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-private.srs", Action: "direct"}},
+		{"geosite-cn", RuleSet{Key: "geosite-cn", Tag: "geosite-cn", URL: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs", Action: "direct"}},
+		{"geoip-cn", RuleSet{Key: "geoip-cn", Tag: "geoip-cn", URL: "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs", Action: "direct"}},
+		{"geolocation-!cn", RuleSet{Key: "geolocation-!cn", Tag: "geosite-geolocation-!cn", URL: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs", Action: "proxy"}},
 	}
 	var out []RuleSet
 	for _, e := range all {
@@ -119,6 +122,13 @@ type Options struct {
 	ProcessExits []ProcessExit
 	// RuleSets apply in smart mode only.
 	RuleSets []RuleSet
+	// RuleSetLocalPaths maps a rule-set tag to a locally downloaded
+	// .srs file. A tag with a local path is generated as
+	// {type:local, format:binary, path:...} so the kernel reads the
+	// file the app downloaded (UpdateRuleSet) instead of fetching
+	// remotely at startup; tags without one keep the remote
+	// definition unchanged.
+	RuleSetLocalPaths map[string]string
 	// ServerIP overrides node server domains with pre-resolved IPs
 	// (front IP cache), keyed by node name. TLS SNI is preserved.
 	ServerIP map[string]string
@@ -324,11 +334,18 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			})
 		}
 		for _, rs := range opts.RuleSets {
-			ruleSetDefs = append(ruleSetDefs, map[string]any{
-				"type": "remote", "tag": rs.Tag, "format": "binary",
-				"url": MirrorRuleSetURL(rs.URL, opts.GitHubMirror), "download_detour": "proxy",
-				"update_interval": ruleSetInterval(opts),
-			})
+			if localPath := strings.TrimSpace(opts.RuleSetLocalPaths[rs.Tag]); localPath != "" {
+				ruleSetDefs = append(ruleSetDefs, map[string]any{
+					"type": "local", "tag": rs.Tag, "format": "binary",
+					"path": localPath,
+				})
+			} else {
+				ruleSetDefs = append(ruleSetDefs, map[string]any{
+					"type": "remote", "tag": rs.Tag, "format": "binary",
+					"url": MirrorRuleSetURL(rs.URL, opts.GitHubMirror), "download_detour": "proxy",
+					"update_interval": ruleSetInterval(opts),
+				})
+			}
 			rule := map[string]any{"rule_set": []string{rs.Tag}}
 			if rs.Action == "reject" {
 				rule["action"] = "reject"

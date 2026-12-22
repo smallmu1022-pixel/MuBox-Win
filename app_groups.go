@@ -109,6 +109,7 @@ type fetchedSub struct {
 	skipped int
 	errors  []string
 	info    group.UserInfo
+	name    string // airport name recognised from response headers
 }
 
 // fetchSubscription downloads and parses one subscription with the
@@ -122,9 +123,18 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 		return nil, err
 	}
 	res := node.ParseImport(string(body))
+	// Recognised airport name only: ProfileName's host fallback is
+	// cleared here so AddSubscription can prefer an existing group
+	// name over the bare domain (user name > recognised > existing
+	// > host).
+	recognised := group.ProfileName(header, rawURL)
+	if u, uerr := url.Parse(rawURL); uerr == nil && recognised == u.Hostname() {
+		recognised = ""
+	}
 	return &fetchedSub{
 		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
 		info: group.ParseUserInfo(header.Get("subscription-userinfo")),
+		name: recognised,
 	}, nil
 }
 
@@ -156,18 +166,25 @@ func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 		g = &a.groups[len(a.groups)-1]
 		created = true
 	}
-	if strings.TrimSpace(name) != "" {
+	// Naming priority: the name the user typed, then the airport
+	// name recognised from the response headers, then the existing
+	// group name; ProfileName already falls back to the host, so
+	// the group is never left unnamed.
+	switch {
+	case strings.TrimSpace(name) != "":
 		g.Name = strings.TrimSpace(name)
-	} else if g.Name == "" {
+	case fetched.name != "":
+		g.Name = fetched.name
+	case g.Name == "":
 		if u, uerr := url.Parse(rawURL); uerr == nil {
 			g.Name = u.Host
 		}
 	}
 	msg := a.replaceGroupNodesLocked(g, fetched)
 	a.saveNodesLocked()
-	verb := "订阅已更新"
+	verb := "订阅「" + g.Name + "」已更新"
 	if created {
-		verb = "订阅已添加"
+		verb = "订阅「" + g.Name + "」已添加"
 	}
 	if msg != "" {
 		verb += "；" + msg

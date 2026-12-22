@@ -81,6 +81,7 @@ type Summary struct {
 	DelayMs   int    `json:"delayMs"`
 	Selected  bool   `json:"selected"`
 	Disabled  bool   `json:"disabled"`
+	Country   string `json:"country"` // alpha-2 from the name, "" = unknown
 }
 
 func (n *Node) Summary() Summary {
@@ -90,6 +91,7 @@ func (n *Node) Summary() Summary {
 	return Summary{
 		ID: n.ID(), Name: n.Name, Protocol: n.Protocol, Server: n.Server,
 		Port: n.Port, Source: n.Source, GroupID: n.GroupID,
+		Country: CountryCode(n.Name),
 	}
 }
 
@@ -189,9 +191,10 @@ func ParseLink(raw string) (*Node, error) {
 	q := u.Query()
 	user := ""
 	pass := ""
+	hasPass := false
 	if u.User != nil {
 		user = u.User.Username()
-		pass, _ = u.User.Password()
+		pass, hasPass = u.User.Password()
 	}
 	switch n.Protocol {
 	case "vless":
@@ -210,7 +213,9 @@ func ParseLink(raw string) (*Node, error) {
 		}
 	case "socks", "http":
 		// Some panels base64-encode "user:pass" as the whole userinfo.
-		if pass == "" && user != "" {
+		// Only when userinfo has no ":" at all — "user:" (empty
+		// password, e.g. from NewSocksNode) is a literal username.
+		if !hasPass && pass == "" && user != "" {
 			if decoded, derr := decodeBase64Loose(user); derr == nil && strings.Contains(decoded, ":") {
 				parts := strings.SplitN(decoded, ":", 2)
 				user, pass = parts[0], parts[1]

@@ -1,0 +1,477 @@
+package main
+
+// Fix-round backend (Liu confirmed): manual-node editing with chain
+// fronts, hand-added SOCKS nodes, clipboard import, and real
+// rule-set downloads. Frontend contract (camelCase JSON):
+//
+//	GetManualNodeEdit(id) ManualNodeEdit
+//	EditManualNode(id, name, frontNames) Status
+//	AddSocksNode(name, server, port, username, password) ImportSummary
+//	ImportFromClipboard() ImportSummary
+//	ListRuleSets() []RuleSetView
+//	UpdateRuleSet(key) Status / UpdateAllRuleSets() Status
+//
+// Credentials never appear in messages or logs here.
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"mubox-win/internal/configgen"
+	"mubox-win/internal/group"
+	"mubox-win/internal/node"
+	"mubox-win/internal/ruleset"
+	"mubox-win/internal/settings"
+)
+
+// ManualNodeCandidate is one selectable chain front in the editor.
+type ManualNodeCandidate struct {
+	Name      string `json:"name"`
+	GroupName string `json:"groupName"`
+	DelayMs   int    `json:"delayMs"`
+	Disabled  bool   `json:"disabled"`
+	Checked   bool   `json:"checked"`
+	Country   string `json:"country"`
+	Protocol  string `json:"protocol"` // lowercase; frontend uppercases
+}
+
+// ManualNodeEdit is the editor state for one manual （自建） node.
+type ManualNodeEdit struct {
+	ID         string                `json:"id"`
+	Name       string                `json:"name"`
+	FrontNames []string              `json:"frontNames"`
+	Candidates []ManualNodeCandidate `json:"candidates"`
+}
+
+func isManualNode(n *node.Node) bool {
+	return n.GroupID == group.ManualGroupID || n.GroupID == ""
+}
+
+// GetManualNodeEdit returns the editor state for a manual node:
+// its name, the currently saved chain fronts, and every other node
+// as a front candidate (subscription nodes first — fronts are
+// normally airport nodes), checked when already a saved front.
+// Unknown or non-manual ids return the id/name with no candidates;
+// EditManualNode is where misuse errors explicitly.
+func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	edit := ManualNodeEdit{
+		ID: id, FrontNames: []string{}, Candidates: []ManualNodeCandidate{},
+	}
+	idx := a.indexByIDLocked(id)
+	if idx < 0 {
+		return edit
+	}
+	self := a.nodes[idx]
+	edit.Name = self.Name
+	if !isManualNode(self) {
+		return edit
+	}
+	edit.FrontNames = append(edit.FrontNames, a.settings.ChainFronts...)
+	checked := map[string]bool{}
+	for _, name := range a.settings.ChainFronts {
+		checked[name] = true
+	}
+	// Subscription candidates first, then other manual nodes; node
+	// order is preserved within each class.
+	for _, manualClass := range []bool{false, true} {
+		for i, n := range a.nodes {
+			if i == idx || isManualNode(n) != manualClass {
+				continue
+			}
+			groupName := "自建节点"
+			if g, ok := a.groupByIDLocked(n.GroupID); ok {
+				groupName = g.Name
+			}
+			edit.Candidates = append(edit.Candidates, ManualNodeCandidate{
+				Name:      n.Name,
+				GroupName: groupName,
+				DelayMs:   a.delays[n.ID()],
+				Disabled:  a.nodeDisabledLocked(n),
+				Checked:   checked[n.Name],
+				Country:   node.CountryCode(n.Name),
+				Protocol:  n.Protocol,
+			})
+		}
+	}
+	return edit
+}
+
+// EditManualNode renames a manual node and saves its chain fronts.
+// Only manual-group nodes are editable. Validation is explicit and
+// happens before any mutation: duplicate name, unknown front, the
+// node itself as front, or a front in a disabled group all error
+// and change nothing. On save the node becomes the selected exit
+// with settings.ChainFronts as its front chain (configgen detours
+// the exit through the front urltest, which auto-switches), rename
+// references in ChainFronts/ProcessExits follow the new name, and
+// a live connection is told to reconnect rather than pretending
+// the change applied.
+func (a *App) EditManualNode(id, name string, frontNames []string) Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	idx := a.indexByIDLocked(id)
+	if idx < 0 {
+		return a.statusLocked("节点不存在")
+	}
+	self := a.nodes[idx]
+	if !isManualNode(self) {
+		return a.statusLocked("只有自建节点可以编辑，订阅节点请在订阅里管理")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return a.statusLocked("节点名不能为空")
+	}
+	oldName := self.Name
+	if name != oldName {
+		for i, n := range a.nodes {
+			if i != idx && n.Name == name {
+				return a.statusLocked("节点名「" + name + "」已被占用，请换一个名字")
+			}
+		}
+	}
+	fronts := []string{}
+	seen := map[string]bool{}
+	for _, frontName := range frontNames {
+		frontName = strings.TrimSpace(frontName)
+		if frontName == "" || seen[frontName] {
+			continue
+		}
+		seen[frontName] = true
+		if frontName == oldName || frontName == name {
+			return a.statusLocked("链式前置不能是节点自身")
+		}
+		front, err := settings.FindNode(a.nodes, frontName)
+		if err != nil {
+			return a.statusLocked("链式前置" + err.Error())
+		}
+		if front == self {
+			return a.statusLocked("链式前置不能是节点自身")
+		}
+		if a.nodeDisabledLocked(front) {
+			return a.statusLocked("链式前置「" + frontName + "」所属分组已禁用，请先启用分组")
+		}
+		fronts = append(fronts, frontName)
+	}
+	// All validation passed; mutate.
+	if name != oldName {
+		oldID := self.ID()
+		if err := self.Rename(name); err != nil {
+			return a.statusLocked(err.Error())
+		}
+		for i, frontName := range a.settings.ChainFronts {
+			if frontName == oldName {
+				a.settings.ChainFronts[i] = name
+			}
+		}
+		for i := range a.settings.ProcessExits {
+			if a.settings.ProcessExits[i].NodeName == oldName {
+				a.settings.ProcessExits[i].NodeName = name
+			}
+		}
+		if delay, ok := a.delays[oldID]; ok {
+			delete(a.delays, oldID)
+			a.delays[self.ID()] = delay
+			a.saveDelaysLocked()
+		}
+	}
+	a.settings.ChainFronts = fronts
+	a.selected = idx
+	a.saveNodesLocked()
+	a.saveSettingsLocked()
+	msg := "已保存「" + name + "」并选为出口"
+	if len(fronts) > 0 {
+		msg += "，经前置链 " + strings.Join(fronts, " / ") + "（自动测速切换）"
+	} else {
+		msg += "，未设前置"
+	}
+	if a.engine.Running() {
+		msg += "；当前连接未变更，断开重连后生效"
+	}
+	return a.statusLocked(msg)
+}
+
+// AddSocksNode adds a hand-entered SOCKS5 node to the manual group.
+// A duplicate node (same link or same name as any existing node)
+// errors explicitly; the password never appears in the result.
+func (a *App) AddSocksNode(name, server string, port int, username, password string) ImportSummary {
+	n, err := node.NewSocksNode(name, server, port, username, password)
+	if err != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return ImportSummary{Errors: []string{err.Error()}, Total: len(a.nodes)}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	n.GroupID = group.ManualGroupID
+	if a.nodeExistsLocked(n.ID(), group.ManualGroupID) {
+		return ImportSummary{
+			Errors: []string{"节点已存在（相同服务器/端口/账号），未重复添加"},
+			Total:  len(a.nodes),
+		}
+	}
+	for _, existing := range a.nodes {
+		// Same endpoint+account under a different name is still a
+		// duplicate (the ID differs only because the name does).
+		if isManualNode(existing) && existing.Protocol == "socks" &&
+			existing.Server == n.Server && existing.Port == n.Port &&
+			existing.Username == n.Username && existing.Password == n.Password {
+			return ImportSummary{
+				Errors: []string{"节点已存在（相同服务器/端口/账号），未重复添加"},
+				Total:  len(a.nodes),
+			}
+		}
+		if existing.Name == n.Name {
+			return ImportSummary{
+				Errors: []string{"节点名「" + n.Name + "」已被占用，请换一个名字"},
+				Total:  len(a.nodes),
+			}
+		}
+	}
+	a.nodes = append(a.nodes, n)
+	msg := "已添加 SOCKS 节点「" + n.Name + "」"
+	if a.selected < 0 {
+		a.selected = len(a.nodes) - 1
+		msg += "并选为出口"
+	}
+	a.saveNodesLocked()
+	return ImportSummary{Added: 1, Total: len(a.nodes), Message: msg}
+}
+
+// ImportFromClipboard imports whatever is on the clipboard: a
+// single http(s) URL is treated as a subscription (airport name
+// recognised from its headers), anything else as node links / a
+// base64 subscription body. Empty clipboard and read failures are
+// explicit errors; the message always carries the success count.
+func (a *App) ImportFromClipboard() ImportSummary {
+	if a.ctx == nil {
+		return ImportSummary{Errors: []string{"剪贴板不可用（应用未就绪）"}}
+	}
+	text, err := runtime.ClipboardGetText(a.ctx)
+	if err != nil {
+		return ImportSummary{Errors: []string{"读取剪贴板失败: " + err.Error()}}
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ImportSummary{Errors: []string{"剪贴板为空，请先复制节点链接或订阅地址"}}
+	}
+	var lines []string
+	for _, line := range strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r'
+	}) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 1 && isHTTPURL(lines[0]) {
+		sum := a.AddSubscription("", lines[0])
+		if len(sum.Errors) == 0 || sum.Added > 0 {
+			sum.Message += fmt.Sprintf("，成功 %d 个节点", sum.Added)
+		}
+		return sum
+	}
+	sum := a.importText(text, "")
+	if sum.Added > 0 {
+		sum.Message = fmt.Sprintf("剪贴板导入完成：成功 %d 个节点", sum.Added)
+		if sum.Skipped > 0 {
+			sum.Message += fmt.Sprintf("，跳过 %d 个（重复/信息节点）", sum.Skipped)
+		}
+	} else {
+		sum.Message = "剪贴板导入失败：没有可导入的节点"
+	}
+	return sum
+}
+
+func isHTTPURL(s string) bool {
+	if strings.ContainsAny(s, " \t") {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && u.Host != "" &&
+		(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https"))
+}
+
+// ---------- rule sets ----------
+
+// RuleSetView is one rule-set row: settings key, sing-box tag,
+// action, enabled state, and the local file's mtime (0 = never
+// downloaded; the kernel then uses the remote definition).
+type RuleSetView struct {
+	Key       string `json:"key"`
+	Tag       string `json:"tag"`
+	Action    string `json:"action"`
+	Enabled   bool   `json:"enabled"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// ruleSetCatalog is the five rule sets in display order.
+func ruleSetCatalog() []configgen.RuleSet {
+	byKey := map[string]configgen.RuleSet{}
+	for _, rs := range configgen.DefaultRuleSets(nil) {
+		byKey[rs.Key] = rs
+	}
+	var out []configgen.RuleSet
+	for _, key := range []string{"geosite-cn", "geoip-cn", "geolocation-!cn", "ads", "private"} {
+		if rs, ok := byKey[key]; ok {
+			out = append(out, rs)
+		}
+	}
+	return out
+}
+
+// ruleSetEnabledLocked mirrors configgen.DefaultRuleSets semantics:
+// a nil map means all on, and the legacy "cn" key covers
+// geosite-cn/geoip-cn when the specific key is absent.
+func (a *App) ruleSetEnabledLocked(key string) bool {
+	if a.settings.RuleSets == nil {
+		return true
+	}
+	if v, ok := a.settings.RuleSets[key]; ok {
+		return v
+	}
+	if key == "geosite-cn" || key == "geoip-cn" {
+		return a.settings.RuleSets["cn"]
+	}
+	return false
+}
+
+// ruleSetFilePath is configDir/rulesets/<tag>.srs.
+func ruleSetFilePath(tag string) (string, error) {
+	return configFilePath(filepath.Join("rulesets", tag+".srs"))
+}
+
+// localRuleSetPathsLocked returns tag -> path for rule sets already
+// downloaded locally, for configgen.Options.RuleSetLocalPaths.
+// Missing/empty files are omitted so those sets stay remote.
+func (a *App) localRuleSetPathsLocked() map[string]string {
+	paths := map[string]string{}
+	for _, rs := range ruleSetCatalog() {
+		path, err := ruleSetFilePath(rs.Tag)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+			paths[rs.Tag] = path
+		}
+	}
+	return paths
+}
+
+// ListRuleSets returns the five rule sets with enabled state and
+// local download time.
+func (a *App) ListRuleSets() []RuleSetView {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []RuleSetView{}
+	for _, rs := range ruleSetCatalog() {
+		view := RuleSetView{
+			Key: rs.Key, Tag: rs.Tag, Action: rs.Action,
+			Enabled: a.ruleSetEnabledLocked(rs.Key),
+		}
+		if path, err := ruleSetFilePath(rs.Tag); err == nil {
+			if info, err := os.Stat(path); err == nil {
+				view.UpdatedAt = info.ModTime().Unix()
+			}
+		}
+		out = append(out, view)
+	}
+	return out
+}
+
+// ruleSetUpdateMu serialises rule-set downloads so double-clicking
+// 更新 cannot race two writes to the same file.
+var ruleSetUpdateMu sync.Mutex
+
+// updateRuleSet really downloads one rule set (through the
+// configured GitHub mirror) and installs it atomically; failures
+// keep the previous file. The app lock is not held during the
+// download, so the UI stays responsive for the 30s timeout.
+func (a *App) updateRuleSet(key string) error {
+	var target *configgen.RuleSet
+	for _, rs := range ruleSetCatalog() {
+		if rs.Key == key {
+			found := rs
+			target = &found
+			break
+		}
+	}
+	if target == nil {
+		return fmt.Errorf("规则集不存在: %s", key)
+	}
+	path, err := ruleSetFilePath(target.Tag)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	mirror := a.settings.GitHubMirror
+	a.mu.Unlock()
+	downloadURL := configgen.MirrorRuleSetURL(target.URL, mirror)
+	ruleSetUpdateMu.Lock()
+	defer ruleSetUpdateMu.Unlock()
+	return ruleset.Download(downloadURL, path, ruleset.Options{
+		Timeout: 30 * time.Second,
+	})
+}
+
+// UpdateRuleSet downloads one rule set now. While connected the new
+// file applies on reconnect (the running kernel keeps its loaded
+// rules), and the message says so.
+func (a *App) UpdateRuleSet(key string) Status {
+	if err := a.updateRuleSet(key); err != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.statusLocked("规则集「" + key + "」更新失败: " + err.Error())
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.engine.Running() {
+		return a.statusLocked("规则集「" + key + "」已更新，断开重连后生效")
+	}
+	return a.statusLocked("规则集「" + key + "」已更新，下次连接生效")
+}
+
+// UpdateAllRuleSets downloads every enabled rule set and summarises
+// successes and failures (failed sets keep their previous file).
+func (a *App) UpdateAllRuleSets() Status {
+	a.mu.Lock()
+	var keys []string
+	for _, rs := range ruleSetCatalog() {
+		if a.ruleSetEnabledLocked(rs.Key) {
+			keys = append(keys, rs.Key)
+		}
+	}
+	a.mu.Unlock()
+	if len(keys) == 0 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.statusLocked("没有已启用的规则集")
+	}
+	succeeded := 0
+	var failures []string
+	for _, key := range keys {
+		if err := a.updateRuleSet(key); err != nil {
+			failures = append(failures, key+"（"+err.Error()+"）")
+		} else {
+			succeeded++
+		}
+	}
+	msg := fmt.Sprintf("规则集更新完成：成功 %d 个，失败 %d 个", succeeded, len(failures))
+	if len(failures) > 0 {
+		msg += "；失败：" + strings.Join(failures, "；")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.engine.Running() && succeeded > 0 {
+		msg += "；断开重连后生效"
+	}
+	return a.statusLocked(msg)
+}

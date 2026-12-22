@@ -37,7 +37,7 @@ const I18N = {
     modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
     openConfigTitle: "打开配置管理", openNodesTitle: "打开节点列表",
     configLabel: "配置", nodeLabel: "节点", noNodeSelected: "未选择节点", selfBuilt: "自建节点",
-    catGlyph: "猫", catConnect: "点击连接", catDisconnect: "点击断开", connecting: "连接中…",
+    catConnect: "点击连接", catDisconnect: "点击断开", connecting: "连接中…",
     statusConnected: "已连接", statusDisconnected: "未连接",
     todayTraffic: "今日代理流量", realtimeSpeed: "实时速度", clearTraffic: "清除统计",
     trafficCleared: "今日流量统计已清除。", clearTrafficUnsupported: "此构建不支持清除流量统计。",
@@ -47,13 +47,13 @@ const I18N = {
     delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
     testAll: "一键测速", sortByDelay: "按延迟排序", fastest: "选最快", clearDelays: "清空延迟",
     nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消",
-    nodesHint: "点选节点行 = 出口节点；勾选「前置」= 链式代理前置（可多选，自动测速切换）。禁用分组的节点不可选。",
+    nodesHint: "点选节点行 = 出口节点；自建节点点「编辑」可改名、勾选链式代理前置。禁用分组的节点不可选。",
     emptyNodes: "暂无节点，去「配置管理」添加订阅或导入链接。",
     emptyNodesSearch: "没有名称包含该关键词的节点。",
-    groupNodeCount: "{n} 个节点", currentMark: "当前 ✓ ", front: "前置", test: "测速", delete: "删除",
+    groupNodeCount: "{n} 个节点", currentMark: "当前 ✓ ", test: "测速", delete: "删除",
     delayTimeout: "超时", delayUntested: "未测",
     confirmDeleteNode: "删除节点「{name}」？", groupDisabledMsg: "该分组已禁用，节点不可选。",
-    singleTestUnsupported: "此构建不支持单节点测速。", testAllUnsupported: "此构建不支持一键测速。",
+    testAllUnsupported: "此构建不支持一键测速。",
     delaysCleared: "延迟已清空。", delaysClearedLocal: "延迟显示已清空（此构建后端不支持清空，重启后可能恢复）。",
     testDone: "测速完成。", testCancelled: "已取消测速。", fastestUnsupported: "此构建不支持选最快。",
     testingProgress: "测速中 {done} / {total}",
@@ -64,7 +64,7 @@ const I18N = {
     selfBuiltMeta: "自建节点 · 剪贴板导入", updatedAt: "更新于 {time}",
     editSubNamePh: "订阅名称", save: "保存", groupMenuAria: "分组菜单",
     menuUpdate: "更新", menuEnable: "启用", menuDisable: "禁用", menuEdit: "编辑", menuDelete: "删除",
-    selfBuiltMenuHint: "自建节点无订阅更新；在「节点列表」逐个删除节点。",
+    selfBuiltMenuHint: "自建节点无订阅更新；在「节点列表」编辑或逐个删除节点。",
     confirmDeleteGroup: "删除订阅分组「{name}」及其节点？", updatingGroup: "正在更新「{name}」…",
     updateSubUnsupported: "此构建不支持更新订阅。", groupToggleUnsupported: "此构建不支持禁用分组。",
     editSubUnsupported: "此构建不支持编辑订阅。", deleteGroupUnsupported: "此构建不支持删除分组。",
@@ -152,6 +152,25 @@ const I18N = {
     noSubsToUpdate: "没有订阅分组可更新。", updatingSubsCount: "正在逐个更新 {n} 个订阅…",
     kernelMissing: "注意：此构建未包含 sing-box 内核，连接会明确报错。",
     modeSwitchedMsg: "模式已切换，点仪表盘「重连生效」后生效。",
+    addAria: "添加", addSocks: "手动添加 SOCKS", clipboardImport: "剪贴板导入",
+    clipboardImporting: "正在从剪贴板导入…", clipboardUnsupported: "此构建不支持剪贴板导入。",
+    clipboardNoResult: "剪贴板里没有可导入的节点链接。",
+    editNodeTitle: "编辑自建节点", nodeNameLabel: "节点名称",
+    chainFrontsLabel: "链式代理前置（可多选，自动测速切换）",
+    noCandidates: "暂无可选的前置节点。", editSaved: "节点已保存。",
+    selectedFrontsCount: "已选 {n} 个 · 连接时自动选延迟最低",
+    editUnsupported: "此构建不支持编辑自建节点。", fillNodeName: "请先填写节点名称。",
+    saving: "保存中…",
+    socksServer: "服务器", socksServerPh: "服务器地址", socksPort: "端口",
+    socksUsername: "用户名（可选）", socksPassword: "密码（可选）",
+    socksFillRequired: "请填写节点名称、服务器和端口。",
+    socksPortInvalid: "端口必须是 1–65535 之间的整数。",
+    socksUnsupported: "此构建不支持手动添加 SOCKS。",
+    socksAddFailed: "添加 SOCKS 节点失败。", socksAdded: "SOCKS 节点已添加。",
+    ruleSetUpdateAll: "更新全部", ruleSetNeverUpdated: "未更新（远程）",
+    ruleSetUpdatedAt: "上次更新 {time}", ruleSetUpdating: "更新中…",
+    ruleSetUpdateUnsupported: "此构建不支持更新规则集。",
+    ruleSetUpdated: "规则集已更新。", ruleSetsUpdatedAll: "全部规则集已更新。",
   },
   "en-US": {
     mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", navConfig: "Profiles",
@@ -163,7 +182,7 @@ const I18N = {
     modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
     openConfigTitle: "Open profiles", openNodesTitle: "Open nodes",
     configLabel: "Profile", nodeLabel: "Node", noNodeSelected: "No node selected", selfBuilt: "My Nodes",
-    catGlyph: "Cat", catConnect: "Tap to Connect", catDisconnect: "Tap to Disconnect", connecting: "Connecting…",
+    catConnect: "Tap to Connect", catDisconnect: "Tap to Disconnect", connecting: "Connecting…",
     statusConnected: "Connected", statusDisconnected: "Disconnected",
     todayTraffic: "Today's Proxy Traffic", realtimeSpeed: "Live Speed", clearTraffic: "Clear Stats",
     trafficCleared: "Today's traffic stats cleared.", clearTrafficUnsupported: "This build cannot clear traffic stats.",
@@ -173,13 +192,12 @@ const I18N = {
     delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
     testAll: "Test All", sortByDelay: "Sort by delay", fastest: "Pick Fastest", clearDelays: "Clear Delays",
     nodeSearchPh: "Search nodes by name", cancel: "Cancel",
-    nodesHint: "Tap a node row = exit node; check \"Front\" = chain-proxy front (multi-select, auto-switch by delay). Nodes in disabled groups cannot be selected.",
+    nodesHint: "Tap a node row = exit node; for My Nodes, tap Edit to rename and pick chain-proxy fronts. Nodes in disabled groups cannot be selected.",
     emptyNodes: "No nodes yet. Add a subscription or import links in Profiles.",
     emptyNodesSearch: "No node name matches that keyword.",
-    groupNodeCount: "{n} nodes", currentMark: "Current ✓ ", front: "Front", test: "Test", delete: "Delete",
+    groupNodeCount: "{n} nodes", currentMark: "Current ✓ ", test: "Test", delete: "Delete",
     delayTimeout: "Timeout", delayUntested: "Untested",
     confirmDeleteNode: "Delete node \"{name}\"?", groupDisabledMsg: "This group is disabled; its nodes cannot be selected.",
-    singleTestUnsupported: "This build does not support single-node delay tests.",
     testAllUnsupported: "This build does not support testing all nodes.",
     delaysCleared: "Delays cleared.",
     delaysClearedLocal: "Delay display cleared (this build's backend cannot clear them; they may return after restart).",
@@ -193,7 +211,7 @@ const I18N = {
     selfBuiltMeta: "My Nodes · clipboard import", updatedAt: "Updated {time}",
     editSubNamePh: "Subscription name", save: "Save", groupMenuAria: "Group menu",
     menuUpdate: "Update", menuEnable: "Enable", menuDisable: "Disable", menuEdit: "Edit", menuDelete: "Delete",
-    selfBuiltMenuHint: "My Nodes has no subscription update; delete nodes one by one in Nodes.",
+    selfBuiltMenuHint: "My Nodes has no subscription update; edit or delete nodes one by one in Nodes.",
     confirmDeleteGroup: "Delete subscription group \"{name}\" and its nodes?",
     updatingGroup: "Updating \"{name}\"…",
     updateSubUnsupported: "This build does not support updating subscriptions.",
@@ -289,6 +307,27 @@ const I18N = {
     updatingSubsCount: "Updating {n} subscriptions one by one…",
     kernelMissing: "Note: this build has no sing-box core; connecting will report an explicit error.",
     modeSwitchedMsg: "Mode switched; tap \"Reconnect to Apply\" on the dashboard to apply.",
+    addAria: "Add", addSocks: "Add SOCKS Manually", clipboardImport: "Import from Clipboard",
+    clipboardImporting: "Importing from clipboard…",
+    clipboardUnsupported: "This build does not support clipboard import.",
+    clipboardNoResult: "No importable node links found on the clipboard.",
+    editNodeTitle: "Edit My Node", nodeNameLabel: "Node Name",
+    chainFrontsLabel: "Chain-proxy fronts (multi-select, auto-switch by delay)",
+    noCandidates: "No front nodes available.", editSaved: "Node saved.",
+    selectedFrontsCount: "Selected {n} · lowest delay auto-picked on connect",
+    editUnsupported: "This build does not support editing My Nodes.",
+    fillNodeName: "Enter a node name first.",
+    saving: "Saving…",
+    socksServer: "Server", socksServerPh: "Server address", socksPort: "Port",
+    socksUsername: "Username (optional)", socksPassword: "Password (optional)",
+    socksFillRequired: "Enter the node name, server and port.",
+    socksPortInvalid: "Port must be an integer between 1 and 65535.",
+    socksUnsupported: "This build does not support adding SOCKS manually.",
+    socksAddFailed: "Failed to add the SOCKS node.", socksAdded: "SOCKS node added.",
+    ruleSetUpdateAll: "Update All", ruleSetNeverUpdated: "Not updated (remote)",
+    ruleSetUpdatedAt: "Last updated {time}", ruleSetUpdating: "Updating…",
+    ruleSetUpdateUnsupported: "This build does not support updating rule sets.",
+    ruleSetUpdated: "Rule set updated.", ruleSetsUpdatedAll: "All rule sets updated.",
   },
 };
 let currentLang = "zh-CN";
@@ -320,6 +359,8 @@ function applyLanguage(lang) {
   renderNodes();
   renderGroups();
   renderProcessRules();
+  renderRuleSetTimes();
+  if (!$("manualEditPanel").hidden) { captureCandidateChecks(); renderManualCandidates(); }
   if (fullLog) renderLog();
 }
 /* 后端结果字段防御式读取：兼容 camelCase / PascalCase 等大小写变体 */
@@ -470,13 +511,28 @@ function renderStatus(st) {
   $("routeModeGlobal").checked = mode === "global";
   $("perAppGlobalHint").hidden = mode !== "global";
 
-  $("nodeCapsuleName").textContent = st.nodeName || t("noNodeSelected");
   const selNode = nodes.find((n) => n.selected) ||
     nodes.find((n) => st.selectedId && n.id === st.selectedId) ||
     nodes.find((n) => st.nodeName && n.name === st.nodeName);
+  $("nodeCapsuleName").textContent = st.nodeName
+    ? displayNodeName(st.nodeName, selNode && selNode.country)
+    : t("noNodeSelected");
   $("configCapsuleName").textContent = selNode
     ? (selNode.groupName || selNode.source || t("selfBuilt"))
     : "—";
+  const capsuleFlag = $("nodeCapsuleFlag");
+  const capsuleCountry = normalizeCountry(selNode && selNode.country);
+  if (capsuleCountry) {
+    capsuleFlag.hidden = false;
+    capsuleFlag.dataset.country = capsuleCountry;
+    capsuleFlag.textContent = capsuleCountry;
+    capsuleFlag.title = capsuleCountry;
+  } else {
+    capsuleFlag.hidden = true;
+    delete capsuleFlag.dataset.country;
+    capsuleFlag.textContent = "";
+    capsuleFlag.removeAttribute("title");
+  }
   const chain = $("chainLine");
   if (st.chainText) { chain.textContent = st.chainText; chain.hidden = false; }
   else { chain.textContent = ""; chain.hidden = true; }
@@ -605,26 +661,51 @@ $("homeDelayTestBtn").onclick = () => {
 };
 
 /* ---------- 节点列表 ---------- */
-function nodeSummary(n) {
-  const parts = [];
-  if (n.protocol) parts.push(n.protocol);
-  if (n.transport) parts.push(n.transport);
-  if (n.security) parts.push(n.security);
-  if (n.flow) parts.push(n.flow);
-  if (parts.length <= 1 && n.server) parts.push(n.server + ":" + n.port);
-  return parts.join(" · ");
+function delayClass(ms) {
+  if (ms > 0 && ms < 150) return "good";
+  if (ms >= 150 && ms <= 300) return "warn";
+  if (ms > 300 || ms < 0) return "bad";
+  return "untested";
 }
-function delayClass(ms) { return ms > 0 ? "good" : (ms < 0 ? "bad" : "untested"); }
+function normalizeCountry(country) {
+  const code = typeof country === "string" ? country.trim().toUpperCase() : "";
+  if (!/^[A-Z]{2}$/.test(code)) return "";
+  return code === "UK" ? "GB" : code;
+}
+function displayNodeName(name, country) {
+  const original = typeof name === "string" ? name : "";
+  const code = normalizeCountry(country);
+  if (!code || !original) return original;
+  const prefixes = code === "GB" ? ["UK", "GB"] : [code];
+  for (const prefix of prefixes) {
+    const m = original.match(new RegExp("^\\s*[\\[【(]?\\s*" + prefix + "\\s*[\\]】)]?\\s*([-_·|/]\\s*)?", "i"));
+    if (!m) continue;
+    const rest = original.slice(m[0].length);
+    if (!rest) continue;
+    // 仅当代码后是分隔符/括号，或直接接非 ASCII（如中文）时才去前缀，避免误伤 USA、JP01 等原名
+    const suffix = m[0].slice(m[0].toUpperCase().indexOf(prefix) + prefix.length);
+    const hadSeparator = suffix.length > 0;
+    if (hadSeparator || rest.charCodeAt(0) > 127) return rest;
+  }
+  return original;
+}
+function protocolText(protocol) {
+  return typeof protocol === "string" ? protocol.trim().toUpperCase() : "";
+}
+function createFlagIcon(country) {
+  const code = normalizeCountry(country);
+  if (!code) return null;
+  const el = document.createElement("span");
+  el.className = "flagIcon";
+  el.dataset.country = code;
+  el.textContent = code;
+  el.title = code;
+  el.setAttribute("aria-hidden", "true");
+  return el;
+}
 function setDelayEl(el, n) {
   el.className = "nDelay " + delayClass(n.delayMs || 0);
-  el.textContent = "";
-  if (n.selected) {
-    const cur = document.createElement("span");
-    cur.className = "cur";
-    cur.textContent = t("currentMark");
-    el.appendChild(cur);
-  }
-  el.appendChild(document.createTextNode(delayText(n.delayMs || 0)));
+  el.textContent = delayText(n.delayMs || 0);
 }
 function sortNodes(list) {
   if (!$("sortByDelay").checked) return list;
@@ -693,67 +774,62 @@ function renderNodes() {
     const ul = document.createElement("ul");
     ul.className = "nodeList";
     for (const n of sortNodes(items)) {
+      const isManual = n.groupId === "manual";
       const li = document.createElement("li");
       li.className = "nodeRow" + (n.selected ? " selected" : "") + (n.disabled ? " disabled" : "");
       const nameEl = document.createElement("span");
       nameEl.className = "nName";
-      nameEl.textContent = n.name;
-      const metaEl = document.createElement("span");
-      metaEl.className = "nMeta";
-      metaEl.textContent = nodeSummary(n);
+      nameEl.textContent = displayNodeName(n.name, n.country);
       const delayEl = document.createElement("span");
       setDelayEl(delayEl, n);
       if (n.id) delayEls.set(n.id, delayEl);
+      const subEl = document.createElement("span");
+      subEl.className = "nSub";
+      const proto = protocolText(n.protocol);
+      if (proto) {
+        const protoEl = document.createElement("span");
+        protoEl.className = "nProtocol";
+        protoEl.textContent = proto;
+        subEl.append(protoEl, document.createTextNode(" "));
+      }
+      subEl.appendChild(delayEl);
+      const textEl = document.createElement("span");
+      textEl.className = "nText";
+      textEl.append(nameEl, subEl);
 
-      const frontLabel = document.createElement("label");
-      frontLabel.className = "frontCheck";
-      const frontBox = document.createElement("input");
-      frontBox.type = "checkbox";
-      frontBox.checked = !!(settings && settings.chainFronts.includes(n.name));
-      frontBox.disabled = !!n.disabled;
-      frontBox.onclick = (ev) => ev.stopPropagation();
-      frontBox.onchange = () => run(async () => {
-        if (frontBox.checked) { if (!settings.chainFronts.includes(n.name)) settings.chainFronts.push(n.name); }
-        else settings.chainFronts = settings.chainFronts.filter((x) => x !== n.name);
-        await saveSettings();
-      });
-      frontLabel.append(frontBox, document.createTextNode(t("front")));
+      const flag = createFlagIcon(n.country);
+      if (flag) li.appendChild(flag);
+      li.appendChild(textEl);
+      if (n.selected) {
+        const cur = document.createElement("span");
+        cur.className = "curMark";
+        cur.textContent = t("currentMark").trim();
+        li.appendChild(cur);
+      }
 
-      const testBtn = document.createElement("button");
-      testBtn.type = "button";
-      testBtn.className = "smallBtn";
-      testBtn.textContent = t("test");
-      testBtn.disabled = !!n.disabled;
-      testBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        run(async () => {
-          if (!hasMethod("TestNodeDelay")) { setMessage(t("singleTestUnsupported")); return; }
-          testBtn.disabled = true;
-          testBtn.textContent = "…";
-          try {
-            const r = await App().TestNodeDelay(n.id);
-            n.delayMs = r.delayMs;
-            setDelayEl(delayEl, n);
-            if (r.error) setMessage(n.name + "：" + r.error);
-          } finally {
-            testBtn.disabled = false;
-            testBtn.textContent = t("test");
-          }
-        });
-      };
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "smallBtn";
-      delBtn.textContent = t("delete");
-      delBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        run(async () => {
-          if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
-          if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
-          await refresh();
-        });
-      };
+      if (isManual) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "smallBtn";
+        editBtn.textContent = t("menuEdit");
+        editBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          openManualEdit(n);
+        };
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "smallBtn";
+        delBtn.textContent = t("delete");
+        delBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          run(async () => {
+            if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
+            if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
+            await refresh();
+          });
+        };
+        li.append(editBtn, delBtn);
+      }
 
       li.onclick = () => run(async () => {
         if (n.disabled) { setMessage(t("groupDisabledMsg")); return; }
@@ -766,7 +842,6 @@ function renderNodes() {
         if (st && st.message) setMessage(st.message);
       });
 
-      li.append(nameEl, metaEl, delayEl, frontLabel, testBtn, delBtn);
       ul.appendChild(li);
     }
     block.appendChild(ul);
@@ -861,9 +936,10 @@ try {
 /* ---------- 配置管理 ---------- */
 function closeMenus() {
   document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; });
+  document.querySelectorAll(".addBtn").forEach((b) => b.setAttribute("aria-expanded", "false"));
 }
 document.addEventListener("click", (ev) => {
-  if (!ev.target.closest(".groupCard")) closeMenus();
+  if (!ev.target.closest(".groupCard") && !ev.target.closest(".addMenuWrap")) closeMenus();
 });
 
 function fmtUpdatedAt(v) {
@@ -1432,12 +1508,395 @@ $("importBackupBtn").onclick = () => run(async () => {
   await refresh();
 });
 
+/* ---------- 自建节点编辑面板（节点页内嵌） ---------- */
+let editingNodeId = "";
+let editingCandidates = [];
+let editingGroup = "";
+function captureCandidateChecks() {
+  // 只同步当前渲染出的行，隐藏分组的已选状态保留在 editingCandidates 里
+  const boxes = $("manualEditCandidates").querySelectorAll("input[type='checkbox']");
+  boxes.forEach((b) => {
+    const c = editingCandidates[Number(b.dataset.index)];
+    if (c) c.checked = b.checked;
+  });
+}
+function candidateGroups() {
+  const groups = [];
+  const byName = new Map();
+  editingCandidates.forEach((c) => {
+    const name = c.groupName || t("selfBuilt");
+    if (!byName.has(name)) { byName.set(name, []); groups.push(name); }
+    byName.get(name).push(c);
+  });
+  return { groups: groups, byName: byName };
+}
+function updateManualCount() {
+  const n = editingCandidates.filter((c) => c.checked).length;
+  $("manualEditCount").textContent = t("selectedFrontsCount", { n: n });
+}
+function renderManualCandidates() {
+  const groupWrap = $("manualEditGroups");
+  const wrap = $("manualEditCandidates");
+  groupWrap.textContent = "";
+  wrap.textContent = "";
+  if (!editingCandidates.length) {
+    const d = document.createElement("div");
+    d.className = "candidateEmpty";
+    d.textContent = t("noCandidates");
+    wrap.appendChild(d);
+    updateManualCount();
+    return;
+  }
+  const grouped = candidateGroups();
+  if (!grouped.byName.has(editingGroup)) editingGroup = grouped.groups[0];
+  for (const name of grouped.groups) {
+    const items = grouped.byName.get(name);
+    const capsule = document.createElement("button");
+    capsule.type = "button";
+    capsule.className = "candidateGroupCapsule" + (name === editingGroup ? " active" : "");
+    const dot = document.createElement("span");
+    dot.className = "groupDot" +
+      ((name === editingGroup || items.some((c) => c.checked)) ? " on" : "");
+    const label = document.createElement("span");
+    label.textContent = name + " · " + items.length;
+    capsule.append(dot, label);
+    capsule.onclick = () => {
+      captureCandidateChecks();
+      editingGroup = name;
+      renderManualCandidates();
+    };
+    groupWrap.appendChild(capsule);
+  }
+  for (const c of grouped.byName.get(editingGroup)) {
+    const index = editingCandidates.indexOf(c);
+    const row = document.createElement("label");
+    row.className = "candidateRow" + (c.disabled ? " disabled" : "") + (c.checked ? " checked" : "");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.index = String(index);
+    box.checked = !!c.checked;
+    box.disabled = !!c.disabled;
+    const circle = document.createElement("span");
+    circle.className = "circleCheck";
+    circle.textContent = c.checked ? "✓" : "";
+    box.onchange = () => {
+      c.checked = box.checked;
+      row.classList.toggle("checked", box.checked);
+      circle.textContent = box.checked ? "✓" : "";
+      updateManualCount();
+      renderManualGroupDots();
+    };
+    const nameEl = document.createElement("span");
+    nameEl.className = "cName";
+    nameEl.textContent = displayNodeName(c.name, c.country);
+    const delayEl = document.createElement("span");
+    delayEl.className = "cDelay " + delayClass(c.delayMs || 0);
+    delayEl.textContent = delayText(c.delayMs || 0);
+    const subEl = document.createElement("span");
+    subEl.className = "cSub";
+    const proto = protocolText(c.protocol);
+    if (proto) {
+      const protoEl = document.createElement("span");
+      protoEl.className = "cProtocol";
+      protoEl.textContent = proto;
+      subEl.append(protoEl, document.createTextNode(" "));
+    }
+    subEl.appendChild(delayEl);
+    const textEl = document.createElement("span");
+    textEl.className = "cText";
+    textEl.append(nameEl, subEl);
+    row.append(box, circle);
+    const flag = createFlagIcon(c.country);
+    if (flag) row.appendChild(flag);
+    row.appendChild(textEl);
+    wrap.appendChild(row);
+  }
+  updateManualCount();
+}
+function renderManualGroupDots() {
+  // 勾选变化后只刷新分组胶囊的绿点，不重建列表（避免滚动位置丢失）
+  const grouped = candidateGroups();
+  const capsules = $("manualEditGroups").querySelectorAll(".candidateGroupCapsule");
+  capsules.forEach((capsule, i) => {
+    const name = grouped.groups[i];
+    const dot = capsule.querySelector(".groupDot");
+    if (!dot || !name) return;
+    const on = name === editingGroup || grouped.byName.get(name).some((c) => c.checked);
+    dot.classList.toggle("on", on);
+  });
+}
+async function openManualEdit(n) {
+  if (!hasMethod("GetManualNodeEdit")) { setMessage(t("editUnsupported")); return; }
+  try {
+    const data = await App().GetManualNodeEdit(n.id);
+    editingNodeId = (data && data.id) || n.id;
+    $("manualEditName").value = (data && data.name) || n.name || "";
+    editingCandidates = ((data && data.candidates) || []).map((c) => ({
+      name: c.name || "",
+      groupName: c.groupName || "",
+      delayMs: c.delayMs || 0,
+      disabled: !!c.disabled,
+      checked: !!c.checked,
+      country: c.country || "",
+      protocol: c.protocol || "",
+    }));
+    const checkedCandidate = editingCandidates.find((c) => c.checked);
+    editingGroup = checkedCandidate ? (checkedCandidate.groupName || t("selfBuilt")) : "";
+    $("manualEditError").textContent = "";
+    renderManualCandidates();
+    const panel = $("manualEditPanel");
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("manualEditName").focus();
+  } catch (e) {
+    setMessage(t("opFailed", { err: errText(e) }));
+  }
+}
+$("manualEditCancel").onclick = () => {
+  $("manualEditPanel").hidden = true;
+  $("manualEditError").textContent = "";
+  editingNodeId = "";
+};
+$("manualEditSave").onclick = async () => {
+  const name = $("manualEditName").value.trim();
+  if (!name) {
+    $("manualEditError").textContent = t("fillNodeName");
+    setMessage(t("fillNodeName"));
+    $("manualEditName").focus();
+    return;
+  }
+  if (!hasMethod("EditManualNode")) {
+    $("manualEditError").textContent = t("editUnsupported");
+    setMessage(t("editUnsupported"));
+    return;
+  }
+  captureCandidateChecks();
+  const frontNames = editingCandidates.filter((c) => c.checked).map((c) => c.name);
+  const saveBtn = $("manualEditSave");
+  saveBtn.disabled = true;
+  $("manualEditCancel").disabled = true;
+  saveBtn.textContent = t("saving");
+  try {
+    const st = await App().EditManualNode(editingNodeId, name, frontNames);
+    $("manualEditPanel").hidden = true;
+    $("manualEditError").textContent = "";
+    editingNodeId = "";
+    await refresh();
+    setMessage((st && st.message) || t("editSaved"));
+  } catch (e) {
+    const msg = t("opFailed", { err: errText(e) });
+    $("manualEditError").textContent = msg;
+    setMessage(msg);
+  } finally {
+    saveBtn.disabled = false;
+    $("manualEditCancel").disabled = false;
+    saveBtn.textContent = t("save");
+  }
+};
+
+/* ---------- ＋添加菜单 / 手动 SOCKS / 剪贴板导入 ---------- */
+function closeSocksDialog(clearAll) {
+  $("socksOverlay").hidden = true;
+  $("socksPassword").value = "";
+  $("socksError").textContent = "";
+  if (clearAll) {
+    $("socksName").value = "";
+    $("socksServer").value = "";
+    $("socksPort").value = "";
+    $("socksUsername").value = "";
+  }
+}
+function openSocksDialog() {
+  $("socksError").textContent = "";
+  $("socksOverlay").hidden = false;
+  $("socksName").focus();
+}
+$("socksCancelBtn").onclick = () => closeSocksDialog(false);
+$("socksOverlay").addEventListener("click", (ev) => {
+  if (ev.target === $("socksOverlay")) closeSocksDialog(false);
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if (!$("socksOverlay").hidden) closeSocksDialog(false);
+  else closeMenus();
+});
+$("socksSaveBtn").onclick = async () => {
+  const name = $("socksName").value.trim();
+  const server = $("socksServer").value.trim();
+  const portText = $("socksPort").value.trim();
+  const fail = (msg, focusId) => {
+    $("socksError").textContent = msg;
+    setMessage(msg);
+    if (focusId) $(focusId).focus();
+  };
+  if (!name || !server || !portText) {
+    fail(t("socksFillRequired"), !name ? "socksName" : (!server ? "socksServer" : "socksPort"));
+    return;
+  }
+  const port = Number(portText);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    fail(t("socksPortInvalid"), "socksPort");
+    return;
+  }
+  if (!hasMethod("AddSocksNode")) { fail(t("socksUnsupported")); return; }
+  const saveBtn = $("socksSaveBtn");
+  saveBtn.disabled = true;
+  saveBtn.textContent = t("saving");
+  try {
+    const res = await App().AddSocksNode(
+      name, server, port, $("socksUsername").value.trim(), $("socksPassword").value);
+    const added = res && typeof res.added === "number" ? res.added : null;
+    if (added !== null && added <= 0) {
+      const parts = [];
+      if (res.message) parts.push(res.message);
+      if (res.errors && res.errors.length) parts.push(t("errorsPrefix", { errors: res.errors.join("；") }));
+      fail(parts.join(" ") || t("socksAddFailed"));
+      return;
+    }
+    closeSocksDialog(true);
+    await refresh();
+    if (res) showResult(res);
+    else setMessage(t("socksAdded"));
+  } catch (e) {
+    fail(t("opFailed", { err: errText(e) }));
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = t("save");
+  }
+};
+async function importFromClipboard() {
+  if (!hasMethod("ImportFromClipboard")) { setMessage(t("clipboardUnsupported")); return; }
+  setMessage(t("clipboardImporting"));
+  const res = await App().ImportFromClipboard();
+  await refresh();
+  const hasInfo = res && (res.message || typeof res.added === "number" ||
+    (res.errors && res.errors.length));
+  if (hasInfo) showResult(res);
+  else setMessage(t("clipboardNoResult"));
+}
+function handleAddAction(action) {
+  if (action === "sub") {
+    gotoPage("config");
+    $("subName").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("subName").focus();
+  } else if (action === "import") {
+    gotoPage("config");
+    $("importText").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("importText").focus();
+  } else if (action === "socks") {
+    openSocksDialog();
+  } else if (action === "clipboard") {
+    run(importFromClipboard);
+  }
+}
+[["nodesAddBtn", "nodesAddMenu"], ["configAddBtn", "configAddMenu"]].forEach(([btnId, menuId]) => {
+  $(btnId).onclick = (ev) => {
+    ev.stopPropagation();
+    const menu = $(menuId);
+    const willShow = menu.hidden;
+    closeMenus();
+    menu.hidden = !willShow;
+    $(btnId).setAttribute("aria-expanded", willShow ? "true" : "false");
+  };
+});
+document.querySelectorAll("[data-add-action]").forEach((item) => {
+  item.onclick = () => {
+    const action = item.dataset.addAction;
+    closeMenus();
+    handleAddAction(action);
+  };
+});
+
+/* ---------- 管理规则集：更新时间 / 单个更新 / 更新全部 ---------- */
+const ruleSetsByKey = new Map();
+let ruleSetsLoaded = false;
+let ruleSetBusy = false;
+function canonicalRuleSetKey(info) {
+  const table = {
+    "geosite-cn": "geosite-cn", "geoip-cn": "geoip-cn",
+    "geosite-geolocation-!cn": "geolocation-!cn", "geolocation-!cn": "geolocation-!cn",
+    "geosite-category-ads-all": "ads", "category-ads-all": "ads", "ads-all": "ads", "ads": "ads",
+    "geosite-private": "private", "private": "private",
+  };
+  const raw = [info && info.key, info && info.tag];
+  for (const r of raw) {
+    if (typeof r === "string" && table[r.trim().toLowerCase()]) return table[r.trim().toLowerCase()];
+  }
+  return (info && (info.key || info.tag)) || "";
+}
+function ruleSetUpdatedText(info) {
+  if (!ruleSetsLoaded) return "—";
+  const v = info ? info.updatedAt : 0;
+  if (!v) return t("ruleSetNeverUpdated");
+  let ms = 0;
+  if (typeof v === "number") ms = v < 1e11 ? v * 1000 : v;
+  else ms = Date.parse(v);
+  if (!ms || isNaN(ms)) return t("ruleSetNeverUpdated");
+  return t("ruleSetUpdatedAt", { time: fmtUpdatedAt(ms) });
+}
+function renderRuleSetTimes() {
+  document.querySelectorAll(".rsUpdateBtn").forEach((btn) => {
+    const row = btn.closest(".switchRow");
+    const el = row ? row.querySelector(".rsUpdated") : null;
+    if (el) el.textContent = ruleSetUpdatedText(ruleSetsByKey.get(btn.dataset.rsKey));
+  });
+}
+async function loadRuleSets(reportError) {
+  if (!hasMethod("ListRuleSets")) { ruleSetsLoaded = false; renderRuleSetTimes(); return; }
+  try {
+    const list = (await App().ListRuleSets()) || [];
+    ruleSetsByKey.clear();
+    list.forEach((info) => {
+      const key = canonicalRuleSetKey(info);
+      if (key) ruleSetsByKey.set(key, info);
+    });
+    ruleSetsLoaded = true;
+  } catch (e) {
+    if (reportError) setMessage(t("opFailed", { err: errText(e) }));
+  }
+  renderRuleSetTimes();
+}
+function setRuleSetBusy(busy, activeBtn) {
+  ruleSetBusy = busy;
+  document.querySelectorAll(".rsUpdateBtn").forEach((b) => {
+    b.disabled = busy;
+    b.textContent = busy && b === activeBtn ? t("ruleSetUpdating") : t("menuUpdate");
+  });
+  const allBtn = $("updateAllRuleSetsBtn");
+  allBtn.disabled = busy;
+  allBtn.textContent = busy && allBtn === activeBtn ? t("ruleSetUpdating") : t("ruleSetUpdateAll");
+}
+async function updateRuleSets(method, invoke, btn, doneKey) {
+  if (ruleSetBusy) return;
+  if (!hasMethod(method)) { setMessage(t("ruleSetUpdateUnsupported")); return; }
+  setRuleSetBusy(true, btn);
+  try {
+    const st = await invoke();
+    await loadRuleSets(true);
+    setMessage((st && st.message) || t(doneKey));
+  } catch (e) {
+    setMessage(t("opFailed", { err: errText(e) }));
+  } finally {
+    setRuleSetBusy(false, null);
+  }
+}
+document.querySelectorAll(".rsUpdateBtn").forEach((btn) => {
+  btn.onclick = () => {
+    const info = ruleSetsByKey.get(btn.dataset.rsKey);
+    const backendKey = (info && info.key) || btn.dataset.rsKey;
+    updateRuleSets("UpdateRuleSet", () => App().UpdateRuleSet(backendKey), btn, "ruleSetUpdated");
+  };
+});
+$("updateAllRuleSetsBtn").onclick = (ev) =>
+  updateRuleSets("UpdateAllRuleSets", () => App().UpdateAllRuleSets(), ev.currentTarget, "ruleSetsUpdatedAll");
+
 /* ---------- 刷新 / 轮询 ---------- */
 async function refresh() {
   nodes = (await App().ListNodes()) || [];
   groups = hasMethod("ListGroups") ? ((await App().ListGroups()) || []) : [];
   settings = normalizeSettings(await App().GetSettings());
   syncSettingsUI();
+  await loadRuleSets(false);
   renderStatus(await App().GetStatus());
   renderNodes();
   renderGroups();

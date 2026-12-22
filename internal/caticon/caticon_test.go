@@ -1,0 +1,125 @@
+package caticon
+
+import (
+	"bytes"
+	"encoding/binary"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPNGMagicAndSize(t *testing.T) {
+	data, err := PNG(64, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G'}) {
+		t.Fatal("missing PNG magic")
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Width != 64 || cfg.Height != 64 {
+		t.Fatalf("size = %dx%d", cfg.Width, cfg.Height)
+	}
+	if _, err := PNG(0, true); err == nil {
+		t.Fatal("size 0 must error")
+	}
+}
+
+func TestICOMagicAndEntries(t *testing.T) {
+	data, err := ICO(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 6 || data[0] != 0 || data[1] != 0 || data[2] != 1 || data[3] != 0 {
+		t.Fatalf("bad ICONDIR header: % x", data[:6])
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:6]))
+	if count != len(DefaultSizes) {
+		t.Fatalf("count = %d, want %d", count, len(DefaultSizes))
+	}
+	for i, size := range DefaultSizes {
+		entry := data[6+i*16 : 6+(i+1)*16]
+		wantDim := byte(size)
+		if size == 256 {
+			wantDim = 0
+		}
+		if entry[0] != wantDim || entry[1] != wantDim {
+			t.Fatalf("entry %d dim = %d/%d, want %d", i, entry[0], entry[1], wantDim)
+		}
+		length := int(binary.LittleEndian.Uint32(entry[8:12]))
+		offset := int(binary.LittleEndian.Uint32(entry[12:16]))
+		if offset+length > len(data) {
+			t.Fatalf("entry %d out of range", i)
+		}
+		if !bytes.HasPrefix(data[offset:], []byte{0x89, 'P', 'N', 'G'}) {
+			t.Fatalf("entry %d is not PNG data", i)
+		}
+	}
+	if _, err := ICO(true, []int{512}); err == nil {
+		t.Fatal("ICO size 512 must error")
+	}
+}
+
+func TestConnectedRingDiffers(t *testing.T) {
+	on := Draw(128, true)
+	off := Draw(128, false)
+	// Top-centre pixel sits on the ring: green vs grey.
+	onPx := on.RGBAAt(64, 6)
+	offPx := off.RGBAAt(64, 6)
+	if onPx == offPx {
+		t.Fatalf("ring colour must differ by state, both %v", onPx)
+	}
+	if !(onPx.G > onPx.R && onPx.G > onPx.B) {
+		t.Fatalf("connected ring should be green-dominant: %v", onPx)
+	}
+	diff := int(offPx.R) - int(offPx.G)
+	if diff < -16 || diff > 16 {
+		t.Fatalf("disconnected ring should be grey: %v", offPx)
+	}
+	// Face centre is the cat (orange/cream), not transparent.
+	centre := on.RGBAAt(64, 80)
+	if centre.A == 0 {
+		t.Fatal("face centre must be opaque")
+	}
+	// Corners stay transparent.
+	if corner := on.RGBAAt(0, 0); corner.A != 0 {
+		t.Fatalf("corner must be transparent: %v", corner)
+	}
+	onPNG, _ := PNG(32, true)
+	offPNG, _ := PNG(32, false)
+	if bytes.Equal(onPNG, offPNG) {
+		t.Fatal("connected/disconnected PNGs must differ")
+	}
+}
+
+// TestGenerateBuildIcons materialises build/appicon.png and
+// build/windows/icon.ico from the drawn cat. The repository push
+// channel is text-only, so CI's `go test ./internal/...` step (which
+// runs before `wails build`) regenerates the binary icons in the CI
+// working tree; wails then embeds the cat into MuBox.exe (desktop /
+// taskbar / start menu) and the NSIS installer picks up icon.ico.
+func TestGenerateBuildIcons(t *testing.T) {
+	pngData, err := PNG(1024, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	icoData, err := ICO(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{
+		"../../build/appicon.png":      pngData,
+		"../../build/windows/icon.ico": icoData,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

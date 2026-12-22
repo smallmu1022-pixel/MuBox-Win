@@ -10,23 +10,26 @@ html, body { margin: 0; height: 100%; }
   --surface-muted: rgba(226, 235, 245, 0.75);
   --border: rgba(70, 100, 140, 0.22);
   --text: #16283d;
-  --muted: #5b7189;
+  --muted: #4c627a;
   --accent: #2f7fd0;
   --accent-soft: rgba(80, 150, 225, 0.20);
   --accent-text: #1c66b4;
-  --green: #22a35a;
+  --green: #177245;
   --green-soft: rgba(34, 163, 90, 0.16);
-  --amber: #d98a16;
+  --amber: #b96f00;
+  --amber-text: #8f5500;
   --amber-soft: rgba(217, 138, 22, 0.16);
-  --danger: #c8452c;
-  --shadow: 0 10px 30px rgba(40, 70, 110, 0.12);
+  --danger: #b23a24;
+  --shadow: 0 12px 32px rgba(40, 70, 110, 0.16), 0 2px 8px rgba(40, 70, 110, 0.10);
+  --accent-grad: linear-gradient(135deg, #1c66b4, #5b4bc4);
   --input-bg: rgba(255, 255, 255, 0.85);
+  --aurora: radial-gradient(560px 380px at 12% -6%, rgba(96,165,250,.34), transparent 62%), radial-gradient(520px 360px at 88% 4%, rgba(167,139,250,.30), transparent 62%), radial-gradient(600px 420px at 72% 108%, rgba(45,212,191,.24), transparent 62%), radial-gradient(420px 300px at 6% 96%, rgba(244,114,182,.18), transparent 62%);
 }
 
 @media (prefers-color-scheme: dark) {
   html.follow-system {
-    --bg-1: #141b24;
-    --bg-2: #1d2733;
+    --bg-1: #0a1120;
+    --bg-2: #101a2e;
     --surface: rgba(38, 49, 63, 0.78);
     --surface-strong: rgba(44, 57, 72, 0.92);
     --surface-muted: rgba(30, 40, 52, 0.80);
@@ -39,10 +42,13 @@ html, body { margin: 0; height: 100%; }
     --green: #3ec47c;
     --green-soft: rgba(62, 196, 124, 0.18);
     --amber: #eda93e;
+    --amber-text: #f2b95c;
     --amber-soft: rgba(237, 169, 62, 0.18);
-    --danger: #e87a63;
-    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    --danger: #f0937d;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
+    --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
     --input-bg: rgba(24, 33, 44, 0.85);
+    --aurora: radial-gradient(640px 420px at 10% -8%, rgba(59,130,246,.36), transparent 62%), radial-gradient(560px 400px at 90% 2%, rgba(139,92,246,.34), transparent 62%), radial-gradient(640px 460px at 74% 110%, rgba(20,184,166,.26), transparent 62%), radial-gradient(460px 320px at 4% 98%, rgba(56,189,248,.20), transparent 62%);
   }
 }
 
@@ -50,7 +56,8 @@ body {
   display: flex;
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   color: var(--text);
-  background: linear-gradient(145deg, var(--bg-1), var(--bg-2));
+  background: var(--aurora), linear-gradient(145deg, var(--bg-1), var(--bg-2));
+  background-attachment: fixed;
   transition: background 250ms ease, color 250ms ease;
 }
 
@@ -130,9 +137,9 @@ h2 { font-size: 16px; margin: 0 0 12px; }
 .formCard { padding: 18px 20px; }
 
 .row { display: flex; gap: 10px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
-.row input[type="text"] { flex: 1; min-width: 140px; }
+.row input[type="text"], .row input[type="password"] { flex: 1; min-width: 140px; }
 
-input[type="text"], textarea, select {
+input[type="text"], input[type="password"], textarea, select {
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -143,7 +150,7 @@ input[type="text"], textarea, select {
   transition: border-color 250ms ease, background 250ms ease;
 }
 textarea { width: 100%; resize: vertical; }
-input[type="text"]:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+input[type="text"]:focus, input[type="password"]:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 
 button {
   padding: 9px 18px;
@@ -195,8 +202,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .catBtn {
   width: 200px; height: 200px;
   border-radius: 50%;
-  border: 3px solid var(--accent);
-  background: var(--accent-soft);
+  border: 3px solid var(--muted);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255,255,255,.35);
+  background: var(--surface-muted);
+  color: var(--muted);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -204,11 +213,11 @@ button:disabled { opacity: 0.5; cursor: default; }
   gap: 2px;
   transition: background 250ms ease, border-color 250ms ease, transform 250ms ease;
 }
-.catBtn:hover { background: var(--accent-soft); transform: scale(1.02); }
-.catBtn.connected { border-color: var(--green); background: var(--green-soft); }
-.catBtn.connecting { border-color: var(--amber); background: var(--amber-soft); }
-.catGlyph { font-size: 64px; font-weight: 700; line-height: 1.1; }
-.catLabel { font-size: 15px; color: var(--accent-text); font-weight: 600; }
+.catBtn:hover { background: var(--surface-muted); transform: scale(1.02); }
+.catBtn.connected { border-color: var(--green); background: var(--green-soft); color: var(--green); box-shadow: 0 0 0 6px var(--green-soft), 0 14px 44px rgba(34,197,94,.38); }
+.catBtn.connecting { border-color: var(--amber); background: var(--amber-soft); color: var(--amber); }
+.catSvg { width: 104px; height: 104px; flex: 0 0 auto; }
+.catLabel { font-size: 15px; color: var(--muted); font-weight: 600; }
 .catBtn.connected .catLabel { color: var(--green); }
 .catBtn.connecting .catLabel { color: var(--amber); }
 
@@ -257,12 +266,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .groupHead .groupCount { color: var(--muted); font-size: 13px; font-weight: 400; }
 .groupBlock.collapsed .nodeList { display: none; }
 
-.nodeList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.nodeList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .nodeRow {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 13px 16px;
+  gap: 10px;
+  padding: 8px 14px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -273,13 +282,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 .nodeRow.selected { background: var(--accent-soft); border-color: var(--accent); }
 .nodeRow.disabled { opacity: 0.45; cursor: not-allowed; }
 .nodeRow .nName { font-weight: 600; flex: 1 1 auto; min-width: 0; word-break: break-all; }
-.nodeRow .nMeta { color: var(--muted); font-size: 13px; flex: 0 1 auto; white-space: nowrap; }
 .nodeRow .nDelay { font-weight: 600; white-space: nowrap; min-width: 86px; text-align: right; }
 .nodeRow .nDelay.good { color: var(--green); }
 .nodeRow .nDelay.bad { color: var(--danger); }
 .nodeRow .nDelay.untested { color: var(--muted); font-weight: 400; }
 .nodeRow .nDelay .cur { color: var(--accent-text); }
-.frontCheck { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .emptyHint { color: var(--muted); padding: 18px 6px; }
 
 /* ---------- 配置管理 ---------- */
@@ -465,3 +472,390 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
   .catBtn { width: 172px; height: 172px; }
   .statGrid, .bottomBar { gap: 10px; }
 }
+
+/* ---------- 标题行 + 蓝色圆形添加按钮 / 菜单 ---------- */
+.pageTitleRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  margin-bottom: 18px;
+}
+.pageTitleRow .pageTitle { margin: 0; }
+.addMenuWrap { position: relative; flex: 0 0 auto; }
+.addBtn {
+  width: 38px; height: 38px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  font-size: 22px; line-height: 1; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.addBtn:hover { background: var(--accent); opacity: 0.88; }
+.addMenu { right: 0; top: 46px; min-width: 200px; }
+
+/* ---------- 规则集行：更新时间 + 更新按钮 + 开关不重叠 ---------- */
+.cardHeadRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.cardHeadRow h2 { margin: 0; }
+.switchRow { gap: 16px; }
+.rsActions { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.rsUpdated { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+/* ---------- 自建节点编辑 / SOCKS 表单 ---------- */
+.fieldRow { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; font-size: 14px; }
+.fieldRow input { width: 100%; }
+.formError { color: var(--danger); font-size: 13px; min-height: 1.2em; margin: 6px 0 0; word-break: break-all; }
+.formError:empty { min-height: 0; margin: 0; }
+.candidateList {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  max-height: 264px; overflow-y: auto; padding: 4px 6px;
+}
+.candidateRow {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 8px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 14px;
+}
+.candidateRow:last-child { border-bottom: 0; }
+.candidateRow.disabled { opacity: 0.45; cursor: not-allowed; }
+.candidateRow .cName { font-weight: 600; flex: 1 1 auto; min-width: 0; word-break: break-all; }
+.candidateRow .cGroup { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.candidateRow .cDelay { font-weight: 600; white-space: nowrap; min-width: 64px; text-align: right; }
+.candidateRow .cDelay.good { color: var(--green); }
+.candidateRow .cDelay.bad { color: var(--danger); }
+.candidateRow .cDelay.untested { color: var(--muted); font-weight: 400; }
+.candidateEmpty { color: var(--muted); padding: 12px 8px; font-size: 14px; }
+#manualEditPanel[hidden] { display: none; }
+
+.overlay {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(18, 32, 50, 0.38);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.overlay[hidden] { display: none; }
+.socksDialog { width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; margin-bottom: 0; }
+
+/* ---------- 国家小旗徽章（CSS 渐变简化旗面，无 emoji；未知代码显示两字母） ---------- */
+.flagIcon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 15px; flex: 0 0 auto;
+  border-radius: 3px; border: 1px solid rgba(70, 100, 140, 0.45);
+  background: var(--muted); color: #ffffff;
+  font-size: 8px; font-weight: 700; line-height: 1; letter-spacing: 0.2px;
+  overflow: hidden; vertical-align: middle;
+}
+.flagIcon[hidden] { display: none; }
+.flagIcon[data-country="AD"], .flagIcon[data-country="AE"], .flagIcon[data-country="AF"], .flagIcon[data-country="AG"], .flagIcon[data-country="AI"], .flagIcon[data-country="AM"], .flagIcon[data-country="AQ"], .flagIcon[data-country="AR"], .flagIcon[data-country="AS"], .flagIcon[data-country="AT"], .flagIcon[data-country="AU"], .flagIcon[data-country="AW"], .flagIcon[data-country="AX"], .flagIcon[data-country="AZ"], .flagIcon[data-country="BB"], .flagIcon[data-country="BD"], .flagIcon[data-country="BE"], .flagIcon[data-country="BG"], .flagIcon[data-country="BH"], .flagIcon[data-country="BL"], .flagIcon[data-country="BM"], .flagIcon[data-country="BN"], .flagIcon[data-country="BQ"], .flagIcon[data-country="BR"], .flagIcon[data-country="BS"], .flagIcon[data-country="BV"], .flagIcon[data-country="BY"], .flagIcon[data-country="BZ"], .flagIcon[data-country="CA"], .flagIcon[data-country="CC"], .flagIcon[data-country="CH"], .flagIcon[data-country="CK"], .flagIcon[data-country="CL"], .flagIcon[data-country="CO"], .flagIcon[data-country="CR"], .flagIcon[data-country="CU"], .flagIcon[data-country="CW"], .flagIcon[data-country="CX"], .flagIcon[data-country="CY"], .flagIcon[data-country="CZ"], .flagIcon[data-country="DE"], .flagIcon[data-country="DK"], .flagIcon[data-country="DM"], .flagIcon[data-country="DO"], .flagIcon[data-country="DZ"], .flagIcon[data-country="EE"], .flagIcon[data-country="EG"], .flagIcon[data-country="ES"], .flagIcon[data-country="FI"], .flagIcon[data-country="FJ"], .flagIcon[data-country="FK"], .flagIcon[data-country="FM"], .flagIcon[data-country="FO"], .flagIcon[data-country="FR"], .flagIcon[data-country="GB"], .flagIcon[data-country="GD"], .flagIcon[data-country="GE"], .flagIcon[data-country="GF"], .flagIcon[data-country="GG"], .flagIcon[data-country="GI"], .flagIcon[data-country="GL"], .flagIcon[data-country="GP"], .flagIcon[data-country="GR"], .flagIcon[data-country="GS"], .flagIcon[data-country="GT"], .flagIcon[data-country="GU"], .flagIcon[data-country="GY"], .flagIcon[data-country="HK"], .flagIcon[data-country="HM"], .flagIcon[data-country="HN"], .flagIcon[data-country="HR"], .flagIcon[data-country="HT"], .flagIcon[data-country="HU"], .flagIcon[data-country="ID"], .flagIcon[data-country="IE"], .flagIcon[data-country="IL"], .flagIcon[data-country="IM"], .flagIcon[data-country="IN"], .flagIcon[data-country="IO"], .flagIcon[data-country="IQ"], .flagIcon[data-country="IR"], .flagIcon[data-country="IS"], .flagIcon[data-country="IT"], .flagIcon[data-country="JE"], .flagIcon[data-country="JM"], .flagIcon[data-country="JO"], .flagIcon[data-country="JP"], .flagIcon[data-country="KE"], .flagIcon[data-country="KG"], .flagIcon[data-country="KH"], .flagIcon[data-country="KI"], .flagIcon[data-country="KN"], .flagIcon[data-country="KR"], .flagIcon[data-country="KW"], .flagIcon[data-country="KY"], .flagIcon[data-country="KZ"], .flagIcon[data-country="LB"], .flagIcon[data-country="LC"], .flagIcon[data-country="LI"], .flagIcon[data-country="LK"], .flagIcon[data-country="LT"], .flagIcon[data-country="LU"], .flagIcon[data-country="LV"], .flagIcon[data-country="MA"], .flagIcon[data-country="MC"], .flagIcon[data-country="MD"], .flagIcon[data-country="MF"], .flagIcon[data-country="MH"], .flagIcon[data-country="MM"], .flagIcon[data-country="MN"], .flagIcon[data-country="MO"], .flagIcon[data-country="MP"], .flagIcon[data-country="MQ"], .flagIcon[data-country="MS"], .flagIcon[data-country="MT"], .flagIcon[data-country="MX"], .flagIcon[data-country="MY"], .flagIcon[data-country="NC"], .flagIcon[data-country="NF"], .flagIcon[data-country="NG"], .flagIcon[data-country="NI"], .flagIcon[data-country="NL"], .flagIcon[data-country="NO"], .flagIcon[data-country="NP"], .flagIcon[data-country="NR"], .flagIcon[data-country="NU"], .flagIcon[data-country="NZ"], .flagIcon[data-country="OM"], .flagIcon[data-country="PA"], .flagIcon[data-country="PE"], .flagIcon[data-country="PF"], .flagIcon[data-country="PG"], .flagIcon[data-country="PH"], .flagIcon[data-country="PK"], .flagIcon[data-country="PL"], .flagIcon[data-country="PM"], .flagIcon[data-country="PR"], .flagIcon[data-country="PS"], .flagIcon[data-country="PT"], .flagIcon[data-country="PW"], .flagIcon[data-country="QA"], .flagIcon[data-country="RE"], .flagIcon[data-country="RO"], .flagIcon[data-country="RS"], .flagIcon[data-country="RU"], .flagIcon[data-country="SA"], .flagIcon[data-country="SB"], .flagIcon[data-country="SE"], .flagIcon[data-country="SG"], .flagIcon[data-country="SH"], .flagIcon[data-country="SI"], .flagIcon[data-country="SJ"], .flagIcon[data-country="SK"], .flagIcon[data-country="SM"], .flagIcon[data-country="SR"], .flagIcon[data-country="SV"], .flagIcon[data-country="SX"], .flagIcon[data-country="SY"], .flagIcon[data-country="TC"], .flagIcon[data-country="TF"], .flagIcon[data-country="TH"], .flagIcon[data-country="TJ"], .flagIcon[data-country="TK"], .flagIcon[data-country="TM"], .flagIcon[data-country="TN"], .flagIcon[data-country="TO"], .flagIcon[data-country="TR"], .flagIcon[data-country="TT"], .flagIcon[data-country="TV"], .flagIcon[data-country="TW"], .flagIcon[data-country="UA"], .flagIcon[data-country="UM"], .flagIcon[data-country="US"], .flagIcon[data-country="UZ"], .flagIcon[data-country="VA"], .flagIcon[data-country="VC"], .flagIcon[data-country="VE"], .flagIcon[data-country="VG"], .flagIcon[data-country="VI"], .flagIcon[data-country="VN"], .flagIcon[data-country="VU"], .flagIcon[data-country="WF"], .flagIcon[data-country="WS"], .flagIcon[data-country="YE"], .flagIcon[data-country="YT"], .flagIcon[data-country="ZA"] { color: transparent; }
+.flagIcon[data-country="JP"] { background: radial-gradient(circle at 50% 50%, #bc002d 0 4.5px, transparent calc(4.5px + 0.5px)), #ffffff; }
+.flagIcon[data-country="HK"] { background: radial-gradient(circle at 50% 50%, #ffffff 0 3px, transparent calc(3px + 0.5px)), #de2910; }
+.flagIcon[data-country="UM"], .flagIcon[data-country="US"] { background: linear-gradient(#3c3b6e, #3c3b6e) left top / 48% 52% no-repeat, repeating-linear-gradient(to bottom, #b22234 0 2px, #ffffff 2px 4px); }
+.flagIcon[data-country="GB"] { background: linear-gradient(to right, transparent 42.0%, #c8102e 42.0% 58.0%, transparent 58.0%), linear-gradient(to bottom, transparent 42.0%, #c8102e 42.0% 58.0%, transparent 58.0%), linear-gradient(to right, transparent 35.0%, #ffffff 35.0% 65.0%, transparent 65.0%), linear-gradient(to bottom, transparent 35.0%, #ffffff 35.0% 65.0%, transparent 65.0%), #012169; }
+.flagIcon[data-country="KR"] { background: radial-gradient(circle at 50% 40%, #cd2e3a 0 3.5px, transparent 4px), radial-gradient(circle at 50% 62%, #0047a0 0 3.5px, transparent 4px), #ffffff; }
+.flagIcon[data-country="TW"] { background: radial-gradient(circle at 25% 25%, #ffffff 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(#000095, #000095) left top / 50% 50% no-repeat, #fe0000; }
+.flagIcon[data-country="ID"], .flagIcon[data-country="MC"], .flagIcon[data-country="SG"] { background: linear-gradient(to bottom, #ed2939 0.0% 50.0%, #ffffff 50.0% 100.0%); }
+.flagIcon[data-country="DE"] { background: linear-gradient(to bottom, #000000 0.0% 33.33%, #dd0000 33.33% 66.67%, #ffcc00 66.67% 100.0%); }
+.flagIcon[data-country="BL"], .flagIcon[data-country="FR"], .flagIcon[data-country="GP"], .flagIcon[data-country="MF"], .flagIcon[data-country="YT"] { background: linear-gradient(to right, #0055a4 0.0% 33.33%, #ffffff 33.33% 66.67%, #ef4135 66.67% 100.0%); }
+.flagIcon[data-country="LU"], .flagIcon[data-country="NL"] { background: linear-gradient(to bottom, #ae1c28 0.0% 33.33%, #ffffff 33.33% 66.67%, #21468b 66.67% 100.0%); }
+.flagIcon[data-country="CA"] { background: linear-gradient(to right, #d80621 0% 25%, #ffffff 25% 75%, #d80621 75% 100%); }
+.flagIcon[data-country="AU"], .flagIcon[data-country="HM"] { background: radial-gradient(circle at 25% 72%, #ffffff 0 2px, transparent calc(2px + 0.5px)), #00247d; }
+.flagIcon[data-country="IN"] { background: linear-gradient(to bottom, #ff9933 0.0% 33.33%, #ffffff 33.33% 66.67%, #138808 66.67% 100.0%); }
+.flagIcon[data-country="CR"], .flagIcon[data-country="TH"] { background: linear-gradient(to bottom, #a51931 0% 17%, #f4f5f8 17% 33%, #2d2a4a 33% 67%, #f4f5f8 67% 83%, #a51931 83% 100%); }
+.flagIcon[data-country="VN"] { background: radial-gradient(circle at 50% 50%, #ffde00 0 3px, transparent calc(3px + 0.5px)), #da251d; }
+.flagIcon[data-country="MY"] { background: radial-gradient(circle at 24% 26%, #ffcc00 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(#010066, #010066) left top / 48% 52% no-repeat, repeating-linear-gradient(to bottom, #cc0001 0 2px, #ffffff 2px 4px); }
+.flagIcon[data-country="PH"] { background: linear-gradient(135deg, #ffffff 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #ffffff 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #0038a8 0.0% 50.0%, #ce1126 50.0% 100.0%); }
+.flagIcon[data-country="RU"], .flagIcon[data-country="SI"], .flagIcon[data-country="SK"] { background: linear-gradient(to bottom, #ffffff 0.0% 33.33%, #0039a6 33.33% 66.67%, #d52b1e 66.67% 100.0%); }
+.flagIcon[data-country="TN"], .flagIcon[data-country="TR"] { background: radial-gradient(circle at 44% 50%, #ffffff 0 4px, transparent calc(4px + 0.5px)), #e30a17; }
+.flagIcon[data-country="IT"], .flagIcon[data-country="MX"] { background: linear-gradient(to right, #009246 0.0% 33.33%, #ffffff 33.33% 66.67%, #ce2b37 66.67% 100.0%); }
+.flagIcon[data-country="ES"] { background: linear-gradient(to bottom, #aa151b 0% 25%, #f1bf00 25% 75%, #aa151b 75% 100%); }
+.flagIcon[data-country="CH"] { background: linear-gradient(to right, transparent 38.0%, #ffffff 38.0% 62.0%, transparent 62.0%), linear-gradient(to bottom, transparent 38.0%, #ffffff 38.0% 62.0%, transparent 62.0%), #da291c; }
+.flagIcon[data-country="SE"] { background: linear-gradient(to right, transparent 21.0%, #fecc00 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #fecc00 37.0% 63.0%, transparent 63.0%), #006aa7; }
+.flagIcon[data-country="PL"] { background: linear-gradient(to bottom, #ffffff 0.0% 50.0%, #dc143c 50.0% 100.0%); }
+.flagIcon[data-country="BR"] { background: radial-gradient(ellipse 8px 5.5px at 50% 50%, #002776 0 3px, #ffdf00 3.5px 8px, transparent 8.5px), #009739; }
+.flagIcon[data-country="AE"] { background: linear-gradient(to right, #ff0000 0 28%, transparent 28%), linear-gradient(to bottom, #00732f 0.0% 33.33%, #ffffff 33.33% 66.67%, #000000 66.67% 100.0%); }
+.flagIcon[data-country="MO"] { background: radial-gradient(circle at 50% 50%, #ffffff 0 3px, transparent calc(3px + 0.5px)), #00785f; }
+.flagIcon[data-country="NZ"] { background: radial-gradient(circle at 74% 34%, #cc142b 0 2px, transparent calc(2px + 0.5px)), #00247d; }
+.flagIcon[data-country="IE"] { background: linear-gradient(to right, #169b62 0.0% 33.33%, #ffffff 33.33% 66.67%, #ff883e 66.67% 100.0%); }
+.flagIcon[data-country="AT"], .flagIcon[data-country="LB"], .flagIcon[data-country="LV"] { background: linear-gradient(to bottom, #ed2939 0% 33%, #ffffff 33% 67%, #ed2939 67% 100%); }
+.flagIcon[data-country="PT"] { background: radial-gradient(circle at 40% 50%, #ffe900 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(to right, #046a38 0% 40%, #da291c 40% 100%); }
+.flagIcon[data-country="GR"] { background: linear-gradient(to right, transparent 20%, #ffffff 20% 28%, transparent 28%) left top / 100% 52% no-repeat, linear-gradient(to bottom, transparent 20%, #ffffff 20% 32%, transparent 32%) left top / 48% 100% no-repeat, linear-gradient(#0d5eaf, #0d5eaf) left top / 48% 52% no-repeat, repeating-linear-gradient(to bottom, #0d5eaf 0 2px, #ffffff 2px 4px); }
+.flagIcon[data-country="UA"] { background: linear-gradient(to bottom, #005bbb 0.0% 50.0%, #ffd500 50.0% 100.0%); }
+.flagIcon[data-country="ZA"] { background: linear-gradient(135deg, #000000 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #000000 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #e03c31 0% 36%, #007749 36% 64%, #001489 64% 100%); }
+.flagIcon[data-country="AR"] { background: linear-gradient(to bottom, #74acdf 0.0% 33.33%, #ffffff 33.33% 66.67%, #74acdf 66.67% 100.0%); }
+.flagIcon[data-country="CL"] { background: linear-gradient(#0039a6, #0039a6) left top / 36% 50% no-repeat, linear-gradient(to bottom, #ffffff 0.0% 50.0%, #d52b1e 50.0% 100.0%); }
+.flagIcon[data-country="IL"] { background: linear-gradient(to bottom, #ffffff 0% 18%, #0038b8 18% 32%, #ffffff 32% 68%, #0038b8 68% 82%, #ffffff 82% 100%); }
+.flagIcon[data-country="SA"] { background: linear-gradient(to bottom, #165d31 0% 44%, #ffffff 44% 50%, #165d31 50% 100%); }
+.flagIcon[data-country="PK"] { background: linear-gradient(to right, #ffffff 0% 25%, #01411c 25% 100%); }
+.flagIcon[data-country="KZ"] { background: radial-gradient(circle at 38% 50%, #fec50c 0 3.5px, transparent calc(3.5px + 0.5px)), #00afca; }
+.flagIcon[data-country="MN"] { background: linear-gradient(to right, #c4272f 0.0% 33.33%, #0066b3 33.33% 66.67%, #c4272f 66.67% 100.0%); }
+.flagIcon[data-country="KH"] { background: linear-gradient(to bottom, #032ea1 0% 25%, #e00025 25% 75%, #032ea1 75% 100%); }
+.flagIcon[data-country="MM"] { background: linear-gradient(to bottom, #fecb00 0.0% 33.33%, #34b233 33.33% 66.67%, #ea2839 66.67% 100.0%); }
+.flagIcon[data-country="BN"] { background: linear-gradient(155deg, transparent 40%, #ffffff 40% 50%, #000000 50% 60%, transparent 60%), #f7e017; }
+.flagIcon[data-country="BD"] { background: radial-gradient(circle at 46% 50%, #f42a41 0 4.5px, transparent calc(4.5px + 0.5px)), #006a4e; }
+.flagIcon[data-country="QA"] { background: linear-gradient(to right, #ffffff 0% 32%, #8a1538 32% 100%); }
+.flagIcon[data-country="EG"], .flagIcon[data-country="IQ"], .flagIcon[data-country="SY"], .flagIcon[data-country="YE"] { background: linear-gradient(to bottom, #ce1126 0.0% 33.33%, #ffffff 33.33% 66.67%, #000000 66.67% 100.0%); }
+.flagIcon[data-country="NF"], .flagIcon[data-country="NG"] { background: linear-gradient(to right, #008751 0.0% 33.33%, #ffffff 33.33% 66.67%, #008751 66.67% 100.0%); }
+.flagIcon[data-country="KE"] { background: linear-gradient(to bottom, #000000 0% 30%, #ffffff 30% 36%, #bb0000 36% 64%, #ffffff 64% 70%, #006600 70% 100%); }
+.flagIcon[data-country="MA"] { background: radial-gradient(circle at 50% 50%, #006233 0 2.5px, transparent calc(2.5px + 0.5px)), #c1272d; }
+.flagIcon[data-country="DZ"] { background: linear-gradient(to right, #006233 0.0% 50.0%, #ffffff 50.0% 100.0%); }
+.flagIcon[data-country="PE"] { background: linear-gradient(to right, #d91023 0.0% 33.33%, #ffffff 33.33% 66.67%, #d91023 66.67% 100.0%); }
+.flagIcon[data-country="CO"] { background: linear-gradient(to bottom, #fcd116 0% 50%, #003893 50% 75%, #ce1126 75% 100%); }
+.flagIcon[data-country="VE"] { background: linear-gradient(to bottom, #fcd116 0.0% 33.33%, #00247d 33.33% 66.67%, #cf142b 66.67% 100.0%); }
+.flagIcon[data-country="CU"] { background: linear-gradient(135deg, #cf142b 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #cf142b 50%, transparent 50%) left bottom / 38% 52% no-repeat, repeating-linear-gradient(to bottom, #002a8f 0 2px, #ffffff 2px 4px); }
+.flagIcon[data-country="PR"] { background: linear-gradient(135deg, #002a8f 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #002a8f 50%, transparent 50%) left bottom / 38% 52% no-repeat, repeating-linear-gradient(to bottom, #ed0000 0 2px, #ffffff 2px 4px); }
+.flagIcon[data-country="IS"] { background: linear-gradient(to right, transparent 27.5%, #dc1e35 27.5% 40.5%, transparent 40.5%), linear-gradient(to bottom, transparent 43.5%, #dc1e35 43.5% 56.5%, transparent 56.5%), linear-gradient(to right, transparent 21.0%, #ffffff 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #ffffff 37.0% 63.0%, transparent 63.0%), #02529c; }
+.flagIcon[data-country="BV"], .flagIcon[data-country="NO"], .flagIcon[data-country="SJ"] { background: linear-gradient(to right, transparent 27.5%, #00205b 27.5% 40.5%, transparent 40.5%), linear-gradient(to bottom, transparent 43.5%, #00205b 43.5% 56.5%, transparent 56.5%), linear-gradient(to right, transparent 21.0%, #ffffff 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #ffffff 37.0% 63.0%, transparent 63.0%), #ba0c2f; }
+.flagIcon[data-country="DK"] { background: linear-gradient(to right, transparent 21.0%, #ffffff 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #ffffff 37.0% 63.0%, transparent 63.0%), #c8102e; }
+.flagIcon[data-country="FI"] { background: linear-gradient(to right, transparent 21.0%, #002f6c 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #002f6c 37.0% 63.0%, transparent 63.0%), #ffffff; }
+.flagIcon[data-country="CZ"] { background: linear-gradient(135deg, #11457e 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #11457e 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #ffffff 0.0% 50.0%, #d7141a 50.0% 100.0%); }
+.flagIcon[data-country="HU"] { background: linear-gradient(to bottom, #ce2939 0.0% 33.33%, #ffffff 33.33% 66.67%, #477050 66.67% 100.0%); }
+.flagIcon[data-country="BE"] { background: linear-gradient(to right, #000000 0.0% 33.33%, #fdda24 33.33% 66.67%, #ef3340 66.67% 100.0%); }
+.flagIcon[data-country="EE"] { background: linear-gradient(to bottom, #0072ce 0.0% 33.33%, #000000 33.33% 66.67%, #ffffff 66.67% 100.0%); }
+.flagIcon[data-country="LT"] { background: linear-gradient(to bottom, #fdb913 0.0% 33.33%, #006a44 33.33% 66.67%, #c1272d 66.67% 100.0%); }
+.flagIcon[data-country="HR"] { background: linear-gradient(to bottom, #e8112d 0.0% 33.33%, #ffffff 33.33% 66.67%, #003087 66.67% 100.0%); }
+.flagIcon[data-country="RS"] { background: linear-gradient(to bottom, #c6363c 0.0% 33.33%, #0c4076 33.33% 66.67%, #ffffff 66.67% 100.0%); }
+.flagIcon[data-country="BG"] { background: linear-gradient(to bottom, #ffffff 0.0% 33.33%, #00966e 33.33% 66.67%, #d62612 66.67% 100.0%); }
+.flagIcon[data-country="AD"], .flagIcon[data-country="MD"], .flagIcon[data-country="RO"] { background: linear-gradient(to right, #002b7f 0.0% 33.33%, #fcd116 33.33% 66.67%, #ce1126 66.67% 100.0%); }
+.flagIcon[data-country="BY"] { background: linear-gradient(to bottom, #d22730 0% 67%, #009739 67% 100%); }
+.flagIcon[data-country="GE"] { background: radial-gradient(circle at 24% 24%, #e8112d 0 1.8px, transparent calc(1.8px + 0.5px)), linear-gradient(to right, transparent 41.0%, #e8112d 41.0% 59.0%, transparent 59.0%), linear-gradient(to bottom, transparent 41.0%, #e8112d 41.0% 59.0%, transparent 59.0%), #ffffff; }
+.flagIcon[data-country="AM"] { background: linear-gradient(to bottom, #d90012 0.0% 33.33%, #0033a0 33.33% 66.67%, #f2a800 66.67% 100.0%); }
+.flagIcon[data-country="AZ"] { background: linear-gradient(to bottom, #00b5e2 0.0% 33.33%, #ef3340 33.33% 66.67%, #509e2f 66.67% 100.0%); }
+.flagIcon[data-country="UZ"] { background: linear-gradient(to bottom, #0099b5 0% 32%, #ce1126 32% 36%, #ffffff 36% 64%, #ce1126 64% 68%, #1eb53a 68% 100%); }
+.flagIcon[data-country="KG"] { background: radial-gradient(circle at 50% 50%, #ffef00 0 4px, transparent calc(4px + 0.5px)), #e8112d; }
+.flagIcon[data-country="TJ"] { background: linear-gradient(to bottom, #cc0000 0% 36%, #ffffff 36% 64%, #006600 64% 100%); }
+.flagIcon[data-country="TM"] { background: linear-gradient(to right, #d22630 0% 22%, #00843d 22% 100%); }
+.flagIcon[data-country="AF"] { background: linear-gradient(to right, #000000 0.0% 33.33%, #d32011 33.33% 66.67%, #007a36 66.67% 100.0%); }
+.flagIcon[data-country="IR"] { background: linear-gradient(to bottom, #239f40 0.0% 33.33%, #ffffff 33.33% 66.67%, #da0000 66.67% 100.0%); }
+.flagIcon[data-country="JO"], .flagIcon[data-country="PS"] { background: linear-gradient(135deg, #ce1126 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #ce1126 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #000000 0.0% 33.33%, #ffffff 33.33% 66.67%, #007a3d 66.67% 100.0%); }
+.flagIcon[data-country="KW"] { background: linear-gradient(135deg, #000000 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #000000 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #007a3d 0.0% 33.33%, #ffffff 33.33% 66.67%, #ce1126 66.67% 100.0%); }
+.flagIcon[data-country="OM"] { background: linear-gradient(to right, #ef3340 0 30%, transparent 30%), linear-gradient(to bottom, #ffffff 0.0% 33.33%, #ef3340 33.33% 66.67%, #009639 66.67% 100.0%); }
+.flagIcon[data-country="BH"] { background: linear-gradient(to right, #ffffff 0% 34%, #ce1126 34% 100%); }
+.flagIcon[data-country="CY"] { background: radial-gradient(circle at 50% 50%, #d57800 0 3.5px, transparent calc(3.5px + 0.5px)), #ffffff; }
+.flagIcon[data-country="MT"] { background: linear-gradient(to right, #ffffff 0.0% 50.0%, #cf142b 50.0% 100.0%); }
+.flagIcon[data-country="LI"] { background: linear-gradient(to bottom, #002b7f 0.0% 50.0%, #ce1126 50.0% 100.0%); }
+.flagIcon[data-country="SM"] { background: linear-gradient(to bottom, #ffffff 0.0% 50.0%, #5eb6e4 50.0% 100.0%); }
+.flagIcon[data-country="VA"] { background: linear-gradient(to right, #ffe000 0.0% 50.0%, #ffffff 50.0% 100.0%); }
+.flagIcon[data-country="GI"] { background: linear-gradient(to bottom, #ffffff 0% 67%, #da000c 67% 100%); }
+.flagIcon[data-country="FO"] { background: linear-gradient(to right, transparent 27.5%, #ef3340 27.5% 40.5%, transparent 40.5%), linear-gradient(to bottom, transparent 43.5%, #ef3340 43.5% 56.5%, transparent 56.5%), linear-gradient(to right, transparent 21.0%, #005eb8 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #005eb8 37.0% 63.0%, transparent 63.0%), #ffffff; }
+.flagIcon[data-country="GL"] { background: radial-gradient(circle at 30% 50%, #d00c33 0 3.5px, transparent calc(3.5px + 0.5px)), linear-gradient(to bottom, #ffffff 0.0% 50.0%, #d00c33 50.0% 100.0%); }
+.flagIcon[data-country="IM"] { background: radial-gradient(circle at 50% 50%, #ffffff 0 3px, transparent calc(3px + 0.5px)), #cf142b; }
+.flagIcon[data-country="GG"], .flagIcon[data-country="JE"] { background: linear-gradient(160deg, transparent 44%, #ce1126 44% 56%, transparent 56%), linear-gradient(20deg, transparent 44%, #ce1126 44% 56%, transparent 56%), #ffffff; }
+.flagIcon[data-country="AX"] { background: linear-gradient(to right, transparent 27.5%, #d21034 27.5% 40.5%, transparent 40.5%), linear-gradient(to bottom, transparent 43.5%, #d21034 43.5% 56.5%, transparent 56.5%), linear-gradient(to right, transparent 21.0%, #ffcc00 21.0% 47.0%, transparent 47.0%), linear-gradient(to bottom, transparent 37.0%, #ffcc00 37.0% 63.0%, transparent 63.0%), #0053a5; }
+.flagIcon[data-country="CC"] { background: radial-gradient(circle at 50% 50%, #ffcc00 0 3.5px, transparent calc(3.5px + 0.5px)), #007a3d; }
+.flagIcon[data-country="CX"] { background: radial-gradient(circle at 50% 50%, #ffcc00 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(135deg, #007a3d 50%, #0057a8 50%); }
+.flagIcon[data-country="TK"] { background: radial-gradient(circle at 70% 50%, #ffcc00 0 3px, transparent calc(3px + 0.5px)), #00247d; }
+.flagIcon[data-country="AI"], .flagIcon[data-country="CK"], .flagIcon[data-country="FK"], .flagIcon[data-country="GS"], .flagIcon[data-country="KY"], .flagIcon[data-country="MS"], .flagIcon[data-country="SH"], .flagIcon[data-country="TC"], .flagIcon[data-country="TF"], .flagIcon[data-country="TV"], .flagIcon[data-country="VG"] { background: linear-gradient(#012169, #012169) left top / 48% 52% no-repeat, #5b92e5; }
+.flagIcon[data-country="WS"] { background: linear-gradient(#00247d, #00247d) left top / 48% 52% no-repeat, #ce1126; }
+.flagIcon[data-country="TO"] { background: linear-gradient(#ffffff, #ffffff) left top / 48% 52% no-repeat, #c10000; }
+.flagIcon[data-country="FJ"] { background: linear-gradient(#012169, #012169) left top / 48% 52% no-repeat, #68bfe5; }
+.flagIcon[data-country="PG"] { background: radial-gradient(circle at 70% 30%, #fcd116 0 2px, transparent calc(2px + 0.5px)), linear-gradient(135deg, #000000 50%, #ce1126 50%); }
+.flagIcon[data-country="SB"] { background: linear-gradient(155deg, #0051ba 44%, #fcd116 44% 56%, #215732 56%); }
+.flagIcon[data-country="VU"] { background: linear-gradient(135deg, #000000 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #000000 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #d21034 0.0% 50.0%, #009543 50.0% 100.0%); }
+.flagIcon[data-country="NC"] { background: radial-gradient(circle at 50% 50%, #fcd116 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(to bottom, #0035ad 0.0% 33.33%, #ed1c24 33.33% 66.67%, #009543 66.67% 100.0%); }
+.flagIcon[data-country="PF"] { background: linear-gradient(to bottom, #ed1c24 0% 25%, #ffffff 25% 75%, #ed1c24 75% 100%); }
+.flagIcon[data-country="NU"] { background: linear-gradient(#012169, #012169) left top / 48% 52% no-repeat, #fcd116; }
+.flagIcon[data-country="KI"] { background: radial-gradient(circle at 50% 36%, #fcd116 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(to bottom, #ce1126 0.0% 50.0%, #003f87 50.0% 100.0%); }
+.flagIcon[data-country="NR"] { background: linear-gradient(to bottom, #002b7f 0% 44%, #ffc61e 44% 56%, #002b7f 56% 100%); }
+.flagIcon[data-country="PW"] { background: radial-gradient(circle at 42% 50%, #ffde00 0 4px, transparent calc(4px + 0.5px)), #4aadd6; }
+.flagIcon[data-country="FM"] { background: radial-gradient(circle at 50% 50%, #ffffff 0 2.5px, transparent calc(2.5px + 0.5px)), #75b2dd; }
+.flagIcon[data-country="AS"], .flagIcon[data-country="MP"] { background: radial-gradient(circle at 50% 50%, #ffffff 0 3px, transparent calc(3px + 0.5px)), #00247d; }
+.flagIcon[data-country="GU"] { background: #0038a8; }
+.flagIcon[data-country="MH"] { background: linear-gradient(155deg, #003893 52%, #ffffff 52% 62%, #dd7500 62%); }
+.flagIcon[data-country="VI"] { background: radial-gradient(circle at 50% 50%, #fcd116 0 3px, transparent calc(3px + 0.5px)), #ffffff; }
+.flagIcon[data-country="AW"] { background: linear-gradient(to bottom, #418fde 0% 68%, #f9e814 68% 78%, #418fde 78% 86%, #f9e814 86% 100%); }
+.flagIcon[data-country="CW"] { background: linear-gradient(to bottom, #002b7f 0% 62%, #f9e814 62% 76%, #002b7f 76% 100%); }
+.flagIcon[data-country="SX"] { background: linear-gradient(135deg, #ffffff 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #ffffff 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #ed1c24 0.0% 50.0%, #00247d 50.0% 100.0%); }
+.flagIcon[data-country="BQ"] { background: linear-gradient(160deg, #fcd116 50%, #005293 50%); }
+.flagIcon[data-country="PM"] { background: radial-gradient(circle at 30% 50%, #fcd116 0 3px, transparent calc(3px + 0.5px)), #0055a4; }
+.flagIcon[data-country="WF"] { background: linear-gradient(#ffffff, #ffffff) left top / 42% 46% no-repeat, #ed1c24; }
+.flagIcon[data-country="RE"] { background: linear-gradient(120deg, #0055a4 34%, #ed1c24 34% 62%, #fcd116 62%); }
+.flagIcon[data-country="MQ"] { background: linear-gradient(135deg, #ed1c24 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #ed1c24 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(135deg, #009543 50%, #000000 50%); }
+.flagIcon[data-country="GF"] { background: radial-gradient(circle at 50% 50%, #ed1c24 0 2.5px, transparent calc(2.5px + 0.5px)), linear-gradient(135deg, #009543 50%, #fcd116 50%); }
+.flagIcon[data-country="SR"] { background: linear-gradient(to bottom, #377e3f 0% 25%, #ffffff 25% 38%, #b40a2d 38% 62%, #ffffff 62% 75%, #377e3f 75% 100%); }
+.flagIcon[data-country="GY"] { background: linear-gradient(135deg, #000000 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #000000 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(120deg, #009543 50%, #fcd116 50%); }
+.flagIcon[data-country="BZ"] { background: linear-gradient(to bottom, #d21034 0% 14%, #003f87 14% 86%, #d21034 86% 100%); }
+.flagIcon[data-country="GT"] { background: linear-gradient(to right, #4997d0 0.0% 33.33%, #ffffff 33.33% 66.67%, #4997d0 66.67% 100.0%); }
+.flagIcon[data-country="HN"] { background: linear-gradient(to bottom, #00bce4 0.0% 33.33%, #ffffff 33.33% 66.67%, #00bce4 66.67% 100.0%); }
+.flagIcon[data-country="NI"], .flagIcon[data-country="SV"] { background: linear-gradient(to bottom, #0f47af 0.0% 33.33%, #ffffff 33.33% 66.67%, #0f47af 66.67% 100.0%); }
+.flagIcon[data-country="PA"] { background: conic-gradient(from 90deg at 50% 50%, #005293 0 25%, #ffffff 0 50%, #d21034 0 75%, #ffffff 0); }
+.flagIcon[data-country="DO"] { background: linear-gradient(to right, transparent 40.0%, #ffffff 40.0% 60.0%, transparent 60.0%), linear-gradient(to bottom, transparent 40.0%, #ffffff 40.0% 60.0%, transparent 60.0%), conic-gradient(from 90deg at 50% 50%, #ce1126 0 25%, #002d62 0 50%, #ce1126 0 75%, #002d62 0); }
+.flagIcon[data-country="HT"] { background: linear-gradient(to bottom, #00209f 0.0% 50.0%, #d21034 50.0% 100.0%); }
+.flagIcon[data-country="JM"] { background: linear-gradient(160deg, transparent 44%, #fed100 44% 56%, transparent 56%), linear-gradient(20deg, transparent 44%, #fed100 44% 56%, transparent 56%), #009b3a; }
+.flagIcon[data-country="BS"] { background: linear-gradient(135deg, #000000 50%, transparent 50%) left top / 38% 52% no-repeat, linear-gradient(45deg, #000000 50%, transparent 50%) left bottom / 38% 52% no-repeat, linear-gradient(to bottom, #00a9ce 0.0% 33.33%, #fae042 33.33% 66.67%, #00a9ce 66.67% 100.0%); }
+.flagIcon[data-country="BB"] { background: linear-gradient(to right, #00267f 0.0% 33.33%, #ffc726 33.33% 66.67%, #00267f 66.67% 100.0%); }
+.flagIcon[data-country="TT"] { background: linear-gradient(135deg, #da1a35 40%, #ffffff 40% 45%, #000000 45% 58%, #ffffff 58% 63%, #da1a35 63%); }
+.flagIcon[data-country="GD"] { background: radial-gradient(circle at 50% 50%, #fcd116 0 3px, transparent calc(3px + 0.5px)), #ce1126; }
+.flagIcon[data-country="LC"] { background: radial-gradient(circle at 50% 50%, #fcd116 0 3px, transparent calc(3px + 0.5px)), #65cfff; }
+.flagIcon[data-country="VC"] { background: linear-gradient(to right, #00267f 0.0% 33.33%, #fcd116 33.33% 66.67%, #009543 66.67% 100.0%); }
+.flagIcon[data-country="AG"] { background: linear-gradient(to bottom, #000000 0% 36%, #005eb8 36% 68%, #ce1126 68% 100%); }
+.flagIcon[data-country="DM"] { background: linear-gradient(to right, transparent 40.0%, #fcd116 40.0% 60.0%, transparent 60.0%), linear-gradient(to bottom, transparent 40.0%, #fcd116 40.0% 60.0%, transparent 60.0%), #006b3f; }
+.flagIcon[data-country="KN"] { background: linear-gradient(155deg, #009543 40%, #fcd116 40% 46%, #000000 46% 58%, #fcd116 58% 64%, #ce1126 64%); }
+.flagIcon[data-country="BM"] { background: linear-gradient(#012169, #012169) left top / 48% 52% no-repeat, #cf142b; }
+.flagIcon[data-country="IO"] { background: linear-gradient(#012169, #012169) left top / 48% 52% no-repeat, repeating-linear-gradient(to bottom, #3a75c4 0 2px, #ffffff 2px 4px); }
+.flagIcon[data-country="AQ"] { background: linear-gradient(to bottom, #ffffff 0.0% 50.0%, #7fb2d9 50.0% 100.0%); }
+.flagIcon[data-country="LK"] { background: #8d153a; }
+.flagIcon[data-country="NP"] { background: #dc143c; }
+.flagIcon[data-country="LK"] { box-shadow: inset 0 0 0 2px #eb7400; }
+.flagIcon[data-country="NP"] { box-shadow: inset 0 0 0 2px #003893; }
+.flagIcon[data-country="GU"] { box-shadow: inset 0 0 0 2px #ce1126; }
+.flagIcon[data-country="CN"] { color: transparent; background: radial-gradient(circle at 26% 30%, #ffde00 0 2.5px, transparent 3px), #de2910; }
+
+/* ---------- 视觉增强：柔和彩色氛围（静态渐变、无连续模糊/动画，省电） ---------- */
+body {
+  background:
+    radial-gradient(720px 460px at 12% -6%, rgba(96, 165, 250, 0.30), transparent 62%),
+    radial-gradient(640px 420px at 96% 4%, rgba(244, 172, 183, 0.26), transparent 60%),
+    radial-gradient(760px 520px at 72% 108%, rgba(110, 231, 196, 0.24), transparent 62%),
+    radial-gradient(520px 380px at 28% 96%, rgba(196, 181, 253, 0.22), transparent 60%),
+    linear-gradient(145deg, var(--bg-1), var(--bg-2));
+  background-attachment: fixed;
+}
+@media (prefers-color-scheme: dark) {
+  html.follow-system body {
+    background:
+      radial-gradient(720px 460px at 12% -6%, rgba(37, 99, 235, 0.28), transparent 62%),
+      radial-gradient(640px 420px at 96% 4%, rgba(190, 24, 93, 0.18), transparent 60%),
+      radial-gradient(760px 520px at 72% 108%, rgba(13, 148, 136, 0.22), transparent 62%),
+      radial-gradient(520px 380px at 28% 96%, rgba(109, 40, 217, 0.20), transparent 60%),
+      linear-gradient(145deg, var(--bg-1), var(--bg-2));
+    background-attachment: fixed;
+  }
+}
+.sidebar {
+  background: linear-gradient(180deg, var(--accent-soft), transparent 46%), var(--surface-muted);
+}
+.card, .bottomCell, .nodeRow {
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  html.follow-system .card, html.follow-system .bottomCell, html.follow-system .nodeRow {
+    box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+.navItem.active {
+  background: linear-gradient(90deg, var(--accent-soft), rgba(139, 92, 246, 0.16));
+}
+.primaryBtn, .addBtn { background: var(--accent-grad); border-color: transparent; }
+.primaryBtn:hover, .addBtn:hover { background: var(--accent-grad); opacity: 0.9; }
+.switch input:checked + .track { background: var(--accent-grad); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+
+/* 状态 / 模式胶囊彩色点缀 */
+.statusCapsule {
+  background: linear-gradient(135deg, var(--surface-strong), var(--surface-muted));
+}
+.statusCapsule.on {
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.26), rgba(20, 184, 166, 0.22));
+  border-color: var(--green); color: var(--green);
+}
+.statusCapsule.busy {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(249, 115, 22, 0.20));
+  border-color: var(--amber); color: var(--amber-text);
+}
+.modeCapsule { box-shadow: var(--shadow); }
+.modeCapsule button.active, .filterCapsule button.active {
+  background: var(--accent-grad); color: #ffffff;
+}
+.infoCapsule { box-shadow: var(--shadow); }
+.infoCapsule:hover { border-color: var(--accent); }
+.infoCapsuleLabel { color: var(--accent-text); font-weight: 700; }
+
+/* 主按钮：断开灰圈柔和蓝灰、连接绿圈绿青渐变、连接中琥珀 */
+.catBtn {
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.65), transparent 58%),
+    linear-gradient(145deg, rgba(148, 180, 215, 0.30), rgba(196, 181, 253, 0.24));
+  box-shadow: var(--shadow), inset 0 2px 10px rgba(255, 255, 255, 0.35);
+}
+.catBtn:hover {
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.65), transparent 58%),
+    linear-gradient(145deg, rgba(148, 180, 215, 0.38), rgba(196, 181, 253, 0.30));
+}
+.catBtn.connected {
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.55), transparent 58%),
+    linear-gradient(145deg, rgba(74, 222, 128, 0.34), rgba(45, 212, 191, 0.28));
+}
+.catBtn.connecting {
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.55), transparent 58%),
+    linear-gradient(145deg, rgba(251, 191, 36, 0.36), rgba(251, 146, 60, 0.28));
+}
+@media (prefers-color-scheme: dark) {
+  html.follow-system .catBtn {
+    background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.14), transparent 58%),
+      linear-gradient(145deg, rgba(71, 105, 145, 0.42), rgba(109, 80, 170, 0.34));
+  }
+  html.follow-system .catBtn.connected {
+    background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.14), transparent 58%),
+      linear-gradient(145deg, rgba(22, 163, 74, 0.42), rgba(13, 148, 136, 0.38));
+  }
+  html.follow-system .catBtn.connecting {
+    background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.14), transparent 58%),
+      linear-gradient(145deg, rgba(217, 119, 6, 0.44), rgba(234, 88, 12, 0.36));
+  }
+}
+
+/* 延迟分级：绿 <150ms / 黄 150-300ms / 红 >300ms 或超时 */
+.nodeRow .nDelay.good, .candidateRow .cDelay.good { color: var(--green); }
+.nodeRow .nDelay.warn, .candidateRow .cDelay.warn { color: var(--amber-text); }
+.nodeRow .nDelay.bad, .candidateRow .cDelay.bad { color: var(--danger); }
+.nodeRow.selected {
+  background: linear-gradient(90deg, var(--accent-soft), rgba(139, 92, 246, 0.14));
+}
+.bottomCell { transition: background 250ms ease, transform 250ms ease, border-color 250ms ease; }
+button.bottomCell:hover { transform: translateY(-1px); border-color: var(--accent); }
+.groupHead .groupCount {
+  background: var(--accent-soft); color: var(--accent-text);
+  border-radius: 999px; padding: 1px 9px; font-weight: 600;
+}
+
+/* ---------- 安卓截图式节点行：国旗 + 名 / 协议 + 延迟小字 ---------- */
+.nodeRow { padding: 8px 14px; }
+.nodeRow .nText, .candidateRow .cText {
+  display: flex; flex-direction: column; gap: 1px;
+  flex: 1 1 auto; min-width: 0;
+}
+.nodeRow .nName, .candidateRow .cName {
+  font-weight: 600; font-size: 15px; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.nodeRow .nSub, .candidateRow .cSub {
+  font-size: 12px; line-height: 1.35; white-space: nowrap;
+}
+.nodeRow .nProtocol, .candidateRow .cProtocol { color: var(--muted); font-weight: 600; }
+.nodeRow .nDelay, .candidateRow .cDelay {
+  font-weight: 600; white-space: nowrap; min-width: 0; text-align: left;
+}
+.nodeRow .curMark { color: var(--accent-text); font-weight: 700; font-size: 13px; white-space: nowrap; }
+.candidateRow .cDelay.good { color: var(--green); }
+.candidateRow .cDelay.warn { color: var(--amber-text); }
+.candidateRow .cDelay.bad { color: var(--danger); }
+.candidateRow .cDelay.untested { color: var(--muted); font-weight: 400; }
+.nodeRow .nDelay.untested { color: var(--muted); font-weight: 400; }
+
+/* 前置列表：订阅分组胶囊 + 圆形勾选 + 已选计数 */
+.candidateGroups { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; }
+.candidateGroupCapsule {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 14px; border-radius: 999px; font-size: 13px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+}
+.candidateGroupCapsule:hover { background: var(--accent-soft); }
+.candidateGroupCapsule.active {
+  background: linear-gradient(90deg, var(--accent-soft), rgba(139, 92, 246, 0.16));
+  border-color: var(--accent); color: var(--accent-text); font-weight: 700;
+}
+.candidateGroupCapsule .groupDot {
+  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+  background: transparent; border: 1px solid var(--border);
+}
+.candidateGroupCapsule .groupDot.on { background: var(--green); border-color: var(--green); }
+.candidateRow { position: relative; padding: 8px 10px; gap: 11px; }
+.candidateRow input[type="checkbox"] {
+  position: absolute; opacity: 0; width: 0; height: 0; margin: 0;
+}
+.circleCheck {
+  width: 23px; height: 23px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid rgba(120, 140, 165, 0.55); background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #ffffff; font-size: 14px; font-weight: 700; line-height: 1;
+  transition: background 250ms ease, border-color 250ms ease;
+}
+.candidateRow.checked .circleCheck { background: var(--green); border-color: var(--green); }
+.candidateRow.disabled .circleCheck { opacity: 0.5; }
+.candidateRow:focus-within .circleCheck { outline: 2px solid var(--accent); outline-offset: 1px; }
+.candidateCount { color: var(--muted); font-size: 13px; padding: 9px 4px 2px; }
