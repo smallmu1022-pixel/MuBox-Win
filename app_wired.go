@@ -56,7 +56,7 @@ func (a *App) effectiveRemoteDNSLocked() (string, error) {
 		a.logLocked(warning)
 	}
 	if switched {
-		a.dnsNote = "备用 DNS 已切换（主远程 DNS 直连探测失败，备用探测成功，仍经代理解析）"
+		a.dnsNote = "已切换备用 DNS"
 		a.logLocked("备用 DNS 已切换: " + a.settings.RemoteDNS +
 			" -> " + effective +
 			"（主 DoH 直连探测失败，可能是直连被墙而经代理可用；备用仍经代理）")

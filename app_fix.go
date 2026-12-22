@@ -257,7 +257,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 		msg += "，未设前置"
 	}
 	if a.engine.Running() {
-		msg += "；当前连接未变更，断开重连后生效"
+
 	}
 	return a.statusLocked(msg)
 }
@@ -552,9 +552,9 @@ func (a *App) UpdateRuleSet(key string) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.engine.Running() {
-		return a.statusLocked("规则集「" + key + "」已更新，断开重连后生效")
+		return a.statusLocked("规则集已更新")
 	}
-	return a.statusLocked("规则集「" + key + "」已更新，下次连接生效")
+	return a.statusLocked("规则集已更新")
 }
 
 // UpdateAllRuleSets downloads every enabled rule set and summarises
@@ -589,7 +589,7 @@ func (a *App) UpdateAllRuleSets() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.engine.Running() && succeeded > 0 {
-		msg += "；断开重连后生效"
+
 	}
 	return a.statusLocked(msg)
 }

@@ -55,3 +55,20 @@ func TestNodeIDStableAndSummary(t *testing.T) {
 		t.Fatal("nil node must yield empty ID/Summary, not panic")
 	}
 }
+
+func TestSummaryInfoFlag(t *testing.T) {
+	info, err := ParseLink("vless://00000000-0000-4000-8000-000000000000@203.0.113.1:443?security=tls#剩余流量：100 GB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Summary().Info {
+		t.Fatal("remaining-traffic entry must be flagged Info")
+	}
+	real, err := ParseLink("vless://00000000-0000-4000-8000-000000000000@203.0.113.1:443?security=tls#JP日本高速01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real.Summary().Info {
+		t.Fatal("real node must not be flagged Info")
+	}
+}

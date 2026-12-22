@@ -166,7 +166,7 @@ func (a *App) SetGroupDNSPreResolve(id string, enabled bool) Status {
 			name := a.groups[i].Name
 			msg := "订阅「" + name + "」已关闭 DNS 预解析"
 			if enabled {
-				msg = "订阅「" + name + "」已开启 DNS 预解析，正在后台预解析节点域名"
+				msg = "DNS 预解析已开启"
 			}
 			st := a.statusLocked(msg)
 			a.mu.Unlock()
@@ -197,8 +197,7 @@ func (a *App) SetGroupOptions(id string, autoUpdate, dnsPreResolve bool, dnsServ
 			g.DNSPreResolveServer = group.NormalizePreResolveServer(dnsServer)
 			g.SetDNSOverride(dnsOverride)
 			a.saveNodesLocked()
-			msg := fmt.Sprintf("订阅「%s」选项已保存：自动更新%s，DNS 预解析%s（%s），DNS 覆写%s",
-				g.Name, onOff(autoUpdate), onOff(dnsPreResolve), g.PreResolveServerLabel(), onOff(dnsOverride))
+			msg := "订阅选项已保存"
 			st := a.statusLocked(msg)
 			a.mu.Unlock()
 			if dnsPreResolve {

@@ -24,8 +24,9 @@ function setMessage(text) {
   // Bottom status line: never show long save/reconnect notices (Liu:
   // 清除底部字样), and auto-clear so nothing lingers at the bottom.
   const s = text || "";
-  if (/需断开重连|需重启核心|Reconnect to Apply/.test(s)) { $("message").textContent = ""; return; }
-  $("message").textContent = s;
+  if (/需断开重连|需重启核心|Reconnect to Apply|下次连接生效|当前连接未变更/.test(s)) { $("message").textContent = ""; return; }
+  const short = s.split("\n")[0];
+  $("message").textContent = short.length > 70 ? short.slice(0, 70) + "…" : short;
   clearTimeout(messageTimer);
   if (s) messageTimer = setTimeout(() => { $("message").textContent = ""; }, 4000);
 }
@@ -1041,7 +1042,7 @@ function renderNodes() {
   const sel = $("exitNodeSelect");
   const prev = sel.value;
   sel.textContent = "";
-  nodes.filter((n) => !n.disabled).forEach((n) => {
+  nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
     const opt = document.createElement("option");
     opt.value = n.name;
     opt.textContent = n.name;
@@ -1300,10 +1301,7 @@ function renderGroups() {
         '.editForm[data-group-id="' + g.id + '"]');
       if (form) form.hidden = false;
       if (fresh) {
-        setMessage("已保存：DNS 预解析" + (fresh.dnsPreResolve ? "开" : "关") +
-          "（" + (fresh.dnsPreResolveServer || "cloudflare") + "），自动更新" +
-          (fresh.autoUpdate ? "开" : "关") + "，DNS 覆写" +
-          (fresh.dnsOverride ? "开" : "关"));
+        setMessage("已保存");
       }
     });
     const cancelBtn = document.createElement("button");
@@ -1630,7 +1628,7 @@ function renderProcessRules() {
     };
     const exitSel = document.createElement("select");
     exitSel.setAttribute("aria-label", t("exitNodeAria"));
-    nodes.filter((n) => !n.disabled).forEach((n) => {
+    nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
       const opt = document.createElement("option");
       opt.value = n.name;
       opt.textContent = n.name;

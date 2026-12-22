@@ -83,6 +83,10 @@ type Summary struct {
 	Selected  bool   `json:"selected"`
 	Disabled  bool   `json:"disabled"`
 	Country   string `json:"country"` // alpha-2 from the name, "" = unknown
+	// Info marks airport information entries （剩余流量/到期 notices):
+	// shown in the node list (Android口径） but never offered as a
+	// chain front or pinned process exit.
+	Info bool `json:"info"`
 }
 
 func (n *Node) Summary() Summary {
@@ -93,6 +97,7 @@ func (n *Node) Summary() Summary {
 		ID: n.ID(), Name: n.Name, Protocol: n.Protocol, Server: n.Server,
 		Port: n.Port, Source: n.Source, GroupID: n.GroupID,
 		Country: CountryCode(n.Name),
+		Info:    IsInfoNode(n) || IsInfoName(n.Name),
 	}
 }
 
