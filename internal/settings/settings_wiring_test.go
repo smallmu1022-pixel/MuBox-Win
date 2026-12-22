@@ -10,7 +10,7 @@ func TestWiringDefaults(t *testing.T) {
 	d := Default()
 	if d.Language != "zh-CN" || d.ICMPEcho ||
 		d.GitHubMirror != "https://raw.githubusercontent.com/" ||
-		d.SubUpdateTimeoutSec != 20 ||
+		d.SubUpdateTimeoutSec != 30 ||
 		!d.BackupDNSEnabled || d.BackupDNS != "https://8.8.8.8/dns-query" ||
 		d.DNSStrategy != "prefer_ipv4" || d.ExcludeSystemProcesses ||
 		d.DelayTestURL != "https://www.gstatic.com/generate_204" {
@@ -59,7 +59,7 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 	s.Normalize()
 	if s.Language != "zh-CN" ||
 		s.GitHubMirror != "https://raw.githubusercontent.com/" ||
-		s.SubUpdateTimeoutSec != 20 ||
+		s.SubUpdateTimeoutSec != 30 ||
 		s.BackupDNS != "https://8.8.8.8/dns-query" ||
 		s.DNSStrategy != "prefer_ipv4" ||
 		s.DelayTestURL != "https://www.gstatic.com/generate_204" {
@@ -86,7 +86,7 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 
 	neg := Settings{SubUpdateTimeoutSec: -5, DNSStrategy: " Prefer_IPv6 "}
 	neg.Normalize()
-	if neg.SubUpdateTimeoutSec != 20 || neg.DNSStrategy != "prefer_ipv6" {
+	if neg.SubUpdateTimeoutSec != 30 || neg.DNSStrategy != "prefer_ipv6" {
 		t.Fatalf("negative timeout / strategy case wrong: %+v", neg)
 	}
 

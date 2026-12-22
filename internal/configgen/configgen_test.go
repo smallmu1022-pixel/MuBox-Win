@@ -102,3 +102,26 @@ func TestGenerateRejectsXHTTPNode(t *testing.T) {
 		t.Fatalf("XHTTP node must be rejected, got err=%v", err)
 	}
 }
+
+func TestCustomRulesBlockAndNoTun(t *testing.T) {
+	exit := testNode(t)
+	cfg, err := Generate(exit, Options{Smart: true, TUNEnabled: false, DNSTimeoutSec: 5,
+		BlockProcesses: []string{"bad.exe"},
+		CustomRules: []CustomRule{
+			{Type: "domain_suffix", Value: "example.org", Outbound: "direct"},
+			{Type: "ip_cidr", Value: "203.0.113.0/24", Outbound: "reject"},
+			{Type: "port", Value: "25", Outbound: "reject"},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(cfg)
+	for _, want := range []string{`"domain_suffix"`, "example.org", "203.0.113.0/24", "bad.exe", `"timeout": "5s"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in %s", want, s)
+		}
+	}
+	if strings.Contains(s, `"type": "tun"`) {
+		t.Fatal("pure-proxy mode must not create TUN inbound")
+	}
+}

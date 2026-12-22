@@ -27,7 +27,7 @@ const (
 const (
 	DefaultLanguage         = "zh-CN"
 	DefaultGitHubMirror     = "https://raw.githubusercontent.com/"
-	DefaultSubUpdateTimeout = 20 // seconds, valid 1..120
+	DefaultSubUpdateTimeout = 30 // seconds, valid 1..120
 	DefaultBackupDNS        = "https://8.8.8.8/dns-query"
 	DefaultDNSStrategy      = "prefer_ipv4"
 	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
@@ -83,6 +83,22 @@ type Settings struct {
 	DNSStrategy            string `json:"dnsStrategy"` // prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
 	ExcludeSystemProcesses bool   `json:"excludeSystemProcesses"`
 	DelayTestURL           string `json:"delayTestUrl"`
+	// Alignment round (Android parity).
+	TakeoverMode   string       `json:"takeoverMode"` // tun|proxy|system
+	BlockProcesses []string     `json:"blockProcesses"`
+	CustomRules    []CustomRule `json:"customRules"`
+	DNSTimeoutSec  int          `json:"dnsTimeoutSec"` // 3|5|10
+	AutoStart      bool         `json:"autoStart"`
+	StartMinimized bool         `json:"startMinimized"`
+}
+
+// CustomRule is one user routing rule (smart mode): Type is
+// domain|domain_suffix|domain_keyword|ip_cidr|port|process_name,
+// Outbound is direct|proxy|reject.
+type CustomRule struct {
+	Type     string `json:"type"`
+	Value    string `json:"value"`
+	Outbound string `json:"outbound"`
 }
 
 // Default mirrors Android defaults: global mode, QUIC blocked, all five
@@ -96,7 +112,7 @@ func Default() Settings {
 			"private": true, "geolocation-!cn": true, "ads": true,
 		},
 		FollowSystem: true, CloseToTray: true, NodeSortMode: "default",
-		ProxyPort: 2080, LatencyConcurrency: 10, LatencyTimeout: 5000,
+		ProxyPort: 2080, LatencyConcurrency: 5, LatencyTimeout: 5000,
 		DefaultRule: "proxy", BypassLAN: true,
 		LocalDNS:  "https://223.5.5.5/dns-query",
 		RemoteDNS: "https://1.1.1.1/dns-query",
@@ -107,6 +123,7 @@ func Default() Settings {
 		BackupDNSEnabled: true, BackupDNS: DefaultBackupDNS,
 		DNSStrategy: DefaultDNSStrategy, ExcludeSystemProcesses: false,
 		DelayTestURL: DefaultDelayTestURL,
+		TakeoverMode: "tun", DNSTimeoutSec: 10,
 	}
 }
 
@@ -132,7 +149,7 @@ func (s *Settings) Normalize() {
 		s.ProxyPort = 2080
 	}
 	if s.LatencyConcurrency < 1 || s.LatencyConcurrency > 100 {
-		s.LatencyConcurrency = 10
+		s.LatencyConcurrency = 5
 	}
 	if s.LatencyTimeout < 500 || s.LatencyTimeout > 60000 {
 		s.LatencyTimeout = 5000
@@ -159,7 +176,7 @@ func (s *Settings) Normalize() {
 	// from an explicit off, so the app layer fills missing booleans
 	// from Default() at load time instead of Normalize forcing them.
 	s.Language = strings.TrimSpace(s.Language)
-	if s.Language != LanguageZhCN && s.Language != LanguageEnUS {
+	if s.Language != LanguageZhCN && s.Language != LanguageEnUS && s.Language != "auto" {
 		s.Language = DefaultLanguage
 	}
 	s.GitHubMirror = normalizeMirror(s.GitHubMirror)
@@ -185,6 +202,36 @@ func (s *Settings) Normalize() {
 	if !validHTTPURL(s.DelayTestURL) {
 		s.DelayTestURL = DefaultDelayTestURL
 	}
+	switch s.TakeoverMode {
+	case "tun", "proxy", "system":
+	default:
+		s.TakeoverMode = "tun"
+	}
+	switch s.DNSTimeoutSec {
+	case 3, 5, 10:
+	default:
+		s.DNSTimeoutSec = 10
+	}
+	s.BlockProcesses = normalizeProcesses(s.BlockProcesses)
+	rules := s.CustomRules[:0]
+	for _, r := range s.CustomRules {
+		r.Type = strings.ToLower(strings.TrimSpace(r.Type))
+		r.Value = strings.TrimSpace(r.Value)
+		r.Outbound = strings.ToLower(strings.TrimSpace(r.Outbound))
+		switch r.Type {
+		case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "port", "process_name":
+		default:
+			continue
+		}
+		if r.Value == "" {
+			continue
+		}
+		if r.Outbound != "direct" && r.Outbound != "reject" {
+			r.Outbound = "proxy"
+		}
+		rules = append(rules, r)
+	}
+	s.CustomRules = rules
 	s.DirectProcesses = normalizeProcesses(s.DirectProcesses)
 	seen := map[string]bool{}
 	exits := s.ProcessExits[:0]

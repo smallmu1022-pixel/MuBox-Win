@@ -42,6 +42,9 @@ type Group struct {
 	Download  int64  `json:"download"`
 	Total     int64  `json:"total"`
 	Expire    int64  `json:"expire"`
+	// AutoUpdate: background refresh when due (Android parity).
+	AutoUpdate        bool `json:"autoUpdate"`
+	UpdateIntervalMin int  `json:"updateIntervalMin"` // >=15, default 1440
 }
 
 // ManualGroup returns the built-in group holding hand-imported nodes.

@@ -25,6 +25,7 @@ import (
 	"mubox-win/internal/settings"
 	"mubox-win/internal/traffic"
 	"mubox-win/internal/tray"
+	"mubox-win/internal/winreg"
 )
 
 // Status is the connection state shown in the UI. It never claims a
@@ -99,6 +100,11 @@ func (a *App) startup(ctx context.Context) {
 	a.restoreWindowState(ctx)
 	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
+	go a.autoUpdateLoop()
+	a.applyAutoStartLocked()
+	if a.settings.StartMinimized && a.ctx != nil {
+		runtime.WindowHide(a.ctx)
+	}
 	if a.settings.AutoCheckUpdate {
 		go func() {
 			res := a.CheckUpdate()
@@ -257,6 +263,7 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	defer a.mu.Unlock()
 	a.settings = s
 	a.saveSettingsLocked()
+	a.applyAutoStartLocked()
 	if a.engine.Running() {
 		return a.statusLocked("设置已保存，需断开重连后生效（切换全局/智能需重启核心）")
 	}
@@ -346,7 +353,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		RemoteDNS:       a.settings.RemoteDNS,
 		DNSCache:        &a.settings.DNSCache,
 		RuleSetInterval: interval,
-		TUNEnabled:      true,
+		TUNEnabled:      a.settings.TakeoverMode == "tun",
 		Smart:           smart,
 		BlockQUIC:       a.settings.BlockQUIC,
 		Fronts:          fronts,
@@ -369,6 +376,9 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		ExcludeSystemProcesses: a.settings.ExcludeSystemProcesses,
 		DelayTestURL:           a.settings.DelayTestURL,
 		EffectiveRemoteDNS:     effectiveRemoteDNS,
+		BlockProcesses:         a.settings.BlockProcesses,
+		CustomRules:            customRulesForConfig(a.settings.CustomRules),
+		DNSTimeoutSec:          a.settings.DNSTimeoutSec,
 	})
 	return cfg, frontNames, err
 }
@@ -397,6 +407,13 @@ func (a *App) connectLocked() Status {
 		a.logLocked("connect error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
+	if a.settings.TakeoverMode == "system" {
+		if err := winreg.SetSystemProxy(a.settings.ProxyPort); err != nil {
+			_ = a.engine.Stop()
+			tray.SetConnected(false)
+			return a.statusLocked("系统代理写入失败: " + err.Error())
+		}
+	}
 	tray.SetConnected(true)
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
@@ -408,7 +425,13 @@ func (a *App) connectLocked() Status {
 		modeName = "智能分流"
 	}
 	a.logLocked("connected mode=" + a.activeMode)
-	msg := "已连接（" + modeName + " TUN）"
+	takeover := "TUN"
+	if a.settings.TakeoverMode == "proxy" {
+		takeover = "纯代理"
+	} else if a.settings.TakeoverMode == "system" {
+		takeover = "系统代理"
+	}
+	msg := "已连接（" + modeName + " " + takeover + "）"
 	if a.dnsNote != "" {
 		msg += "；" + a.dnsNote
 	}
@@ -424,6 +447,9 @@ func (a *App) Disconnect() Status {
 
 func (a *App) disconnectLocked() Status {
 	a.stopTrafficPoll()
+	if a.settings.TakeoverMode == "system" {
+		_ = winreg.ClearSystemProxy()
+	}
 	if err := a.engine.Stop(); err != nil {
 		tray.SetConnected(a.engine.Running())
 		return a.statusLocked("断开时出错: " + err.Error())

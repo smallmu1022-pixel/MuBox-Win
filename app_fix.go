@@ -46,6 +46,7 @@ type ManualNodeCandidate struct {
 type ManualNodeEdit struct {
 	ID         string                `json:"id"`
 	Name       string                `json:"name"`
+	Fields     node.EditFields       `json:"fields"`
 	FrontNames []string              `json:"frontNames"`
 	Candidates []ManualNodeCandidate `json:"candidates"`
 }
@@ -72,6 +73,7 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 	}
 	self := a.nodes[idx]
 	edit.Name = self.Name
+	edit.Fields = self.Fields()
 	if !isManualNode(self) {
 		return edit
 	}
@@ -116,6 +118,29 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 // a live connection is told to reconnect rather than pretending
 // the change applied.
 func (a *App) EditManualNode(id, name string, frontNames []string) Status {
+	return a.editManualNode(id, nil, name, frontNames)
+}
+
+// EditManualNodeFull saves the full server-configuration fields
+// (address/port/credentials/flow/transport/TLS...) plus chain
+// fronts. Validation errors are explicit and change nothing; a
+// live connection is told to reconnect so new values truly apply.
+func (a *App) EditManualNodeFull(id string, fields node.EditFields, frontNames []string) Status {
+	return a.editManualNode(id, &fields, fields.Name, frontNames)
+}
+
+// GetNodeDetailByID returns the masked read-only detail for any
+// node (subscription nodes are view-only, never edited here).
+func (a *App) GetNodeDetailByID(id string) node.Detail {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if idx := a.indexByIDLocked(id); idx >= 0 {
+		return a.nodes[idx].Detail()
+	}
+	return node.Detail{}
+}
+
+func (a *App) editManualNode(id string, fields *node.EditFields, name string, frontNames []string) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	idx := a.indexByIDLocked(id)
@@ -161,10 +186,20 @@ func (a *App) EditManualNode(id, name string, frontNames []string) Status {
 		}
 		fronts = append(fronts, frontName)
 	}
+	// Field validation before any mutation (full editor only).
+	if fields != nil {
+		if err := self.ValidateEdit(*fields); err != nil {
+			return a.statusLocked(err.Error())
+		}
+	}
 	// All validation passed; mutate.
-	if name != oldName {
+	if fields != nil || name != oldName {
 		oldID := self.ID()
-		if err := self.Rename(name); err != nil {
+		if fields != nil {
+			if err := self.ApplyEdit(*fields); err != nil {
+				return a.statusLocked(err.Error())
+			}
+		} else if err := self.Rename(name); err != nil {
 			return a.statusLocked(err.Error())
 		}
 		for i, frontName := range a.settings.ChainFronts {

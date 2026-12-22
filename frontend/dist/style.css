@@ -998,3 +998,10 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
   transition: background 250ms ease, color 250ms ease, border-color 250ms ease, box-shadow 250ms ease;
 }
 @media (max-width: 980px) { .catBtn { width: 188px; height: 188px; } }
+
+/* 服务器配置编辑页 */
+.editSectionTitle { font-size: 14px; margin: 18px 0 4px; color: var(--muted); }
+.secretWrap { display: flex; gap: 8px; align-items: center; }
+.secretWrap input { flex: 1; min-width: 0; }
+.eyeBtn { flex: 0 0 auto; }
+#manualEditFields .fieldRow[hidden] { display: none; }

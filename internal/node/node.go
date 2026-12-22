@@ -28,10 +28,11 @@ type Node struct {
 	Source   string // subscription label or "" for manual import
 	GroupID  string // owning group id ("manual" for 自建节点); set by app layer
 
-	UUID     string // vless
-	Password string // trojan/hysteria2/anytls/socks/http
-	Username string // socks/http
-	Flow     string // vless
+	UUID           string // vless
+	Password       string // trojan/hysteria2/anytls/socks/http
+	Username       string // socks/http
+	Flow           string // vless
+	PacketEncoding string // vless: ""|xudp|packet
 
 	Security string // reality|tls|none
 	SNI      string
@@ -98,16 +99,28 @@ func (n *Node) Summary() Summary {
 // Detail is the masked node detail view: credentials and UUID are
 // never shown in full (Android rule).
 type Detail struct {
-	Name      string `json:"name"`
-	Protocol  string `json:"protocol"`
-	Server    string `json:"server"`
-	Port      int    `json:"port"`
-	Source    string `json:"source"`
-	Security  string `json:"security"`
-	SNI       string `json:"sni"`
-	Transport string `json:"transport"`
-	Flow      string `json:"flow"`
-	Account   string `json:"account"` // masked UUID/username/password presence
+	Name           string `json:"name"`
+	Protocol       string `json:"protocol"`
+	Server         string `json:"server"`
+	Port           int    `json:"port"`
+	Source         string `json:"source"`
+	Security       string `json:"security"`
+	SNI            string `json:"sni"`
+	Transport      string `json:"transport"`
+	Flow           string `json:"flow"`
+	PacketEncoding string `json:"packetEncoding"`
+	Account        string `json:"account"` // masked UUID/username/password presence
+	ALPN           string `json:"alpn"`
+	FP             string `json:"fp"`
+	PublicKey      string `json:"publicKey"` // masked
+	ShortID        string `json:"shortId"`
+	Insecure       bool   `json:"insecure"`
+	Host           string `json:"host"`
+	Path           string `json:"path"`
+	ServiceName    string `json:"serviceName"`
+	Obfs           string `json:"obfs"`
+	UpMbps         int    `json:"upMbps"`
+	DownMbps       int    `json:"downMbps"`
 }
 
 func maskSecret(v string) string {
@@ -133,7 +146,12 @@ func (n *Node) Detail() Detail {
 	return Detail{
 		Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port,
 		Source: n.Source, Security: n.Security, SNI: n.SNI,
-		Transport: n.Transport, Flow: n.Flow, Account: account,
+		Transport: n.Transport, Flow: n.Flow, PacketEncoding: n.PacketEncoding,
+		Account: account, ALPN: strings.Join(n.ALPN, ","), FP: n.FP,
+		PublicKey: maskSecret(n.PublicKey), ShortID: n.ShortID,
+		Insecure: n.Insecure, Host: n.Host, Path: n.Path,
+		ServiceName: n.ServiceName, Obfs: n.Obfs,
+		UpMbps: n.UpMbps, DownMbps: n.DownMbps,
 	}
 }
 
@@ -203,6 +221,7 @@ func ParseLink(raw string) (*Node, error) {
 			return nil, fmt.Errorf("VLESS 链接缺少 UUID")
 		}
 		n.Flow = q.Get("flow")
+		n.PacketEncoding = firstNonEmpty(q.Get("packetEncoding"), q.Get("packet-encoding"))
 	case "trojan", "hysteria2", "anytls":
 		n.Password = user
 		if pass != "" {
@@ -285,10 +304,18 @@ func ParseImport(text string) ImportResult {
 		res.Errors = append(res.Errors, "导入内容为空")
 		return res
 	}
+	if res, ok := ParseStructuredImport(text); ok {
+		return res
+	}
 	lines := splitLines(text)
 	if len(lines) == 1 && !strings.Contains(lines[0], "://") {
-		if decoded, err := decodeBase64Loose(lines[0]); err == nil && strings.Contains(decoded, "://") {
-			lines = splitLines(decoded)
+		if decoded, err := decodeBase64Loose(lines[0]); err == nil {
+			if res, ok := ParseStructuredImport(decoded); ok {
+				return res
+			}
+			if strings.Contains(decoded, "://") {
+				lines = splitLines(decoded)
+			}
 		}
 	}
 	for _, line := range lines {
@@ -362,6 +389,9 @@ func (n *Node) Outbound(tag string) map[string]any {
 		out["uuid"] = n.UUID
 		if n.Flow != "" {
 			out["flow"] = n.Flow
+		}
+		if n.PacketEncoding != "" {
+			out["packet_encoding"] = n.PacketEncoding
 		}
 	case "trojan", "anytls":
 		out["password"] = n.Password

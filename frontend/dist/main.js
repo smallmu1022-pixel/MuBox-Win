@@ -157,7 +157,15 @@ const I18N = {
     addAria: "添加", addSocks: "手动添加 SOCKS", clipboardImport: "剪贴板导入",
     clipboardImporting: "正在从剪贴板导入…", clipboardUnsupported: "此构建不支持剪贴板导入。",
     clipboardNoResult: "剪贴板里没有可导入的节点链接。",
-    editNodeTitle: "编辑自建节点", nodeNameLabel: "节点名称",
+    editNodeTitle: "编辑自建节点", serverConfig: "服务器配置", nodeDetailTitle: "节点详情（只读）",
+    detailBtn: "详情", secServer: "服务器设置", secTransport: "传输配置", secTls: "TLS 设置",
+    fConfigName: "配置名称", fServer: "服务器地址", fPort: "服务器端口", fUuid: "UUID",
+    fPassword: "密码", fUsername: "用户名", fFlow: "Flow", fPacketEncoding: "包编码",
+    fTransport: "传输协议", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
+    fSecurity: "传输层加密", fSni: "SNI（服务器名称）", fAlpn: "ALPN", fFp: "指纹",
+    fPublicKey: "公钥（pbk）", fShortId: "ShortId（sid）", fInsecure: "允许不安全（跳过证书验证）",
+    fObfs: "混淆类型（obfs）", fObfsPassword: "混淆密码", fUpMbps: "上传速度 Mbps", fDownMbps: "下载速度 Mbps",
+    secNone: "无", showSecret: "显示/隐藏", nodeNameLabel: "节点名称",
     chainFrontsLabel: "链式代理前置（可多选，自动测速切换）",
     noCandidates: "暂无可选的前置节点。", editSaved: "节点已保存。",
     selectedFrontsCount: "已选 {n} 个 · 连接时自动选延迟最低",
@@ -313,7 +321,15 @@ const I18N = {
     clipboardImporting: "Importing from clipboard…",
     clipboardUnsupported: "This build does not support clipboard import.",
     clipboardNoResult: "No importable node links found on the clipboard.",
-    editNodeTitle: "Edit My Node", nodeNameLabel: "Node Name",
+    editNodeTitle: "Edit My Node", serverConfig: "Server Configuration", nodeDetailTitle: "Node Detail (read-only)",
+    detailBtn: "Detail", secServer: "Server Settings", secTransport: "Transport", secTls: "TLS Settings",
+    fConfigName: "Config Name", fServer: "Server Address", fPort: "Server Port", fUuid: "UUID",
+    fPassword: "Password", fUsername: "Username", fFlow: "Flow", fPacketEncoding: "Packet Encoding",
+    fTransport: "Transport", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
+    fSecurity: "Transport Encryption", fSni: "SNI (Server Name)", fAlpn: "ALPN", fFp: "Fingerprint",
+    fPublicKey: "Public Key (pbk)", fShortId: "ShortId (sid)", fInsecure: "Allow Insecure (skip cert verify)",
+    fObfs: "Obfs Type", fObfsPassword: "Obfs Password", fUpMbps: "Upload Mbps", fDownMbps: "Download Mbps",
+    secNone: "None", showSecret: "Show/Hide", nodeNameLabel: "Node Name",
     chainFrontsLabel: "Chain-proxy fronts (multi-select, auto-switch by delay)",
     noCandidates: "No front nodes available.", editSaved: "Node saved.",
     selectedFrontsCount: "Selected {n} · lowest delay auto-picked on connect",
@@ -424,7 +440,7 @@ function normalizeSettings(s) {
   s.closeToTray = bool(s.closeToTray, true);
   s.proxyPort = num(s.proxyPort, 2080);
   s.allowLan = bool(s.allowLan, false);
-  s.latencyConcurrency = num(s.latencyConcurrency, 10);
+  s.latencyConcurrency = num(s.latencyConcurrency, 5);
   s.latencyTimeout = num(s.latencyTimeout, 5000);
   s.defaultRule = ["direct", "proxy", "block"].includes(s.defaultRule) ? s.defaultRule : "proxy";
   s.bypassLan = bool(s.bypassLan, true);
@@ -434,16 +450,22 @@ function normalizeSettings(s) {
   s.ruleSetAutoUpdate = bool(s.ruleSetAutoUpdate, true);
   s.ruleSetUpdateInterval = num(s.ruleSetUpdateInterval, 1440);
   s.autoCheckUpdate = bool(s.autoCheckUpdate, true);
-  s.language = s.language === "en-US" ? "en-US" : "zh-CN";
+  s.language = ["en-US","zh-CN","auto"].includes(s.language) ? s.language : "auto";
   s.icmpEcho = bool(s.icmpEcho, false);
   s.githubMirror = typeof s.githubMirror === "string" ? s.githubMirror.trim() : "";
-  s.subUpdateTimeoutSec = Math.min(120, Math.max(1, Math.round(num(s.subUpdateTimeoutSec, 20))));
+  s.subUpdateTimeoutSec = Math.min(120, Math.max(1, Math.round(num(s.subUpdateTimeoutSec, 30))));
   s.backupDnsEnabled = bool(s.backupDnsEnabled, true);
   s.backupDns = typeof s.backupDns === "string" ? s.backupDns.trim() : "";
   s.dnsStrategy = ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].includes(s.dnsStrategy)
     ? s.dnsStrategy : "prefer_ipv4";
   s.excludeSystemProcesses = bool(s.excludeSystemProcesses, false);
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
+  s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
+  s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
+  s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
+  s.dnsTimeoutSec = [3,5,10].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
+  s.autoStart = bool(s.autoStart, false);
+  s.startMinimized = bool(s.startMinimized, false);
   // 规则集五件套；兼容旧 cn 键：新键缺失时 geosite-cn / geoip-cn 同取 cn 值
   const rs = (s.ruleSets && typeof s.ruleSets === "object") ? s.ruleSets : {};
   const oldCn = typeof rs["cn"] === "boolean" ? rs["cn"] : true;
@@ -912,6 +934,16 @@ function renderNodes() {
           });
         };
         li.append(editBtn, delBtn);
+      } else {
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "smallBtn";
+        detailBtn.textContent = t("detailBtn");
+        detailBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          openNodeDetail(n);
+        };
+        li.appendChild(detailBtn);
       }
 
       li.onclick = () => run(async () => {
@@ -1151,6 +1183,11 @@ function renderGroups() {
         await refresh();
       });
       addMenuItem(t("menuEdit"), async () => { editForm.hidden = false; editName.focus(); });
+      addMenuItem(g.autoUpdate ? "关闭自动更新" : "开启自动更新（每24小时）", async () => {
+        if (!hasMethod("SetGroupAutoUpdate")) { setMessage("当前版本不支持订阅自动更新"); return; }
+        renderStatus(await App().SetGroupAutoUpdate(g.id, !g.autoUpdate, g.updateIntervalMin || 1440));
+        await refresh();
+      });
       addMenuItem(t("menuDelete"), async () => {
         if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
         if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
@@ -1231,6 +1268,29 @@ bindText("localDns", "localDns");
 bindText("remoteDns", "remoteDns");
 bindSwitch("dnsCache", "dnsCache");
 bindSwitch("autoCheckUpdate", "autoCheckUpdate");
+bindSwitch("autoStart", "autoStart");
+bindSwitch("startMinimized", "startMinimized");
+$("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
+$("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
+$("saveCustomRules").onclick = () => run(async () => {
+  if (!settings) return;
+  const rules = [];
+  for (const line of $("customRulesText").value.split(/\r?\n/)) {
+    const parts = line.trim().split(":");
+    if (parts.length < 3) continue;
+    const outbound = parts[parts.length - 1].trim();
+    const type = parts[0].trim();
+    const value = parts.slice(1, -1).join(":").trim();
+    if (type && value) rules.push({ type, value, outbound });
+  }
+  settings.customRules = rules;
+  await saveSettings();
+});
+$("saveBlockProcesses").onclick = () => run(async () => {
+  if (!settings) return;
+  settings.blockProcesses = $("blockProcessesText").value.split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  await saveSettings();
+});
 bindSwitch("icmpEcho", "icmpEcho");
 bindText("delayTestUrl", "delayTestUrl");
 bindSwitch("backupDnsEnabled", "backupDnsEnabled");
@@ -1251,9 +1311,11 @@ $("dnsStrategy").onchange = () => run(async () => {
   await saveSettings();
 });
 $("languageSelect").onchange = () => run(async () => {
-  const lang = $("languageSelect").value === "en-US" ? "en-US" : "zh-CN";
+  const sel = $("languageSelect").value;
+  const lang = sel === "auto" ? (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US") : sel;
   applyLanguage(lang);
-  if (settings) { settings.language = lang; await saveSettings(); }
+  $("languageSelect").value = sel;
+  if (settings) { settings.language = sel; await saveSettings(); }
 });
 $("excludeSystemCapsule").onclick = () => run(async () => {
   if (!settings) return;
@@ -1321,9 +1383,18 @@ function syncSettingsUI() {
   $("backupDnsEnabled").checked = settings.backupDnsEnabled;
   $("backupDns").value = settings.backupDns;
   $("dnsStrategy").value = settings.dnsStrategy;
+  $("takeoverMode").value = settings.takeoverMode;
+  $("autoStart").checked = settings.autoStart;
+  $("startMinimized").checked = settings.startMinimized;
+  $("dnsTimeoutSec").value = String(settings.dnsTimeoutSec);
+  $("customRulesText").value = (settings.customRules || []).map((r) => r.type + ":" + r.value + ":" + r.outbound).join("\n");
+  $("blockProcessesText").value = (settings.blockProcesses || []).join("\n");
   syncExcludeCapsule();
-  if (settings.language !== currentLang) applyLanguage(settings.language);
-  else $("languageSelect").value = currentLang;
+  const effectiveLang = settings.language === "auto"
+    ? (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US")
+    : settings.language;
+  if (effectiveLang !== currentLang) applyLanguage(effectiveLang);
+  $("languageSelect").value = settings.language;
 }
 
 /* ---------- 分应用代理 ---------- */
@@ -1597,6 +1668,7 @@ $("importBackupBtn").onclick = () => run(async () => {
 
 /* ---------- 自建节点编辑面板（节点页内嵌） ---------- */
 let editingNodeId = "";
+let creatingNode = false;
 let editingCandidates = [];
 let editingGroup = "";
 function captureCandidateChecks() {
@@ -1712,12 +1784,244 @@ function renderManualGroupDots() {
     dot.classList.toggle("on", on);
   });
 }
+let editingFields = null;
+function editFieldRow(labelKey, input) {
+  const row = document.createElement("div");
+  row.className = "fieldRow";
+  const label = document.createElement("label");
+  label.textContent = t(labelKey);
+  row.append(label, input);
+  return row;
+}
+function textInput(id, value, secret) {
+  const wrap = document.createElement("span");
+  wrap.className = "secretWrap";
+  const input = document.createElement("input");
+  input.id = id;
+  input.type = secret ? "password" : "text";
+  input.value = value || "";
+  input.autocomplete = "off";
+  wrap.appendChild(input);
+  if (secret) {
+    const eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "smallBtn eyeBtn";
+    eye.textContent = "👁";
+    eye.title = t("showSecret");
+    eye.onclick = () => { input.type = input.type === "password" ? "text" : "password"; };
+    wrap.appendChild(eye);
+  }
+  return wrap;
+}
+function selectInput(id, value, options) {
+  const sel = document.createElement("select");
+  sel.id = id;
+  options.forEach(([v, label]) => {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = label;
+    sel.appendChild(opt);
+  });
+  sel.value = value || "";
+  if (sel.value !== (value || "")) sel.value = options[0][0];
+  return sel;
+}
+function sectionTitle(key) {
+  const h = document.createElement("h3");
+  h.className = "editSectionTitle";
+  h.textContent = t(key);
+  return h;
+}
+// 服务器配置字段按六协议适配：无关字段不显示
+function renderEditFields(f) {
+  editingFields = f;
+  const wrap = $("manualEditFields");
+  wrap.textContent = "";
+  const proto = f.protocol || "";
+  wrap.appendChild(editFieldRow("fConfigName", textInput("efName", f.name)));
+  wrap.appendChild(sectionTitle("secServer"));
+  wrap.appendChild(editFieldRow("fServer", textInput("efServer", f.server)));
+  const port = document.createElement("input");
+  port.id = "efPort"; port.type = "number"; port.min = "1"; port.max = "65535";
+  port.value = f.port || "";
+  wrap.appendChild(editFieldRow("fPort", port));
+  if (proto === "vless") {
+    wrap.appendChild(editFieldRow("fUuid", textInput("efUuid", f.uuid, true)));
+    wrap.appendChild(editFieldRow("fFlow", selectInput("efFlow", f.flow || "",
+      [["", t("secNone")], ["xtls-rprx-vision", "xtls-rprx-vision"]])));
+    wrap.appendChild(editFieldRow("fPacketEncoding", selectInput("efPacketEncoding", f.packetEncoding || "",
+      [["", t("secNone")], ["xudp", "xudp"], ["packet", "packet"]])));
+  }
+  if (proto === "trojan" || proto === "hysteria2" || proto === "anytls") {
+    wrap.appendChild(editFieldRow("fPassword", textInput("efPassword", f.password, true)));
+  }
+  if (proto === "socks" || proto === "http") {
+    wrap.appendChild(editFieldRow("fUsername", textInput("efUsername", f.username)));
+    wrap.appendChild(editFieldRow("fPassword", textInput("efPassword", f.password, true)));
+  }
+  if (proto === "hysteria2") {
+    wrap.appendChild(editFieldRow("fObfs", textInput("efObfs", f.obfs)));
+    wrap.appendChild(editFieldRow("fObfsPassword", textInput("efObfsPassword", f.obfsPassword, true)));
+    const up = document.createElement("input");
+    up.id = "efUpMbps"; up.type = "number"; up.min = "0"; up.value = f.upMbps || "";
+    wrap.appendChild(editFieldRow("fUpMbps", up));
+    const down = document.createElement("input");
+    down.id = "efDownMbps"; down.type = "number"; down.min = "0"; down.value = f.downMbps || "";
+    wrap.appendChild(editFieldRow("fDownMbps", down));
+  }
+  if (proto === "vless" || proto === "trojan" || proto === "anytls") {
+    wrap.appendChild(sectionTitle("secTransport"));
+    const transport = selectInput("efTransport", f.transport || "tcp",
+      [["tcp", "tcp"], ["ws", "ws"], ["grpc", "grpc"], ["http", "http"], ["httpupgrade", "httpupgrade"]]);
+    wrap.appendChild(editFieldRow("fTransport", transport));
+    const hostRow = editFieldRow("fHost", textInput("efHost", f.host));
+    const pathRow = editFieldRow("fPath", textInput("efPath", f.path));
+    const svcRow = editFieldRow("fServiceName", textInput("efServiceName", f.serviceName));
+    wrap.append(hostRow, pathRow, svcRow);
+    const syncTransport = () => {
+      const v = transport.value;
+      hostRow.hidden = !(v === "ws" || v === "http" || v === "httpupgrade");
+      pathRow.hidden = !(v === "ws" || v === "http" || v === "httpupgrade");
+      svcRow.hidden = v !== "grpc";
+    };
+    transport.onchange = syncTransport;
+    syncTransport();
+  }
+  if (proto !== "socks") {
+    wrap.appendChild(sectionTitle("secTls"));
+    let security;
+    if (proto === "vless") {
+      security = selectInput("efSecurity", f.security || "none",
+        [["reality", "reality"], ["tls", "tls"], ["none", t("secNone")]]);
+    } else if (proto === "http") {
+      security = selectInput("efSecurity", f.security || "none",
+        [["tls", "tls"], ["none", t("secNone")]]);
+    } else {
+      security = selectInput("efSecurity", "tls", [["tls", "tls"]]);
+      security.disabled = true;
+    }
+    wrap.appendChild(editFieldRow("fSecurity", security));
+    const sniRow = editFieldRow("fSni", textInput("efSni", f.sni));
+    const alpnRow = editFieldRow("fAlpn", textInput("efAlpn", f.alpn));
+    const fpRow = editFieldRow("fFp", selectInput("efFp", f.fp || "",
+      [["", t("secNone")], ["chrome", "chrome"], ["firefox", "firefox"], ["safari", "safari"],
+       ["edge", "edge"], ["ios", "ios"], ["android", "android"], ["random", "random"], ["randomized", "randomized"]]));
+    const pbkRow = editFieldRow("fPublicKey", textInput("efPublicKey", f.publicKey, true));
+    const sidRow = editFieldRow("fShortId", textInput("efShortId", f.shortId));
+    const insecureWrap = document.createElement("label");
+    insecureWrap.className = "sortToggle";
+    const insecure = document.createElement("input");
+    insecure.id = "efInsecure"; insecure.type = "checkbox"; insecure.checked = !!f.insecure;
+    insecureWrap.append(insecure, document.createTextNode(" " + t("fInsecure")));
+    const insecureRow = editFieldRow("fInsecure", insecureWrap);
+    insecureRow.querySelector("label").hidden = true;
+    wrap.append(sniRow, alpnRow, fpRow, pbkRow, sidRow, insecureRow);
+    const syncTls = () => {
+      const v = security.value;
+      const tlsOn = v === "tls" || v === "reality";
+      sniRow.hidden = !tlsOn;
+      alpnRow.hidden = !tlsOn;
+      fpRow.hidden = !tlsOn;
+      insecureRow.hidden = !tlsOn;
+      pbkRow.hidden = v !== "reality";
+      sidRow.hidden = v !== "reality";
+    };
+    security.onchange = syncTls;
+    syncTls();
+  }
+}
+function collectEditFields() {
+  const val = (id) => { const el = $(id); return el ? el.value.trim() : ""; };
+  const num = (id) => { const el = $(id); return el ? (parseInt(el.value, 10) || 0) : 0; };
+  const base = editingFields || {};
+  return {
+    name: val("efName"), protocol: base.protocol || "",
+    server: val("efServer"), port: num("efPort"),
+    uuid: val("efUuid"), password: ($("efPassword") ? $("efPassword").value : ""),
+    username: val("efUsername"), flow: val("efFlow"), packetEncoding: val("efPacketEncoding"),
+    transport: val("efTransport") || "tcp", host: val("efHost"), path: val("efPath"),
+    serviceName: val("efServiceName"), security: val("efSecurity") || "none",
+    sni: val("efSni"), alpn: val("efAlpn"), fp: val("efFp"),
+    publicKey: val("efPublicKey"), shortId: val("efShortId"),
+    insecure: !!($("efInsecure") && $("efInsecure").checked),
+    obfs: val("efObfs"), obfsPassword: ($("efObfsPassword") ? $("efObfsPassword").value : ""),
+    upMbps: num("efUpMbps"), downMbps: num("efDownMbps"),
+  };
+}
+async function openNodeDetail(n) {
+  if (!hasMethod("GetNodeDetailByID")) { setMessage(t("editUnsupported")); return; }
+  try {
+    const d = await App().GetNodeDetailByID(n.id);
+    const body = $("nodeDetailBody");
+    body.textContent = "";
+    const rows = [
+      ["fConfigName", d.name], ["fServer", d.server], ["fPort", d.port],
+      ["fUuid", d.account], ["fFlow", d.flow], ["fPacketEncoding", d.packetEncoding],
+      ["fTransport", d.transport], ["fHost", d.host], ["fPath", d.path],
+      ["fServiceName", d.serviceName], ["fSecurity", d.security], ["fSni", d.sni],
+      ["fAlpn", d.alpn], ["fFp", d.fp], ["fPublicKey", d.publicKey], ["fShortId", d.shortId],
+      ["fObfs", d.obfs],
+    ];
+    rows.forEach(([key, value]) => {
+      if (value === undefined || value === null || value === "" || value === 0) return;
+      const row = document.createElement("div");
+      row.className = "infoRow";
+      const k = document.createElement("span");
+      k.textContent = t(key);
+      const v = document.createElement("span");
+      v.className = "muted";
+      v.textContent = String(value);
+      row.append(k, v);
+      body.appendChild(row);
+    });
+    const panel = $("nodeDetailPanel");
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) {
+    setMessage(t("opFailed", { err: errText(e) }));
+  }
+}
+$("nodeDetailClose").onclick = () => { $("nodeDetailPanel").hidden = true; };
+
+function openCreateNode() {
+  creatingNode = true;
+  editingNodeId = "";
+  editingCandidates = [];
+  editingGroup = "";
+  const protoRow = document.createElement("div");
+  protoRow.className = "fieldRow";
+  const label = document.createElement("label");
+  label.textContent = "协议";
+  const sel = document.createElement("select");
+  sel.id = "createProtocol";
+  ["vless", "trojan", "hysteria2", "anytls", "socks", "http"].forEach((p) => {
+    const o = document.createElement("option");
+    o.value = p; o.textContent = p.toUpperCase();
+    sel.appendChild(o);
+  });
+  sel.onchange = () => {
+    const keep = collectEditFields();
+    keep.protocol = sel.value;
+    renderEditFields(keep);
+    $("manualEditFields").prepend(protoRow);
+  };
+  protoRow.append(label, sel);
+  renderEditFields({ protocol: "vless", name: "", server: "", port: 443, security: "tls", transport: "tcp" });
+  $("manualEditFields").prepend(protoRow);
+  $("manualEditError").textContent = "";
+  renderManualCandidates();
+  const panel = $("manualEditPanel");
+  panel.hidden = false;
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 async function openManualEdit(n) {
+  creatingNode = false;
   if (!hasMethod("GetManualNodeEdit")) { setMessage(t("editUnsupported")); return; }
   try {
     const data = await App().GetManualNodeEdit(n.id);
     editingNodeId = (data && data.id) || n.id;
-    $("manualEditName").value = (data && data.name) || n.name || "";
+    renderEditFields((data && data.fields) || { name: n.name || "", protocol: n.protocol || "" });
     editingCandidates = ((data && data.candidates) || []).map((c) => ({
       name: c.name || "",
       groupName: c.groupName || "",
@@ -1734,7 +2038,8 @@ async function openManualEdit(n) {
     const panel = $("manualEditPanel");
     panel.hidden = false;
     panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    $("manualEditName").focus();
+    const nameInput = $("efName");
+    if (nameInput) nameInput.focus();
   } catch (e) {
     setMessage(t("opFailed", { err: errText(e) }));
   }
@@ -1745,14 +2050,20 @@ $("manualEditCancel").onclick = () => {
   editingNodeId = "";
 };
 $("manualEditSave").onclick = async () => {
-  const name = $("manualEditName").value.trim();
+  const fields = collectEditFields();
+  const name = fields.name;
   if (!name) {
     $("manualEditError").textContent = t("fillNodeName");
     setMessage(t("fillNodeName"));
-    $("manualEditName").focus();
+    const nameInput = $("efName");
+    if (nameInput) nameInput.focus();
     return;
   }
-  if (!hasMethod("EditManualNode")) {
+  if (creatingNode && !hasMethod("CreateManualNode")) {
+    $("manualEditError").textContent = "当前版本不支持手动添加节点";
+    return;
+  }
+  if (!creatingNode && !hasMethod("EditManualNodeFull") && !hasMethod("EditManualNode")) {
     $("manualEditError").textContent = t("editUnsupported");
     setMessage(t("editUnsupported"));
     return;
@@ -1764,7 +2075,26 @@ $("manualEditSave").onclick = async () => {
   $("manualEditCancel").disabled = true;
   saveBtn.textContent = t("saving");
   try {
-    const st = await App().EditManualNode(editingNodeId, name, frontNames);
+    let st;
+    if (creatingNode) {
+      const sum = await App().CreateManualNode(fields, frontNames);
+      if (sum && sum.errors && sum.errors.length) {
+        $("manualEditError").textContent = sum.errors.join("；");
+        setMessage(sum.errors.join("；"));
+        return;
+      }
+      st = { message: (sum && sum.message) || "已添加节点" };
+      creatingNode = false;
+    } else {
+      st = hasMethod("EditManualNodeFull")
+        ? await App().EditManualNodeFull(editingNodeId, fields, frontNames)
+        : await App().EditManualNode(editingNodeId, name, frontNames);
+    }
+    if (st && st.message && /不能为空|无效|缺少|必须|不能|不支持|已被占用|不存在|只有自建/.test(st.message)) {
+      $("manualEditError").textContent = st.message;
+      setMessage(st.message);
+      return;
+    }
     $("manualEditPanel").hidden = true;
     $("manualEditError").textContent = "";
     editingNodeId = "";
@@ -1872,6 +2202,9 @@ function handleAddAction(action) {
     $("importText").focus();
   } else if (action === "socks") {
     openSocksDialog();
+  } else if (action === "create") {
+    gotoPage("nodes");
+    openCreateNode();
   } else if (action === "clipboard") {
     run(importFromClipboard);
   }
@@ -1989,6 +2322,56 @@ async function refresh() {
   renderGroups();
   renderProcessRules();
 }
+
+/* ---------- 对齐轮：诊断/日志导出/备份文件/定位当前 ---------- */
+function downloadText(filename, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$("dnsQueryBtn").onclick = () => run(async () => {
+  $("dnsQueryResult").textContent = "查询中…";
+  $("dnsQueryResult").textContent = hasMethod("DNSQueryDiag")
+    ? await App().DNSQueryDiag($("dnsQueryHost").value.trim()) : "当前版本不支持";
+});
+$("exportConfigBtn").onclick = () => run(async () => {
+  const el = $("exportConfigResult");
+  el.hidden = false;
+  el.textContent = hasMethod("ExportRunningConfig") ? await App().ExportRunningConfig() : "当前版本不支持";
+});
+$("exportLog").onclick = () => run(async () => {
+  const text = hasMethod("GetRunningLog") ? await App().GetRunningLog() : "";
+  downloadText("mubox-running.log", text || "");
+});
+$("exportBackupFile").onclick = () => run(async () => {
+  const text = await App().ExportBackup();
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  downloadText("mubox_backup_" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()) + ".json", text || "");
+});
+$("importBackupFileBtn").onclick = () => $("importBackupFile").click();
+$("importBackupFile").onchange = () => run(async () => {
+  const f = $("importBackupFile").files[0];
+  if (!f) return;
+  const text = await f.text();
+  if (!window.confirm("从文件「" + f.name + "」导入备份将覆盖当前节点与订阅，继续？")) return;
+  showResult(await App().ImportBackup(text));
+  await refresh();
+});
+$("importNodesFileBtn").onclick = () => $("importNodesFile").click();
+$("importNodesFile").onchange = () => run(async () => {
+  const f = $("importNodesFile").files[0];
+  if (!f) return;
+  showResult(await App().ImportText(await f.text()));
+  await refresh();
+});
+$("locateCurrentBtn").onclick = () => {
+  const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
+  if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
+  else setMessage("未找到当前节点（可能被搜索过滤）");
+};
 
 try {
   const savedLang = window.localStorage.getItem("mubox-language");

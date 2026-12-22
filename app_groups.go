@@ -29,15 +29,17 @@ import (
 
 // GroupView is the credential-free group card shown in 配置管理.
 type GroupView struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	URL         string `json:"url"`
-	Enabled     bool   `json:"enabled"`
-	NodeCount   int    `json:"nodeCount"`
-	UpdatedAt   int64  `json:"updatedAt"`
-	TrafficText string `json:"trafficText"`
-	ExpireText  string `json:"expireText"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Kind              string `json:"kind"`
+	URL               string `json:"url"`
+	Enabled           bool   `json:"enabled"`
+	NodeCount         int    `json:"nodeCount"`
+	UpdatedAt         int64  `json:"updatedAt"`
+	TrafficText       string `json:"trafficText"`
+	ExpireText        string `json:"expireText"`
+	AutoUpdate        bool   `json:"autoUpdate"`
+	UpdateIntervalMin int    `json:"updateIntervalMin"`
 }
 
 func (a *App) ensureManualLocked() {
@@ -99,6 +101,7 @@ func (a *App) ListGroups() []GroupView {
 			ID: g.ID, Name: g.Name, Kind: g.Kind, URL: g.URL,
 			Enabled: g.Enabled, NodeCount: count, UpdatedAt: g.UpdatedAt,
 			TrafficText: g.TrafficText(), ExpireText: g.ExpireText(),
+			AutoUpdate: g.AutoUpdate, UpdateIntervalMin: g.UpdateIntervalMin,
 		})
 	}
 	return out

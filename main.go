@@ -8,12 +8,17 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+
+	"mubox-win/internal/winreg"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	if !winreg.AcquireSingleInstance() {
+		return // another MuBox is already running (tray)
+	}
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title: "MuBox",

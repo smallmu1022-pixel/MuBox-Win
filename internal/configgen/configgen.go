@@ -167,6 +167,14 @@ type Options struct {
 	// the backup DNS when the primary remote DNS is failing; the
 	// switch decision lives in the app layer, not here.
 	EffectiveRemoteDNS string
+	BlockProcesses     []string
+	CustomRules        []CustomRule
+	DNSTimeoutSec      int
+}
+
+// CustomRule mirrors settings.CustomRule (kept local to avoid import cycle).
+type CustomRule struct {
+	Type, Value, Outbound string
 }
 
 func outboundFor(n *node.Node, tag string, opts Options) map[string]any {
@@ -322,6 +330,35 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 	var ruleSetDefs []map[string]any
 	if opts.Smart {
+		if len(opts.BlockProcesses) > 0 {
+			rules = append(rules, map[string]any{
+				"process_name": opts.BlockProcesses, "action": "reject",
+			})
+		}
+		for _, cr := range opts.CustomRules {
+			rule := map[string]any{}
+			switch cr.Type {
+			case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "process_name":
+				rule[cr.Type] = []string{cr.Value}
+			case "port":
+				p := 0
+				fmt.Sscanf(cr.Value, "%d", &p)
+				if p < 1 || p > 65535 {
+					continue
+				}
+				rule["port"] = p
+			default:
+				continue
+			}
+			if cr.Outbound == "reject" {
+				rule["action"] = "reject"
+			} else if cr.Outbound == "direct" {
+				rule["outbound"] = "direct"
+			} else {
+				rule["outbound"] = "proxy"
+			}
+			rules = append(rules, rule)
+		}
 		if len(opts.DirectProcesses) > 0 {
 			rules = append(rules, map[string]any{
 				"process_name": opts.DirectProcesses, "outbound": "direct",
@@ -396,7 +433,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	dns := map[string]any{
 		"servers": dnsServers,
 		"final":   "remote-dns", "strategy": strategy,
-		"disable_cache": opts.DNSCache != nil && !*opts.DNSCache, "timeout": "10s",
+		"disable_cache": opts.DNSCache != nil && !*opts.DNSCache, "timeout": dnsTimeout(opts.DNSTimeoutSec),
 	}
 	if len(dnsRules) > 0 {
 		dns["rules"] = dnsRules
@@ -631,4 +668,12 @@ func dohParts(rawURL, fallbackHost string) (string, string) {
 		return host, "/dns-query"
 	}
 	return host, "/" + path
+}
+
+func dnsTimeout(sec int) string {
+	switch sec {
+	case 3, 5, 10:
+		return fmt.Sprintf("%ds", sec)
+	}
+	return "10s"
 }
