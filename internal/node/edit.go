@@ -37,11 +37,138 @@ type EditFields struct {
 	ObfsPassword   string `json:"obfsPassword"`
 	UpMbps         int    `json:"upMbps"`
 	DownMbps       int    `json:"downMbps"`
+
+	// Advanced fields (advanced.go). An editor form that does not
+	// know these sends them all zero; ApplyEdit then preserves the
+	// node's existing advanced values instead of wiping them.
+	CertSHA256                     string            `json:"certSha256"` // comma separated pins
+	CertPublicKeySHA256            string            `json:"certPublicKeySha256"`
+	Certificate                    string            `json:"certificate"` // PEM
+	CertificatePath                string            `json:"certificatePath"`
+	ClientCertificate              string            `json:"clientCertificate"`
+	ClientKey                      string            `json:"clientKey"`
+	DisableSNI                     bool              `json:"disableSni"`
+	DisableSessionTicket           bool              `json:"disableSessionTicket"`
+	TLSMinVersion                  string            `json:"tlsMinVersion"`
+	CipherSuites                   string            `json:"cipherSuites"`
+	CurvePreferences               string            `json:"curvePreferences"`
+	TLSMaxVersion                  string            `json:"tlsMaxVersion"`
+	Fragment                       string            `json:"fragment"` // ""|segment|disorder|record
+	FragmentFallbackDelay          string            `json:"fragmentFallbackDelay"`
+	ECHEnabled                     bool              `json:"echEnabled"`
+	ECHConfig                      string            `json:"echConfig"` // PEM or base64 ECHConfigList
+	ECHQueryServerName             string            `json:"echQueryServerName"`
+	ECHConfigPath                  string            `json:"echConfigPath"`
+	Headers                        map[string]string `json:"headers"`
+	HTTPMethod                     string            `json:"httpMethod"`
+	MaxEarlyData                   int               `json:"maxEarlyData"`
+	EarlyDataHeaderName            string            `json:"earlyDataHeaderName"`
+	GRPCIdleTimeout                string            `json:"grpcIdleTimeout"`
+	GRPCPingTimeout                string            `json:"grpcPingTimeout"`
+	GRPCPermitWithoutStream        bool              `json:"grpcPermitWithoutStream"`
+	MuxEnabled                     bool              `json:"muxEnabled"`
+	MuxProtocol                    string            `json:"muxProtocol"`
+	MuxMaxConnections              int               `json:"muxMaxConnections"`
+	MuxMinStreams                  int               `json:"muxMinStreams"`
+	MuxMaxStreams                  int               `json:"muxMaxStreams"`
+	MuxPadding                     bool              `json:"muxPadding"`
+	MuxBrutalUpMbps                int               `json:"muxBrutalUpMbps"`
+	MuxBrutalDownMbps              int               `json:"muxBrutalDownMbps"`
+	AnyTLSIdleSessionCheckInterval string            `json:"anytlsIdleSessionCheckInterval"`
+	AnyTLSIdleSessionTimeout       string            `json:"anytlsIdleSessionTimeout"`
+	AnyTLSMinIdleSession           int               `json:"anytlsMinIdleSession"`
+	AnyTLSClientMetadata           string            `json:"anytlsClientMetadata"`
+}
+
+// advancedTouched reports whether the form carries any advanced
+// value at all. All-zero means an old form that never saw these
+// fields; ApplyEdit must not treat that as "clear everything".
+func (f EditFields) advancedTouched() bool {
+	return f.CertSHA256 != "" || f.CertPublicKeySHA256 != "" ||
+		f.Certificate != "" || f.CertificatePath != "" ||
+		f.ClientCertificate != "" || f.ClientKey != "" ||
+		f.DisableSNI || f.DisableSessionTicket ||
+		f.TLSMinVersion != "" || f.TLSMaxVersion != "" ||
+		f.Fragment != "" || f.FragmentFallbackDelay != "" ||
+		f.ECHEnabled || f.ECHConfig != "" || f.ECHQueryServerName != "" || f.ECHConfigPath != "" ||
+		f.CipherSuites != "" || f.CurvePreferences != "" ||
+		len(f.Headers) > 0 || f.HTTPMethod != "" ||
+		f.MaxEarlyData != 0 || f.EarlyDataHeaderName != "" ||
+		f.GRPCIdleTimeout != "" || f.GRPCPingTimeout != "" ||
+		f.GRPCPermitWithoutStream ||
+		f.MuxEnabled || f.MuxProtocol != "" || f.MuxMaxConnections != 0 ||
+		f.MuxMinStreams != 0 || f.MuxMaxStreams != 0 || f.MuxPadding ||
+		f.MuxBrutalUpMbps != 0 || f.MuxBrutalDownMbps != 0 ||
+		f.AnyTLSIdleSessionCheckInterval != "" ||
+		f.AnyTLSIdleSessionTimeout != "" || f.AnyTLSMinIdleSession != 0 ||
+		f.AnyTLSClientMetadata != ""
+}
+
+// advancedNode converts the form's advanced fields to a scratch
+// node for encodeAdvancedParams.
+func (f EditFields) advancedNode() *Node {
+	adv := &Node{
+		CertSHA256:                     normalizePins(splitList(f.CertSHA256)),
+		CertPublicKeySHA256:            normalizePins(splitList(f.CertPublicKeySHA256)),
+		DisableSNI:                     f.DisableSNI,
+		DisableSessionTicket:           f.DisableSessionTicket,
+		TLSMinVersion:                  strings.TrimSpace(f.TLSMinVersion),
+		CipherSuites:                   splitList(f.CipherSuites),
+		CurvePreferences:               splitList(f.CurvePreferences),
+		ECHConfigPath:                  strings.TrimSpace(f.ECHConfigPath),
+		TLSMaxVersion:                  strings.TrimSpace(f.TLSMaxVersion),
+		Fragment:                       normalizeFragment(f.Fragment),
+		FragmentFallbackDelay:          normalizeDuration(f.FragmentFallbackDelay),
+		ECHEnabled:                     f.ECHEnabled,
+		ECHQueryServerName:             strings.TrimSpace(f.ECHQueryServerName),
+		TransportHeaders:               f.Headers,
+		HTTPMethod:                     strings.TrimSpace(f.HTTPMethod),
+		MaxEarlyData:                   f.MaxEarlyData,
+		EarlyDataHeaderName:            strings.TrimSpace(f.EarlyDataHeaderName),
+		GRPCIdleTimeout:                normalizeDuration(f.GRPCIdleTimeout),
+		GRPCPingTimeout:                normalizeDuration(f.GRPCPingTimeout),
+		GRPCPermitWithoutStream:        f.GRPCPermitWithoutStream,
+		AnyTLSIdleSessionCheckInterval: normalizeDuration(f.AnyTLSIdleSessionCheckInterval),
+		AnyTLSIdleSessionTimeout:       normalizeDuration(f.AnyTLSIdleSessionTimeout),
+		AnyTLSMinIdleSession:           f.AnyTLSMinIdleSession,
+		AnyTLSClientMetadata:           strings.TrimSpace(f.AnyTLSClientMetadata),
+	}
+	if f.Certificate != "" {
+		adv.Certificate, adv.CertificatePath = parseCertValue(f.Certificate, "CERTIFICATE")
+	}
+	if f.CertificatePath != "" && adv.CertificatePath == "" {
+		adv.CertificatePath = strings.TrimSpace(f.CertificatePath)
+	}
+	if f.ClientCertificate != "" {
+		adv.ClientCertificate, adv.ClientCertificatePath = parseCertValue(f.ClientCertificate, "CERTIFICATE")
+	}
+	if f.ClientKey != "" {
+		adv.ClientKey, adv.ClientKeyPath = parseCertValue(f.ClientKey, "PRIVATE KEY")
+	}
+	if f.ECHConfig != "" {
+		adv.parseECH(strings.TrimSpace(f.ECHConfig))
+	}
+	if adv.ECHConfigPath != "" {
+		adv.ECHEnabled = true
+	}
+	if f.MuxEnabled || f.MuxProtocol != "" || f.MuxMaxConnections > 0 ||
+		f.MuxMinStreams > 0 || f.MuxMaxStreams > 0 || f.MuxPadding ||
+		f.MuxBrutalUpMbps > 0 || f.MuxBrutalDownMbps > 0 {
+		adv.Multiplex = &Multiplex{
+			Enabled: f.MuxEnabled, Protocol: strings.ToLower(strings.TrimSpace(f.MuxProtocol)),
+			MaxConnections: f.MuxMaxConnections, MinStreams: f.MuxMinStreams,
+			MaxStreams: f.MuxMaxStreams, Padding: f.MuxPadding,
+			BrutalEnabled:  f.MuxBrutalUpMbps > 0 || f.MuxBrutalDownMbps > 0,
+			BrutalUpMbps:   f.MuxBrutalUpMbps,
+			BrutalDownMbps: f.MuxBrutalDownMbps,
+		}
+	}
+	return adv
 }
 
 // Fields returns the editor state for this node.
 func (n *Node) Fields() EditFields {
-	return EditFields{
+	f := EditFields{
 		Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port,
 		UUID: n.UUID, Password: n.Password, Username: n.Username,
 		Flow: n.Flow, PacketEncoding: n.PacketEncoding,
@@ -49,7 +176,53 @@ func (n *Node) Fields() EditFields {
 		Security: n.Security, SNI: n.SNI, ALPN: strings.Join(n.ALPN, ","),
 		FP: n.FP, PublicKey: n.PublicKey, ShortID: n.ShortID, Insecure: n.Insecure,
 		Obfs: n.Obfs, ObfsPassword: n.ObfsPassword, UpMbps: n.UpMbps, DownMbps: n.DownMbps,
+		CertSHA256:                     strings.Join(n.CertSHA256, ","),
+		CertPublicKeySHA256:            strings.Join(n.CertPublicKeySHA256, ","),
+		Certificate:                    strings.Join(n.Certificate, "\n"),
+		CertificatePath:                n.CertificatePath,
+		ClientCertificate:              strings.Join(n.ClientCertificate, "\n"),
+		ClientKey:                      strings.Join(n.ClientKey, "\n"),
+		DisableSNI:                     n.DisableSNI,
+		DisableSessionTicket:           n.DisableSessionTicket,
+		TLSMinVersion:                  n.TLSMinVersion,
+		CipherSuites:                   strings.Join(n.CipherSuites, ","),
+		CurvePreferences:               strings.Join(n.CurvePreferences, ","),
+		TLSMaxVersion:                  n.TLSMaxVersion,
+		Fragment:                       n.Fragment,
+		FragmentFallbackDelay:          n.FragmentFallbackDelay,
+		ECHEnabled:                     n.ECHEnabled,
+		ECHConfig:                      strings.Join(n.ECHConfig, "\n"),
+		ECHQueryServerName:             n.ECHQueryServerName,
+		ECHConfigPath:                  n.ECHConfigPath,
+		Headers:                        n.TransportHeaders,
+		HTTPMethod:                     n.HTTPMethod,
+		MaxEarlyData:                   n.MaxEarlyData,
+		EarlyDataHeaderName:            n.EarlyDataHeaderName,
+		GRPCIdleTimeout:                n.GRPCIdleTimeout,
+		GRPCPingTimeout:                n.GRPCPingTimeout,
+		GRPCPermitWithoutStream:        n.GRPCPermitWithoutStream,
+		AnyTLSIdleSessionCheckInterval: n.AnyTLSIdleSessionCheckInterval,
+		AnyTLSIdleSessionTimeout:       n.AnyTLSIdleSessionTimeout,
+		AnyTLSMinIdleSession:           n.AnyTLSMinIdleSession,
+		AnyTLSClientMetadata:           n.AnyTLSClientMetadata,
 	}
+	if f.ClientCertificate == "" {
+		f.ClientCertificate = n.ClientCertificatePath
+	}
+	if f.ClientKey == "" {
+		f.ClientKey = n.ClientKeyPath
+	}
+	if m := n.Multiplex; m != nil {
+		f.MuxEnabled = m.Enabled
+		f.MuxProtocol = m.Protocol
+		f.MuxMaxConnections = m.MaxConnections
+		f.MuxMinStreams = m.MinStreams
+		f.MuxMaxStreams = m.MaxStreams
+		f.MuxPadding = m.Padding
+		f.MuxBrutalUpMbps = m.BrutalUpMbps
+		f.MuxBrutalDownMbps = m.BrutalDownMbps
+	}
+	return f
 }
 
 var validTransports = map[string]bool{
@@ -136,6 +309,38 @@ func (n *Node) ValidateEdit(f EditFields) error {
 	if f.UpMbps < 0 || f.DownMbps < 0 {
 		return fmt.Errorf("上下行速度不能为负数")
 	}
+	// Advanced fields: reject values the kernel would refuse, so a
+	// save never produces a config that fails to load wholesale.
+	if f.Fragment != "" && normalizeFragment(f.Fragment) == "" {
+		return fmt.Errorf("TLS 分片无效: %s（segment/disorder/record）", f.Fragment)
+	}
+	switch strings.ToLower(strings.TrimSpace(f.MuxProtocol)) {
+	case "", "smux", "yamux", "h2mux":
+	default:
+		return fmt.Errorf("多路复用协议无效: %s（smux/yamux/h2mux）", f.MuxProtocol)
+	}
+	if f.MaxEarlyData < 0 || f.MuxMaxConnections < 0 || f.MuxMinStreams < 0 ||
+		f.MuxMaxStreams < 0 || f.MuxBrutalUpMbps < 0 || f.MuxBrutalDownMbps < 0 ||
+		f.AnyTLSMinIdleSession < 0 {
+		return fmt.Errorf("高级字段数值不能为负数")
+	}
+	for _, d := range []struct{ name, value string }{
+		{"分片回退延迟", f.FragmentFallbackDelay},
+		{"gRPC idle 超时", f.GRPCIdleTimeout},
+		{"gRPC ping 超时", f.GRPCPingTimeout},
+		{"AnyTLS 空闲检查间隔", f.AnyTLSIdleSessionCheckInterval},
+		{"AnyTLS 空闲超时", f.AnyTLSIdleSessionTimeout},
+	} {
+		if d.value != "" && normalizeDuration(d.value) == "" {
+			return fmt.Errorf("%s无效: %s（如 30s、500ms）", d.name, d.value)
+		}
+	}
+	if f.CertSHA256 != "" && len(normalizePins(splitList(f.CertSHA256))) == 0 {
+		return fmt.Errorf("证书 SHA256 指纹无效（应为 64 位十六进制或 base64）")
+	}
+	if f.CertPublicKeySHA256 != "" && len(normalizePins(splitList(f.CertPublicKeySHA256))) == 0 {
+		return fmt.Errorf("证书公钥 SHA256 指纹无效（应为 base64）")
+	}
 	return nil
 }
 
@@ -209,6 +414,9 @@ func (n *Node) ApplyEdit(f EditFields) error {
 		set("path", f.Path)
 		set("serviceName", f.ServiceName)
 	}
+	if n.Protocol == "http" {
+		set("path", f.Path)
+	}
 	tlsOn := security == "tls" || security == "reality" ||
 		n.Protocol == "trojan" || n.Protocol == "anytls" || n.Protocol == "hysteria2"
 	if tlsOn {
@@ -250,6 +458,13 @@ func (n *Node) ApplyEdit(f EditFields) error {
 			q.Del("downmbps")
 			q.Del("down")
 		}
+	}
+	// Advanced fields: a form carrying any advanced value rewrites
+	// the whole set canonically; an all-zero form is an old editor
+	// that never saw them, so the stored params stay untouched
+	// instead of being wiped by the rebuild.
+	if n.Protocol != "socks" && f.advancedTouched() {
+		f.advancedNode().encodeAdvancedParams(q)
 	}
 	u.RawQuery = q.Encode()
 	parsed, err := ParseLink(u.String())

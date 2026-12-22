@@ -52,8 +52,15 @@ func ValidateDoHURL(s string) error {
 	return nil
 }
 
-// BuildDNSQuery builds a wire-format DNS query (RD set) for name.
+// BuildDNSQuery builds a wire-format DNS query (RD set, class IN)
+// for name.
 func BuildDNSQuery(name string, qtype uint16) []byte {
+	return BuildDNSQueryClass(name, qtype, 1)
+}
+
+// BuildDNSQueryClass is BuildDNSQuery with an explicit QCLASS
+// (1=IN, 3=CH — whoami.cloudflare only answers CH TXT).
+func BuildDNSQueryClass(name string, qtype, qclass uint16) []byte {
 	var buf bytes.Buffer
 	var hdr [12]byte
 	binary.BigEndian.PutUint16(hdr[0:2], 0x4d42) // "MB"
@@ -70,7 +77,7 @@ func BuildDNSQuery(name string, qtype uint16) []byte {
 	buf.WriteByte(0)
 	var tail [4]byte
 	binary.BigEndian.PutUint16(tail[0:2], qtype)
-	binary.BigEndian.PutUint16(tail[2:4], 1) // IN
+	binary.BigEndian.PutUint16(tail[2:4], qclass)
 	buf.Write(tail[:])
 	return buf.Bytes()
 }
@@ -678,28 +685,439 @@ type DNSLeakResult struct {
 	ExitIP    string     `json:"exitIp"`
 	Checks    []DNSCheck `json:"checks"`
 	Verdict   string     `json:"verdict"`
+	// VerdictLevel is AssessLeak's machine-readable level
+	// (no-leak|leak-risk|evidence-no-leak|inconclusive|disconnected).
+	// Additive: older frontends ignore it, older callers leave it "".
+	VerdictLevel string `json:"verdictLevel,omitempty"`
 }
 
-// LeakVerdict judges the system resolver's egress (whoami answer)
-// against the proxy exit IP. Disagreement while connected is
-// flagged as a leak risk, with the honest caveat that a remote DoH
-// provider's egress legitimately differs from the node exit.
-func LeakVerdict(connected bool, exitIP string, systemAnswers []string, systemErr string) string {
-	if !connected {
-		return "未连接：系统解析器出口为本地网络出口，连接后再检测才能判断是否泄露"
+// ---------- multi-service whoami probing ----------
+
+// DNS record type / class constants used by the whoami services.
+const (
+	QTypeA   uint16 = 1
+	QTypeTXT uint16 = 16
+	QClassIN uint16 = 1
+	QClassCH uint16 = 3
+)
+
+// WhoamiService is one "what is my resolver egress" probe. An empty
+// Server means the query goes through the OS system resolver (it
+// reveals the egress of whatever resolver chain the system uses).
+// A non-empty Server is queried directly over UDP/53, bypassing
+// the system resolver: it reveals the egress of the plain-DNS path
+// from this machine (through the TUN when connected and routed),
+// which is a different — and labelled as such — measurement.
+type WhoamiService struct {
+	Name      string `json:"name"`
+	QueryName string `json:"queryName"`
+	QType     uint16 `json:"qType"`
+	QClass    uint16 `json:"qClass"`
+	Server    string `json:"server"` // "" = system resolver, else host:port
+}
+
+// ServerLabel describes the probe for the UI, honestly naming
+// whether it uses the system resolver or a direct query.
+func (s WhoamiService) ServerLabel() string {
+	kind := "A"
+	if s.QType == QTypeTXT {
+		kind = "TXT"
 	}
-	if systemErr != "" {
-		return "无法判定：系统解析器查询失败（" + systemErr + "）"
+	if s.QClass == QClassCH {
+		kind = "CH " + kind
 	}
-	if exitIP == "" {
-		return "无法判定：已连接但未取得出口 IP，无法与系统解析器出口比对"
+	if s.Server == "" {
+		return fmt.Sprintf("%s %s（系统解析器）", s.QueryName, kind)
 	}
-	for _, a := range systemAnswers {
-		if strings.TrimSpace(a) == exitIP {
-			return "系统解析器出口与出口 IP 一致（" + exitIP + "），未见 DNS 泄露"
+	return fmt.Sprintf("%s %s @ %s（直查，不经系统解析器）", s.QueryName, kind, s.Server)
+}
+
+// DefaultWhoamiServices returns the whoami probes tried for leak
+// detection, in preference order. A single service failing (e.g.
+// whoami.akamai.net being blocked or timing out) must not make
+// the whole verdict "无法判定" while another service can answer.
+//
+//   - Akamai / Google TXT go through the system resolver.
+//   - Cloudflare's whoami only answers class-CH TXT and only on
+//     Cloudflare's own resolvers, so it is a direct query to
+//     1.1.1.1; the Go system resolver cannot send CH queries.
+//   - OpenDNS myip is an A query that only OpenDNS resolvers
+//     answer meaningfully, so it goes directly to
+//     resolver1.opendns.com (208.67.222.222).
+func DefaultWhoamiServices() []WhoamiService {
+	return []WhoamiService{
+		{Name: "Akamai whoami", QueryName: "whoami.akamai.net",
+			QType: QTypeTXT, QClass: QClassIN},
+		{Name: "Google whoami", QueryName: "o-o.myaddr.l.google.com",
+			QType: QTypeTXT, QClass: QClassIN},
+		{Name: "Cloudflare whoami", QueryName: "whoami.cloudflare",
+			QType: QTypeTXT, QClass: QClassCH, Server: "1.1.1.1:53"},
+		{Name: "OpenDNS myip", QueryName: "myip.opendns.com",
+			QType: QTypeA, QClass: QClassIN, Server: "208.67.222.222:53"},
+	}
+}
+
+// WhoamiTransport performs one whoami query and returns its raw
+// answers. Injectable so tests never touch the network.
+type WhoamiTransport func(ctx context.Context, svc WhoamiService) ([]string, error)
+
+// DefaultWhoamiTransport queries via the system resolver (Server
+// == "") or raw UDP to svc.Server, reusing BuildDNSQueryClass and
+// ParseDNSAnswers for the wire format.
+func DefaultWhoamiTransport(ctx context.Context, svc WhoamiService) ([]string, error) {
+	if svc.Server == "" {
+		if svc.QClass != QClassIN && svc.QClass != 0 {
+			return nil, fmt.Errorf("系统解析器不支持 QCLASS=%d 查询", svc.QClass)
+		}
+		switch svc.QType {
+		case QTypeTXT:
+			return net.DefaultResolver.LookupTXT(ctx, svc.QueryName)
+		case QTypeA:
+			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, svc.QueryName)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]string, 0, len(addrs))
+			for _, a := range addrs {
+				out = append(out, a.IP.String())
+			}
+			return out, nil
+		default:
+			return nil, fmt.Errorf("系统解析器不支持 QTYPE=%d 查询", svc.QType)
 		}
 	}
-	return fmt.Sprintf("系统解析器出口（%s）与出口 IP（%s）不一致，存在 DNS 泄露风险；"+
-		"也可能是远程 DoH 服务商出口与节点出口不同所致，请结合远程 DNS 检查结果判断",
-		strings.Join(systemAnswers, ", "), exitIP)
+	qclass := svc.QClass
+	if qclass == 0 {
+		qclass = QClassIN
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "udp", svc.Server)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return exchangeWhoamiQuery(ctx, conn, svc, qclass)
+}
+
+// exchangeWhoamiQuery writes one wire query on conn and parses the
+// response. Split from the UDP dial so tests can drive it over
+// net.Pipe where real UDP is unavailable.
+func exchangeWhoamiQuery(ctx context.Context, conn net.Conn,
+	svc WhoamiService, qclass uint16) ([]string, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if _, err := conn.Write(BuildDNSQueryClass(svc.QueryName, svc.QType, qclass)); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 2048)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	msg := buf[:n]
+	if len(msg) < 12 || binary.BigEndian.Uint16(msg[0:2]) != 0x4d42 || msg[2]&0x80 == 0 {
+		return nil, fmt.Errorf("%s 返回的不是有效的 DNS 响应", svc.Server)
+	}
+	return ParseDNSAnswers(msg)
+}
+
+// ProbeWhoami runs every service concurrently (each with its own
+// timeout; <=0 means 4s) and returns one DNSCheck per service in
+// the input order. A nil services slice means
+// DefaultWhoamiServices; a nil transport means
+// DefaultWhoamiTransport. A transport that ignores ctx cannot
+// block the result past the timeout: that check is reported as
+// timed out instead.
+func ProbeWhoami(ctx context.Context, services []WhoamiService,
+	transport WhoamiTransport, timeout time.Duration) []DNSCheck {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if services == nil {
+		services = DefaultWhoamiServices()
+	}
+	if transport == nil {
+		transport = DefaultWhoamiTransport
+	}
+	if timeout <= 0 {
+		timeout = 4 * time.Second
+	}
+	checks := make([]DNSCheck, len(services))
+	done := make(chan int, len(services))
+	for i, svc := range services {
+		go func(i int, svc WhoamiService) {
+			sctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			type result struct {
+				answers []string
+				err     error
+			}
+			resCh := make(chan result, 1)
+			start := time.Now()
+			go func() {
+				answers, err := transport(sctx, svc)
+				resCh <- result{answers, err}
+			}()
+			check := DNSCheck{
+				Name:    svc.Name,
+				Server:  svc.ServerLabel(),
+				Answers: []string{},
+			}
+			select {
+			case r := <-resCh:
+				check.LatencyMs = time.Since(start).Milliseconds()
+				if r.err != nil {
+					check.Error = r.err.Error()
+				} else {
+					check.Answers = r.answers
+				}
+			case <-sctx.Done():
+				check.LatencyMs = time.Since(start).Milliseconds()
+				check.Error = fmt.Sprintf("查询超时（%g 秒）", timeout.Seconds())
+			}
+			checks[i] = check
+			done <- i
+		}(i, svc)
+	}
+	for range services {
+		<-done
+	}
+	return checks
+}
+
+// ExtractIPs pulls the IP addresses out of whoami answers (TXT
+// answers may carry surrounding text), normalised and deduped in
+// first-seen order. Non-IP answers yield nothing, never a guess.
+func ExtractIPs(answers []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range answers {
+		for _, tok := range strings.FieldsFunc(a, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == ',' || r == ';' || r == '"'
+		}) {
+			ip := net.ParseIP(strings.TrimSpace(tok))
+			if ip == nil {
+				continue
+			}
+			s := ip.String()
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// MergeWhoamiChecks collapses per-service whoami checks into the
+// single "系统解析器" check shape existing callers already render:
+// answers are every usable egress IP found, and Error is set only
+// when every service failed (naming each failure). This alone
+// upgrades a caller that still feeds checks[0] into LeakVerdict:
+// one backup service succeeding is enough to judge.
+func MergeWhoamiChecks(checks []DNSCheck) DNSCheck {
+	merged := DNSCheck{Name: "系统解析器", Answers: []string{}}
+	var servers, failures []string
+	latencySet := false
+	for _, c := range checks {
+		servers = append(servers, c.Server)
+		ips := ExtractIPs(c.Answers)
+		if c.Error == "" && len(ips) > 0 {
+			for _, ip := range ips {
+				found := false
+				for _, have := range merged.Answers {
+					if have == ip {
+						found = true
+						break
+					}
+				}
+				if !found {
+					merged.Answers = append(merged.Answers, ip)
+				}
+			}
+			if !latencySet || c.LatencyMs < merged.LatencyMs {
+				merged.LatencyMs = c.LatencyMs
+				latencySet = true
+			}
+			continue
+		}
+		reason := c.Error
+		if reason == "" {
+			reason = "回答中无可用 IP"
+		}
+		failures = append(failures, c.Name+"："+reason)
+		if !latencySet && c.LatencyMs > merged.LatencyMs {
+			merged.LatencyMs = c.LatencyMs
+		}
+	}
+	merged.Server = strings.Join(servers, "；")
+	if len(merged.Answers) == 0 {
+		if len(failures) == 0 {
+			merged.Error = "未执行 whoami 查询"
+		} else {
+			merged.Error = strings.Join(failures, "；")
+		}
+	}
+	return merged
+}
+
+// ---------- leak verdict ----------
+
+// LeakEvidence is everything AssessLeak may judge from. DoHOK and
+// SystemViaTUN are caller-asserted facts (remote DoH probe
+// succeeded; system DNS queries are routed into the TUN/core) used
+// only when every whoami probe failed — they never override a
+// measured whoami answer.
+type LeakEvidence struct {
+	Connected    bool
+	ExitIP       string
+	Whoami       []DNSCheck // per-service results from ProbeWhoami
+	DoHOK        bool
+	SystemViaTUN bool
+}
+
+// LeakAssessment is a verdict plus its machine-readable level:
+// "no-leak" (measured match), "leak-risk" (measured mismatch),
+// "evidence-no-leak" (no measurement; inferred from DoH+TUN
+// evidence only), "inconclusive", or "disconnected". The levels
+// keep an evidence-based inference from ever being presented as a
+// measured result.
+type LeakAssessment struct {
+	Level   string `json:"level"`
+	Verdict string `json:"verdict"`
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
+// AssessLeak judges DNS leakage from whoami evidence. While
+// connected: any whoami egress equal to the exit IP is a measured
+// no-leak; measured egresses that all differ are a leak risk
+// (with the remote-DoH-egress caveat); every whoami failing is
+// inconclusive — unless the remote DoH probe succeeded and system
+// DNS goes through the TUN, in which case it reports a clearly
+// labelled evidence-based inference, not a measurement.
+func AssessLeak(ev LeakEvidence) LeakAssessment {
+	if !ev.Connected {
+		return LeakAssessment{"disconnected",
+			"未连接：系统解析器出口为本地网络出口，连接后再检测才能判断是否泄露"}
+	}
+	type success struct {
+		name string
+		ips  []string
+	}
+	var successes []success
+	var failures []string
+	for _, c := range ev.Whoami {
+		ips := ExtractIPs(c.Answers)
+		if c.Error == "" && len(ips) > 0 {
+			successes = append(successes, success{c.Name, ips})
+			continue
+		}
+		reason := c.Error
+		if reason == "" {
+			reason = "回答中无可用 IP"
+		}
+		failures = append(failures, c.Name+"（"+truncateRunes(reason, 120)+"）")
+	}
+	failDetail := "无 whoami 查询结果"
+	if len(failures) > 0 {
+		failDetail = strings.Join(failures, "；")
+	}
+
+	exitIP := strings.TrimSpace(ev.ExitIP)
+	if ip := net.ParseIP(exitIP); ip != nil {
+		exitIP = ip.String()
+	} else {
+		exitIP = ""
+	}
+	if exitIP == "" {
+		if len(successes) == 0 {
+			return LeakAssessment{"inconclusive", fmt.Sprintf(
+				"无法判定：已连接但未取得出口 IP，且 whoami 查询全部失败（%s）", failDetail)}
+		}
+		var seen []string
+		for _, s := range successes {
+			seen = append(seen, s.name+"="+strings.Join(s.ips, ","))
+		}
+		return LeakAssessment{"inconclusive", fmt.Sprintf(
+			"无法判定：已连接但未取得出口 IP，无法与解析器出口（%s）比对",
+			strings.Join(seen, "；"))}
+	}
+
+	var mismatched []string
+	for _, s := range successes {
+		for _, ip := range s.ips {
+			if ip == exitIP {
+				verdict := fmt.Sprintf("%s 出口与出口 IP 一致（%s），未见 DNS 泄露",
+					s.name, exitIP)
+				if len(mismatched) > 0 {
+					verdict += fmt.Sprintf("；另有 %s 出口不同，多为远程 DoH 服务商出口与节点出口差异",
+						strings.Join(mismatched, "；"))
+				}
+				if len(failures) > 0 {
+					verdict += fmt.Sprintf("（%d 个 whoami 服务查询失败，不影响已测得的结论）",
+						len(failures))
+				}
+				return LeakAssessment{"no-leak", verdict}
+			}
+		}
+		mismatched = append(mismatched, s.name+"="+strings.Join(s.ips, ","))
+	}
+	if len(successes) > 0 {
+		return LeakAssessment{"leak-risk", fmt.Sprintf(
+			"解析器出口（%s）与出口 IP（%s）不一致，存在 DNS 泄露风险；"+
+				"也可能是远程 DoH 服务商出口与节点出口不同所致，请结合远程 DNS 检查结果判断",
+			strings.Join(mismatched, "；"), exitIP)}
+	}
+
+	// Every whoami probe failed: no measurement exists. Only the
+	// combination of a working remote DoH and system DNS routed
+	// through the TUN supports even an inference, and it is
+	// labelled as inference, never as a measured no-leak.
+	if ev.DoHOK && ev.SystemViaTUN {
+		return LeakAssessment{"evidence-no-leak", fmt.Sprintf(
+			"无法直接判定：%d 个 whoami 服务全部失败（%s），没有实测到解析器出口；"+
+				"但远程 DoH 查询正常、且系统 DNS 查询经 TUN 进入核心，"+
+				"基于这两项证据推断未见泄露迹象——这是推断，不是 whoami 实测结论，"+
+				"whoami 服务恢复后请复测确认",
+			len(ev.Whoami), failDetail)}
+	}
+	missing := []string{}
+	if !ev.DoHOK {
+		missing = append(missing, "远程 DoH 未确认正常")
+	}
+	if !ev.SystemViaTUN {
+		missing = append(missing, "未确认系统 DNS 查询经 TUN")
+	}
+	return LeakAssessment{"inconclusive", fmt.Sprintf(
+		"无法判定：%d 个 whoami 服务全部失败（%s），且%s，证据不足以推断是否泄露",
+		len(ev.Whoami), failDetail, strings.Join(missing, "、"))}
+}
+
+// LeakVerdictEvidence is AssessLeak's verdict text only.
+func LeakVerdictEvidence(ev LeakEvidence) string {
+	return AssessLeak(ev).Verdict
+}
+
+// LeakVerdict judges one system-resolver egress answer set against
+// the proxy exit IP. Kept for existing callers; new callers should
+// probe with ProbeWhoami and judge with AssessLeak so a single
+// whoami service failing no longer forces "无法判定".
+func LeakVerdict(connected bool, exitIP string, systemAnswers []string, systemErr string) string {
+	return AssessLeak(LeakEvidence{
+		Connected: connected,
+		ExitIP:    exitIP,
+		Whoami: []DNSCheck{{
+			Name:    "系统解析器",
+			Answers: systemAnswers,
+			Error:   systemErr,
+		}},
+	}).Verdict
 }

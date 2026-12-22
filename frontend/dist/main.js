@@ -492,6 +492,13 @@ function normalizeSettings(s) {
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
   s.dnsTimeoutSec = [3,5,10].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
+  s.customRuleSets = Array.isArray(s.customRuleSets) ? s.customRuleSets : [];
+  s.combos = Array.isArray(s.combos) ? s.combos : [];
+  s.activeCombo = typeof s.activeCombo === "string" ? s.activeCombo : "";
+  s.failoverEnabled = bool(s.failoverEnabled, false);
+  s.failoverCandidates = Array.isArray(s.failoverCandidates) ? s.failoverCandidates : [];
+  s.healthIntervalSec = num(s.healthIntervalSec, 60);
+  s.collapsedGroups = Array.isArray(s.collapsedGroups) ? s.collapsedGroups : [];
   s.autoStart = bool(s.autoStart, false);
   s.startMinimized = bool(s.startMinimized, false);
   // 规则集五件套；兼容旧 cn 键：新键缺失时 geosite-cn / geoip-cn 同取 cn 值
@@ -944,12 +951,37 @@ function renderNodes() {
       cap.appendChild(gear);
       cap.oncontextmenu = (ev) => { ev.preventDefault(); openGroupOptions(grp); };
     }
+    const collapsed = settings && (settings.collapsedGroups || []).includes(grp ? grp.id : name);
+    const fold = document.createElement("span");
+    fold.className = "groupCapsuleFold";
+    fold.textContent = collapsed ? "▸" : "▾";
+    fold.title = collapsed ? "展开分组" : "折叠分组";
+    fold.onclick = (ev) => { ev.stopPropagation(); toggleGroupCollapse(grp ? grp.id : name); };
+    cap.appendChild(fold);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) wrap.appendChild(capsuleBar);
+  // 选中分组流量/到期信息行（机场分组显示，无数据不编造）
+  const selGrp = groups.find((g) => g.name === selectedNodeGroup);
+  if (selGrp && (selGrp.trafficText || selGrp.expireText)) {
+    const info = document.createElement("div");
+    info.className = "groupInfoLine";
+    const parts = [];
+    if (selGrp.trafficText) parts.push(selGrp.trafficText);
+    if (selGrp.expireText) parts.push("到期 " + selGrp.expireText +
+      (selGrp.remainingDays >= 0 ? "（剩余 " + selGrp.remainingDays + " 天）" : ""));
+    info.textContent = parts.join(" · ");
+    wrap.appendChild(info);
+  }
 
-  const showGroups = query ? nonEmpty : nonEmpty.filter((name) => name === selectedNodeGroup);
+  const collapsedIds = (settings && settings.collapsedGroups) || [];
+  const isCollapsed = (name) => {
+    const g = groups.find((x) => x.name === name);
+    return collapsedIds.includes(g ? g.id : name);
+  };
+  const showGroups = (query ? nonEmpty : nonEmpty.filter((name) => name === selectedNodeGroup))
+    .filter((name) => query || !isCollapsed(name));
   for (const name of showGroups) {
     const items = byGroup.get(name);
     const block = document.createElement("div");
@@ -1237,7 +1269,14 @@ function renderGroups() {
     main.className = "gMain";
     const nameEl = document.createElement("div");
     nameEl.className = "gName";
-    nameEl.textContent = g.name;
+    const gCollapsed = settings && (settings.collapsedGroups || []).includes(g.id);
+    const foldBtn = document.createElement("button");
+    foldBtn.type = "button";
+    foldBtn.className = "smallBtn foldBtn";
+    foldBtn.textContent = gCollapsed ? "▸ 展开" : "▾ 折叠";
+    foldBtn.onclick = () => toggleGroupCollapse(g.id);
+    nameEl.appendChild(foldBtn);
+    nameEl.appendChild(document.createTextNode(" " + g.name));
     if (g.enabled === false) {
       const badge = document.createElement("span");
       badge.className = "badge";
@@ -1249,7 +1288,8 @@ function renderGroups() {
     if (isSub) {
       const parts = [t("subKind")];
       if (g.trafficText) parts.push(g.trafficText);
-      if (g.expireText) parts.push(t("expireAt", { date: g.expireText }));
+      if (g.expireText) parts.push(t("expireAt", { date: g.expireText }) +
+        (g.remainingDays >= 0 ? "（剩余 " + g.remainingDays + " 天）" : ""));
       metaLines.push(parts.join(" · "));
     } else {
       metaLines.push(t("selfBuiltMeta"));
@@ -1258,6 +1298,7 @@ function renderGroups() {
     const upd = fmtUpdatedAt(g.updatedAt);
     if (upd) parts2.push(t("updatedAt", { time: upd }));
     metaLines.push(parts2.join(" · "));
+    if (gCollapsed) metaLines.length = 0;
     metaLines.forEach((line) => {
       const d = document.createElement("div");
       d.className = "gMeta";
@@ -2616,6 +2657,7 @@ async function refresh() {
   renderNodes();
   renderGroups();
   renderProcessRules();
+  if (typeof renderRemaining === "function") renderRemaining().catch(() => null);
 }
 
 /* ---------- 对齐轮：诊断/日志导出/备份文件/定位当前 ---------- */
@@ -2699,4 +2741,102 @@ window.addEventListener("resize", () => {
       ).catch(() => {});
     }
   }, 400);
+});
+
+
+/* ---------- remaining projects ---------- */
+async function toggleGroupCollapse(id) {
+  if (!settings) return;
+  const list = new Set(settings.collapsedGroups || []);
+  if (list.has(id)) list.delete(id); else list.add(id);
+  settings.collapsedGroups = Array.from(list);
+  if (hasMethod("SetCollapsedGroups")) await App().SetCollapsedGroups(settings.collapsedGroups);
+  else await saveSettings();
+  renderNodes(); renderGroups();
+}
+function fmtBytes(n) {
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+  return n + " B";
+}
+async function renderRemaining() {
+  const crsWrap = $("customRuleSetList");
+  if (crsWrap && hasMethod("ListCustomRuleSets")) {
+    const list = await App().ListCustomRuleSets();
+    crsWrap.textContent = "";
+    (list || []).forEach((r) => {
+      const row = document.createElement("div"); row.className = "switchRow";
+      const label = document.createElement("span"); label.className = "rowText";
+      label.textContent = r.name + " · " + r.action + (r.enabled ? "" : " · 已禁用") +
+        (r.updatedAt ? " · 更新 " + fmtUpdatedAt(r.updatedAt) : " · 未下载");
+      const upd = document.createElement("button"); upd.type = "button"; upd.className = "smallBtn"; upd.textContent = "更新";
+      upd.onclick = () => run(async () => { renderStatus(await App().UpdateCustomRuleSet(r.name)); await refresh(); renderRemaining(); });
+      const tog = document.createElement("button"); tog.type = "button"; tog.className = "smallBtn";
+      tog.textContent = r.enabled ? "禁用" : "启用";
+      tog.onclick = () => run(async () => { renderStatus(await App().SaveCustomRuleSet(r.name, r.url, r.action, !r.enabled)); await refresh(); renderRemaining(); });
+      const del = document.createElement("button"); del.type = "button"; del.className = "smallBtn"; del.textContent = "删除";
+      del.onclick = () => run(async () => { renderStatus(await App().DeleteCustomRuleSet(r.name)); await refresh(); renderRemaining(); });
+      row.append(label, upd, tog, del); crsWrap.appendChild(row);
+    });
+  }
+  const comboWrap = $("comboList");
+  if (comboWrap && settings) {
+    comboWrap.textContent = "";
+    (settings.combos || []).forEach((c) => {
+      const row = document.createElement("div"); row.className = "switchRow";
+      const label = document.createElement("span"); label.className = "rowText";
+      label.textContent = c.name + "：" + (c.fronts && c.fronts.length ? c.fronts.join("/") + " → " : "") +
+        c.exitNode + " · " + (c.mode === "global" ? "全局" : "智能") +
+        (settings.activeCombo === c.name ? " · 当前" : "");
+      const apply = document.createElement("button"); apply.type = "button"; apply.className = "smallBtn"; apply.textContent = "应用";
+      apply.onclick = () => run(async () => { renderStatus(await App().ApplyCombo(c.name)); await refresh(); renderRemaining(); });
+      const del = document.createElement("button"); del.type = "button"; del.className = "smallBtn"; del.textContent = "删除";
+      del.onclick = () => run(async () => { renderStatus(await App().DeleteCombo(c.name)); await refresh(); renderRemaining(); });
+      row.append(label, apply, del); comboWrap.appendChild(row);
+    });
+    const exitSel = $("comboExit");
+    if (exitSel) {
+      const prev = exitSel.value; exitSel.textContent = "";
+      nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
+        const o = document.createElement("option"); o.value = n.name; o.textContent = n.name; exitSel.appendChild(o);
+      });
+      if (prev) exitSel.value = prev;
+    }
+    if ($("failoverEnabled")) $("failoverEnabled").checked = !!settings.failoverEnabled;
+    if ($("failoverCandidates")) $("failoverCandidates").value = (settings.failoverCandidates || []).join(",");
+    if ($("healthInterval")) $("healthInterval").value = settings.healthIntervalSec || 60;
+  }
+}
+if ($("crsAdd")) $("crsAdd").onclick = () => run(async () => {
+  renderStatus(await App().SaveCustomRuleSet($("crsName").value.trim(), $("crsUrl").value.trim(), $("crsAction").value, true));
+  await refresh(); renderRemaining();
+});
+if ($("comboSave")) $("comboSave").onclick = () => run(async () => {
+  const fronts = $("comboFronts").value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  renderStatus(await App().SaveCombo($("comboName").value.trim(), $("comboExit").value, fronts, $("comboMode").value));
+  await refresh(); renderRemaining();
+});
+if ($("failoverSave")) $("failoverSave").onclick = () => run(async () => {
+  if (!settings) return;
+  settings.failoverEnabled = $("failoverEnabled").checked;
+  settings.failoverCandidates = $("failoverCandidates").value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  settings.healthIntervalSec = parseInt($("healthInterval").value, 10) || 60;
+  await saveSettings(); setMessage("健康监测已保存");
+});
+if ($("trafficRankBtn")) $("trafficRankBtn").onclick = () => run(async () => {
+  if (!hasMethod("TrafficRanking")) { $("trafficRankResult").textContent = "不支持"; return; }
+  const list = await App().TrafficRanking();
+  $("trafficRankResult").textContent = (list && list.length)
+    ? list.map((r, i) => (i + 1) + ". " + r.key + "  ↓" + fmtBytes(r.download) + " ↑" + fmtBytes(r.upload)).join("\n")
+    : "今日暂无流量明细（连接后产生流量再看）";
+});
+if ($("downloadUpdateBtn")) $("downloadUpdateBtn").onclick = () => run(async () => {
+  if (!hasMethod("DownloadAndInstallUpdate")) { $("checkUpdateResult").textContent = "不支持"; return; }
+  $("downloadUpdateBtn").disabled = true;
+  $("checkUpdateResult").textContent = "正在下载更新…";
+  try {
+    const res = await App().DownloadAndInstallUpdate();
+    $("checkUpdateResult").textContent = (res && res.message) || "";
+  } finally { $("downloadUpdateBtn").disabled = false; }
 });

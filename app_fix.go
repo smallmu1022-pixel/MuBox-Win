@@ -476,8 +476,13 @@ func ruleSetFilePath(tag string) (string, error) {
 // Missing/empty files are omitted so those sets stay remote.
 func (a *App) localRuleSetPathsLocked() map[string]string {
 	paths := map[string]string{}
-	for _, rs := range ruleSetCatalog() {
-		path, err := ruleSetFilePath(rs.Tag)
+	catalog := append(ruleSetCatalog(), customRuleSetsForConfig(a.settings.CustomRuleSets)...)
+	for _, rs := range catalog {
+		ext := ".srs"
+		if rs.Format == "source" {
+			ext = ".json"
+		}
+		path, err := configFilePath(filepath.Join("rulesets", rs.Tag+ext))
 		if err != nil {
 			continue
 		}

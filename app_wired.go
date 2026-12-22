@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"strings"
 	"sync"
@@ -129,6 +128,7 @@ func geositeCNEnabled(s settings.Settings) bool {
 func (a *App) DNSLeakTest() diag.DNSLeakResult {
 	a.mu.Lock()
 	connected := a.engine.Running()
+	viaTUN := connected && a.settings.TakeoverMode == "tun"
 	remoteDNS := a.settings.RemoteDNS
 	localDNS := a.settings.LocalDNS
 	backupEnabled := a.settings.BackupDNSEnabled
@@ -147,12 +147,8 @@ func (a *App) DNSLeakTest() diag.DNSLeakResult {
 		run          func() ([]string, int64, error)
 	}
 	jobs := []job{
-		{"系统解析器", "whoami.akamai.net TXT", func() ([]string, int64, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
-			start := time.Now()
-			answers, err := net.DefaultResolver.LookupTXT(ctx, "whoami.akamai.net")
-			return answers, time.Since(start).Milliseconds(), err
+		{"系统解析器", "多 whoami 服务", func() ([]string, int64, error) {
+			return nil, 0, nil // replaced by ProbeWhoami below
 		}},
 		{"远程 DNS", remoteDNS, func() ([]string, int64, error) {
 			return diag.ProbeDoH(nil, remoteDNS, 4*time.Second)
@@ -187,12 +183,21 @@ func (a *App) DNSLeakTest() diag.DNSLeakResult {
 		}(i, j)
 	}
 	wg.Wait()
-
+	// Multi-service whoami: akamai/google via system resolver,
+	// cloudflare CH + opendns direct. One success is enough to
+	// judge; akamai alone failing no longer blocks the verdict.
+	whoami := diag.ProbeWhoami(context.Background(), nil, nil, 4*time.Second)
+	checks[0] = diag.MergeWhoamiChecks(whoami)
+	dohOK := len(checks) > 1 && checks[1].Error == ""
+	assessment := diag.AssessLeak(diag.LeakEvidence{
+		Connected: connected, ExitIP: exitIP, Whoami: whoami,
+		DoHOK: dohOK, SystemViaTUN: viaTUN,
+	})
 	return diag.DNSLeakResult{
 		Connected: connected,
 		ExitIP:    exitIP,
 		Checks:    checks,
-		Verdict:   diag.LeakVerdict(connected, exitIP, checks[0].Answers, checks[0].Error),
+		Verdict:   assessment.Verdict, VerdictLevel: assessment.Level,
 	}
 }
 

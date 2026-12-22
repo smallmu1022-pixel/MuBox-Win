@@ -370,6 +370,37 @@
         </div>
       </div>
       <div class="card formCard">
+        <h2>规则集中心 · 自定义规则集</h2>
+        <p class="hint">添加远程 .srs / .json 规则集，智能分流生效；可更新、启用/禁用、删除。</p>
+        <div id="customRuleSetList"></div>
+        <div class="row">
+          <input id="crsName" type="text" placeholder="名称，如 my-rules" />
+          <input id="crsUrl" type="text" placeholder="https://.../rules.srs" />
+          <select id="crsAction"><option value="proxy">代理</option><option value="direct">直连</option><option value="reject">拦截</option></select>
+          <button id="crsAdd" class="primaryBtn" type="button">添加规则集</button>
+        </div>
+      </div>
+      <div class="card formCard">
+        <h2>自定义组合配置</h2>
+        <p class="hint">组合 = 出口节点 + 链式前置（多选）+ 路由模式，一键应用。</p>
+        <div id="comboList"></div>
+        <div class="row">
+          <input id="comboName" type="text" placeholder="组合名称" />
+          <select id="comboExit" aria-label="组合出口"></select>
+          <select id="comboMode"><option value="smart">智能分流</option><option value="global">全局代理</option></select>
+        </div>
+        <div class="row"><input id="comboFronts" type="text" placeholder="前置节点名，逗号分隔（可空）" style="flex:1" />
+        <button id="comboSave" class="primaryBtn" type="button">保存组合</button></div>
+      </div>
+      <div class="card formCard">
+        <h2>出口健康监测 · 自动故障切换</h2>
+        <label class="switchRow"><span class="rowText"><span>启用自动故障切换</span><span class="rowSub">连续 3 次探测失败自动切到最低延迟候选并重连</span></span>
+        <span class="switch"><input type="checkbox" id="failoverEnabled" /><span class="track"></span></span></label>
+        <div class="row"><input id="failoverCandidates" type="text" placeholder="候选节点名，逗号分隔（空=同分组）" style="flex:1" />
+        <input id="healthInterval" class="numInput" type="number" min="10" max="3600" value="60" aria-label="探测间隔秒" />
+        <button id="failoverSave" class="primaryBtn" type="button">保存</button></div>
+      </div>
+      <div class="card formCard">
         <h2>自定义规则（智能分流）</h2>
         <p class="hint">一行一条：类型:值:出站。类型 domain / domain_suffix / domain_keyword / ip_cidr / port / process_name；出站 direct / proxy / reject。例：domain_suffix:example.org:direct</p>
         <textarea id="customRulesText" rows="4" placeholder="domain_suffix:example.org:direct"></textarea>
@@ -489,6 +520,11 @@
         <div class="row"><input id="dnsQueryHost" type="text" placeholder="域名，如 www.google.com" /></div>
         <div id="dnsQueryResult" class="diagResult muted" style="white-space:pre-line"></div>
         <div class="diagRow">
+          <span class="rowText"><span>流量明细排行（今日）</span><span class="rowSub">按进程 / 域名聚合今日流量</span></span>
+          <button id="trafficRankBtn" type="button">查看排行</button>
+        </div>
+        <div id="trafficRankResult" class="diagResult muted" style="white-space:pre-line"></div>
+        <div class="diagRow">
           <span class="rowText"><span>查看运行配置</span><span class="rowSub">当前生成的 sing-box 配置（凭据已打码）</span></span>
           <button id="exportConfigBtn" type="button">查看</button>
         </div>
@@ -550,7 +586,8 @@
         <div class="infoRow"><span data-i18n="kernelVersion">内核版本</span><span class="muted" id="aboutKernel">sing-box 1.15.0-beta.4</span></div>
         <div class="infoRow"><span data-i18n="aboutDescLabel">说明</span><span class="muted" data-i18n="aboutDesc">基于 Sing-box 内核构建</span></div>
         <div class="infoRow"><span data-i18n="aboutAddrLabel">地址</span><a class="muted" href="https://github.com/smallmu1022-pixel/MuBox-Win" target="_blank" rel="noreferrer">github.com/smallmu1022-pixel/MuBox-Win</a></div>
-        <div class="infoRow"><span data-i18n="checkUpdate">检查更新</span><button id="checkUpdateBtn" class="smallBtn" type="button" data-i18n="checkUpdate">检查更新</button></div>
+        <div class="infoRow"><span data-i18n="checkUpdate">检查更新</span><button id="checkUpdateBtn" class="smallBtn" type="button" data-i18n="checkUpdate">检查更新</button>
+        <button id="downloadUpdateBtn" class="smallBtn" type="button">下载并安装更新</button></div>
         <div id="checkUpdateResult" class="diagResult muted" style="white-space:pre-line"></div>
         <label class="switchRow">
           <span class="rowText"><span data-i18n="autoCheckUpdate">自动检查更新</span><span class="rowSub" data-i18n="autoCheckUpdateSub">启动时自动检查新版本，有更新时提示</span></span>

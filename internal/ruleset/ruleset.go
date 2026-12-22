@@ -32,9 +32,10 @@ var Magic = []byte("SRS")
 
 // Options tunes Download; zero values take the defaults.
 type Options struct {
-	Client   *http.Client  // nil = http.DefaultClient
-	Timeout  time.Duration // <=0 = DefaultTimeout
-	MaxBytes int64         // <=0 = DefaultMaxBytes
+	Client    *http.Client  // nil = http.DefaultClient
+	Timeout   time.Duration // <=0 = DefaultTimeout
+	MaxBytes  int64         // <=0 = DefaultMaxBytes
+	AllowJSON bool          // source-format .json rule set instead of .srs
 }
 
 // Download fetches rawURL and atomically installs it at destPath
@@ -92,7 +93,12 @@ func Download(rawURL, destPath string, opts Options) error {
 	if int64(len(body)) > maxBytes {
 		return fmt.Errorf("规则集文件过大（超过 %d MB 上限），已拒绝保存", maxBytes>>20)
 	}
-	if !bytes.HasPrefix(body, Magic) {
+	if opts.AllowJSON {
+		trimmed := bytes.TrimSpace(body)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return fmt.Errorf("下载内容不是有效的 JSON 规则集，已保留旧文件")
+		}
+	} else if !bytes.HasPrefix(body, Magic) {
 		return fmt.Errorf("下载内容不是有效的规则集（缺少 SRS 头，可能是镜像返回了错误页面），已保留旧文件")
 	}
 	return writeAtomic(destPath, body)

@@ -48,8 +48,8 @@ func TestTrafficAndExpireText(t *testing.T) {
 		Total:    1000 * gib,
 		Expire:   time.Date(2027, 9, 29, 12, 0, 0, 0, time.Local).Unix(),
 	}
-	if got := g.TrafficText(); got != "13.47 GB / 1000 GB" {
-		t.Fatalf("TrafficText = %q, want %q", got, "13.47 GB / 1000 GB")
+	if got := g.TrafficText(); got != "已用 13.47 GB / 总量 1000 GB · 剩余 986.53 GB" {
+		t.Fatalf("TrafficText = %q, want %q", got, "已用 13.47 GB / 总量 1000 GB · 剩余 986.53 GB")
 	}
 	if got := g.ExpireText(); got != "2027-09-29" {
 		t.Fatalf("ExpireText = %q, want 2027-09-29", got)
@@ -63,7 +63,7 @@ func TestTrafficAndExpireText(t *testing.T) {
 	}
 	// Fractional total keeps needed decimals only.
 	g2 := Group{Download: gib / 2, Total: int64(1.5 * float64(gib))}
-	if got := g2.TrafficText(); got != "0.50 GB / 1.5 GB" {
+	if got := g2.TrafficText(); got != "已用 0.50 GB / 总量 1.5 GB · 剩余 1.00 GB" {
 		t.Fatalf("fractional TrafficText = %q", got)
 	}
 	// Millisecond expiry from a nonstandard panel still renders.

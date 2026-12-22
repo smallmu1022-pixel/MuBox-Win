@@ -53,11 +53,11 @@ type Settings struct {
 	// ChainExit is the exit node ChainFronts belong to. Fronts apply
 	// only to that exit; switching to another node must not inherit
 	// the chain (Liu: 更换节点后无法启动). Empty = legacy, apply.
-	ChainExit       string          `json:"chainExit"`
-	DirectProcesses []string        `json:"directProcesses"`
+	ChainExit       string   `json:"chainExit"`
+	DirectProcesses []string `json:"directProcesses"`
 	// ManualProcesses: user-changed process rules; auto判定 never overwrites.
-	ManualProcesses []string `json:"manualProcesses"`
-	AutoDirectDone  bool     `json:"autoDirectDone"`
+	ManualProcesses []string        `json:"manualProcesses"`
+	AutoDirectDone  bool            `json:"autoDirectDone"`
 	ProcessExits    []ProcessExit   `json:"processExits"`
 	BlockQUIC       bool            `json:"blockQuic"`
 	RuleSets        map[string]bool `json:"ruleSets"`
@@ -97,6 +97,30 @@ type Settings struct {
 	DNSTimeoutSec  int          `json:"dnsTimeoutSec"` // 3|5|10
 	AutoStart      bool         `json:"autoStart"`
 	StartMinimized bool         `json:"startMinimized"`
+	// Remaining-projects round.
+	CustomRuleSets     []CustomRuleSet `json:"customRuleSets"`
+	Combos             []Combo         `json:"combos"`
+	ActiveCombo        string          `json:"activeCombo"`
+	FailoverEnabled    bool            `json:"failoverEnabled"`
+	FailoverCandidates []string        `json:"failoverCandidates"`
+	HealthIntervalSec  int             `json:"healthIntervalSec"`
+	CollapsedGroups    []string        `json:"collapsedGroups"`
+}
+
+// CustomRuleSet is a user-added remote rule set (规则集中心).
+type CustomRuleSet struct {
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Action  string `json:"action"` // direct|proxy|reject
+	Enabled bool   `json:"enabled"`
+}
+
+// Combo is a custom combination config: exit + chain fronts + mode.
+type Combo struct {
+	Name     string   `json:"name"`
+	ExitNode string   `json:"exitNode"`
+	Fronts   []string `json:"fronts"`
+	Mode     string   `json:"mode"` // smart|global
 }
 
 // CustomRule is one user routing rule (smart mode): Type is
@@ -219,6 +243,61 @@ func (s *Settings) Normalize() {
 	default:
 		s.DNSTimeoutSec = 10
 	}
+	if s.HealthIntervalSec < 10 || s.HealthIntervalSec > 3600 {
+		s.HealthIntervalSec = 60
+	}
+	// Custom rule sets: valid http(s) URL, known action, unique name.
+	{
+		seen := map[string]bool{}
+		out := s.CustomRuleSets[:0]
+		for _, r := range s.CustomRuleSets {
+			r.Name = strings.TrimSpace(r.Name)
+			r.URL = strings.TrimSpace(r.URL)
+			r.Action = strings.ToLower(strings.TrimSpace(r.Action))
+			if r.Name == "" || seen[r.Name] || !validHTTPURL(r.URL) {
+				continue
+			}
+			if r.Action != "direct" && r.Action != "reject" {
+				r.Action = "proxy"
+			}
+			seen[r.Name] = true
+			out = append(out, r)
+		}
+		s.CustomRuleSets = out
+	}
+	{
+		seen := map[string]bool{}
+		out := s.Combos[:0]
+		for _, c := range s.Combos {
+			c.Name = strings.TrimSpace(c.Name)
+			c.ExitNode = strings.TrimSpace(c.ExitNode)
+			if c.Name == "" || c.ExitNode == "" || seen[c.Name] {
+				continue
+			}
+			if c.Mode != ModeGlobal {
+				c.Mode = ModeSmart
+			}
+			seenF := map[string]bool{}
+			fronts := c.Fronts[:0]
+			for _, f := range c.Fronts {
+				f = strings.TrimSpace(f)
+				if f == "" || f == c.ExitNode || seenF[f] {
+					continue
+				}
+				seenF[f] = true
+				fronts = append(fronts, f)
+			}
+			c.Fronts = fronts
+			seen[c.Name] = true
+			out = append(out, c)
+		}
+		s.Combos = out
+		if !seen[s.ActiveCombo] {
+			s.ActiveCombo = ""
+		}
+	}
+	s.CollapsedGroups = normalizeNames(s.CollapsedGroups)
+	s.FailoverCandidates = normalizeNames(s.FailoverCandidates)
 	s.BlockProcesses = normalizeProcesses(s.BlockProcesses)
 	rules := s.CustomRules[:0]
 	for _, r := range s.CustomRules {
@@ -293,6 +372,20 @@ func validHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Host != "" &&
 		(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http"))
+}
+
+func normalizeNames(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 func normalizeProcess(p string) string {

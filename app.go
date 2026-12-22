@@ -102,6 +102,7 @@ func (a *App) startup(ctx context.Context) {
 	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
 	go a.autoUpdateLoop()
+	go a.healthLoop()
 	a.applyAutoStartLocked()
 	if a.settings.StartMinimized && a.ctx != nil {
 		runtime.WindowHide(a.ctx)
@@ -457,7 +458,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		Fronts:          fronts,
 		DirectProcesses: direct,
 		ProcessExits:    exits,
-		RuleSets:        configgen.DefaultRuleSets(a.settings.RuleSets),
+		RuleSets:        append(configgen.DefaultRuleSets(a.settings.RuleSets), customRuleSetsForConfig(a.settings.CustomRuleSets)...),
 		// Locally downloaded rule sets load from disk; the rest
 		// keep their remote definitions.
 		RuleSetLocalPaths: a.localRuleSetPathsLocked(),
@@ -831,8 +832,9 @@ func (a *App) pollTrafficOnce() {
 	}
 	defer resp.Body.Close()
 	var body struct {
-		UploadTotal   int64 `json:"uploadTotal"`
-		DownloadTotal int64 `json:"downloadTotal"`
+		UploadTotal   int64                `json:"uploadTotal"`
+		DownloadTotal int64                `json:"downloadTotal"`
+		Connections   []traffic.Connection `json:"connections"`
 	}
 	if json.NewDecoder(resp.Body).Decode(&body) != nil {
 		return
@@ -848,6 +850,7 @@ func (a *App) pollTrafficOnce() {
 	}
 	a.lastUp, a.lastDown, a.lastPoll = body.UploadTotal, body.DownloadTotal, now
 	a.traffic.Observe(body.UploadTotal, body.DownloadTotal)
+	a.traffic.ObserveConnections(body.Connections)
 	a.mu.Unlock()
 	a.saveTraffic()
 }

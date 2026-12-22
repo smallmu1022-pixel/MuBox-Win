@@ -1,9 +1,11 @@
 package diag
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -364,5 +366,280 @@ func TestResolveEffectiveRemoteDNSParallelProbe(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 550*time.Millisecond {
 		t.Fatalf("probes appear serial: %v", elapsed)
+	}
+}
+
+// ---------- multi-whoami leak detection ----------
+
+func TestDefaultWhoamiServices(t *testing.T) {
+	svcs := DefaultWhoamiServices()
+	if len(svcs) != 4 {
+		t.Fatalf("services = %d, want 4", len(svcs))
+	}
+	want := []struct {
+		name, server string
+		qtype, class uint16
+	}{
+		{"whoami.akamai.net", "", QTypeTXT, QClassIN},
+		{"o-o.myaddr.l.google.com", "", QTypeTXT, QClassIN},
+		{"whoami.cloudflare", "1.1.1.1:53", QTypeTXT, QClassCH},
+		{"myip.opendns.com", "208.67.222.222:53", QTypeA, QClassIN},
+	}
+	for i, w := range want {
+		s := svcs[i]
+		if s.QueryName != w.name || s.Server != w.server ||
+			s.QType != w.qtype || s.QClass != w.class {
+			t.Errorf("service %d = %+v, want %+v", i, s, w)
+		}
+	}
+	// Direct queries must be labelled as bypassing the system resolver.
+	if !strings.Contains(svcs[2].ServerLabel(), "直查") ||
+		!strings.Contains(svcs[0].ServerLabel(), "系统解析器") {
+		t.Errorf("labels: %q / %q", svcs[0].ServerLabel(), svcs[2].ServerLabel())
+	}
+}
+
+// Akamai (the old single probe) fails, a backup succeeds with the
+// exit IP: measured no-leak, not "无法判定".
+func TestWhoamiBackupSuccessNoLeak(t *testing.T) {
+	transport := func(_ context.Context, svc WhoamiService) ([]string, error) {
+		switch svc.QueryName {
+		case "whoami.akamai.net":
+			return nil, fmt.Errorf("server misbehaving")
+		case "o-o.myaddr.l.google.com":
+			return []string{"5.6.7.8"}, nil
+		default:
+			return nil, fmt.Errorf("timeout")
+		}
+	}
+	checks := ProbeWhoami(context.Background(), nil, transport, time.Second)
+	if len(checks) != 4 || checks[0].Error == "" || checks[1].Error != "" {
+		t.Fatalf("checks = %+v", checks)
+	}
+	got := AssessLeak(LeakEvidence{Connected: true, ExitIP: "5.6.7.8", Whoami: checks})
+	if got.Level != "no-leak" || !strings.Contains(got.Verdict, "未见 DNS 泄露") ||
+		!strings.Contains(got.Verdict, "Google whoami") {
+		t.Fatalf("assessment = %+v", got)
+	}
+	// The merged single-check shape upgrades legacy LeakVerdict too.
+	merged := MergeWhoamiChecks(checks)
+	if merged.Error != "" || len(merged.Answers) != 1 || merged.Answers[0] != "5.6.7.8" {
+		t.Fatalf("merged = %+v", merged)
+	}
+	if v := LeakVerdict(true, "5.6.7.8", merged.Answers, merged.Error); !strings.Contains(v, "未见 DNS 泄露") {
+		t.Fatalf("legacy verdict = %q", v)
+	}
+}
+
+// Every measured egress differs from the exit IP: leak risk, even
+// with DoH/TUN evidence present (evidence never overrides a
+// measurement).
+func TestWhoamiMismatchLeakRisk(t *testing.T) {
+	checks := []DNSCheck{
+		{Name: "Akamai whoami", Answers: []string{"9.9.9.9"}},
+		{Name: "Google whoami", Error: "timeout"},
+		{Name: "OpenDNS myip", Answers: []string{"9.9.9.10"}},
+	}
+	got := AssessLeak(LeakEvidence{
+		Connected: true, ExitIP: "5.6.7.8", Whoami: checks,
+		DoHOK: true, SystemViaTUN: true,
+	})
+	if got.Level != "leak-risk" || !strings.Contains(got.Verdict, "泄露风险") ||
+		!strings.Contains(got.Verdict, "9.9.9.9") {
+		t.Fatalf("assessment = %+v", got)
+	}
+	// One match among mismatches is still a measured no-leak, with
+	// the differing egress disclosed rather than hidden.
+	checks[2].Answers = []string{"5.6.7.8"}
+	got = AssessLeak(LeakEvidence{Connected: true, ExitIP: "5.6.7.8", Whoami: checks})
+	if got.Level != "no-leak" || !strings.Contains(got.Verdict, "9.9.9.9") {
+		t.Fatalf("mixed assessment = %+v", got)
+	}
+}
+
+// All whoami fail: with DoH healthy + system DNS via TUN the
+// verdict is a labelled inference; without that evidence it stays
+// inconclusive. Neither may claim a measured no-leak.
+func TestWhoamiAllFailVerdicts(t *testing.T) {
+	checks := []DNSCheck{
+		{Name: "Akamai whoami", Error: "timeout"},
+		{Name: "Google whoami", Error: "timeout"},
+		{Name: "Cloudflare whoami", Error: "i/o timeout"},
+		{Name: "OpenDNS myip", Answers: []string{"not-an-ip"}},
+	}
+	ev := AssessLeak(LeakEvidence{
+		Connected: true, ExitIP: "5.6.7.8", Whoami: checks,
+		DoHOK: true, SystemViaTUN: true,
+	})
+	if ev.Level != "evidence-no-leak" ||
+		!strings.Contains(ev.Verdict, "无法直接判定") ||
+		!strings.Contains(ev.Verdict, "推断") ||
+		!strings.Contains(ev.Verdict, "不是 whoami 实测") ||
+		strings.Contains(ev.Verdict, "未见 DNS 泄露") {
+		t.Fatalf("evidence assessment = %+v", ev)
+	}
+	for _, tc := range []LeakEvidence{
+		{Connected: true, ExitIP: "5.6.7.8", Whoami: checks},
+		{Connected: true, ExitIP: "5.6.7.8", Whoami: checks, DoHOK: true},
+		{Connected: true, ExitIP: "5.6.7.8", Whoami: checks, SystemViaTUN: true},
+	} {
+		got := AssessLeak(tc)
+		if got.Level != "inconclusive" || !strings.Contains(got.Verdict, "无法判定") ||
+			!strings.Contains(got.Verdict, "Akamai whoami") {
+			t.Fatalf("inconclusive assessment = %+v (evidence %+v)", got, tc)
+		}
+	}
+	// Merged all-fail check names every failure for the legacy path.
+	merged := MergeWhoamiChecks(checks)
+	if merged.Error == "" || !strings.Contains(merged.Error, "Cloudflare whoami") ||
+		len(merged.Answers) != 0 {
+		t.Fatalf("merged all-fail = %+v", merged)
+	}
+	if v := LeakVerdict(true, "5.6.7.8", merged.Answers, merged.Error); !strings.Contains(v, "无法判定") {
+		t.Fatalf("legacy all-fail verdict = %q", v)
+	}
+	// Disconnected / missing exit IP stay honest.
+	if got := AssessLeak(LeakEvidence{Whoami: checks}); got.Level != "disconnected" {
+		t.Fatalf("disconnected = %+v", got)
+	}
+	if got := AssessLeak(LeakEvidence{Connected: true, Whoami: []DNSCheck{
+		{Name: "Akamai whoami", Answers: []string{"9.9.9.9"}},
+	}}); got.Level != "inconclusive" || !strings.Contains(got.Verdict, "未取得出口 IP") {
+		t.Fatalf("no exit = %+v", got)
+	}
+}
+
+func TestExtractIPs(t *testing.T) {
+	got := ExtractIPs([]string{`"5.6.7.8"`, "egress 5.6.7.8, also 2001:db8::1", "no ip here"})
+	want := []string{"5.6.7.8", "2001:db8::1"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("ExtractIPs = %v, want %v", got, want)
+	}
+	if ips := ExtractIPs(nil); len(ips) != 0 {
+		t.Fatalf("ExtractIPs(nil) = %v", ips)
+	}
+}
+
+// CH class must land in the wire query, and ParseDNSAnswers must
+// read the TXT answer back (whoami.cloudflare path).
+func TestBuildDNSQueryClassCH(t *testing.T) {
+	q := BuildDNSQueryClass("whoami.cloudflare", QTypeTXT, QClassCH)
+	if got := binary.BigEndian.Uint16(q[len(q)-4 : len(q)-2]); got != QTypeTXT {
+		t.Fatalf("qtype = %d", got)
+	}
+	if got := binary.BigEndian.Uint16(q[len(q)-2:]); got != QClassCH {
+		t.Fatalf("qclass = %d, want CH", got)
+	}
+	if q2 := BuildDNSQuery("example.com", QTypeA); binary.BigEndian.Uint16(q2[len(q2)-2:]) != QClassIN {
+		t.Fatal("BuildDNSQuery must stay class IN")
+	}
+}
+
+// The direct-query wire exchange over net.Pipe (real UDP is
+// blocked in some sandboxes; the dial itself is a thin wrapper):
+// A answer (OpenDNS shape), CH TXT answer (Cloudflare shape), and
+// a garbage responder failing honestly.
+func TestExchangeWhoamiQuery(t *testing.T) {
+	serve := func(t *testing.T, garbage bool) net.Conn {
+		t.Helper()
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			buf := make([]byte, 2048)
+			n, err := server.Read(buf)
+			if err != nil {
+				return
+			}
+			if garbage {
+				_, _ = server.Write([]byte("not dns at all....."))
+				return
+			}
+			query := append([]byte(nil), buf[:n]...)
+			qtype := binary.BigEndian.Uint16(query[len(query)-4 : len(query)-2])
+			qclass := binary.BigEndian.Uint16(query[len(query)-2:])
+			var resp []byte
+			if qtype == QTypeTXT {
+				if qclass != QClassCH {
+					t.Errorf("cloudflare query qclass = %d, want CH", qclass)
+				}
+				resp = txtResponse(query, "5.6.7.8")
+			} else {
+				resp = dnsResponse(query, [4]byte{5, 6, 7, 8})
+			}
+			_, _ = server.Write(resp)
+		}()
+		return client
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, svc := range []WhoamiService{
+		{Name: "OpenDNS myip", QueryName: "myip.opendns.com",
+			QType: QTypeA, QClass: QClassIN, Server: "208.67.222.222:53"},
+		{Name: "Cloudflare whoami", QueryName: "whoami.cloudflare",
+			QType: QTypeTXT, QClass: QClassCH, Server: "1.1.1.1:53"},
+	} {
+		conn := serve(t, false)
+		answers, err := exchangeWhoamiQuery(ctx, conn, svc, svc.QClass)
+		_ = conn.Close()
+		if err != nil || len(answers) != 1 || answers[0] != "5.6.7.8" {
+			t.Errorf("%s answers = %v, err = %v", svc.Name, answers, err)
+		}
+	}
+	conn := serve(t, true)
+	if _, err := exchangeWhoamiQuery(ctx, conn, WhoamiService{
+		QueryName: "myip.opendns.com", QType: QTypeA, Server: "x:53",
+	}, QClassIN); err == nil || !strings.Contains(err.Error(), "不是有效的 DNS 响应") {
+		t.Errorf("garbage response err = %v", err)
+	}
+	_ = conn.Close()
+	// CH via the system resolver is impossible and must say so.
+	if _, err := DefaultWhoamiTransport(ctx, WhoamiService{
+		QueryName: "whoami.cloudflare", QType: QTypeTXT, QClass: QClassCH,
+	}); err == nil || !strings.Contains(err.Error(), "系统解析器不支持") {
+		t.Errorf("CH via system resolver err = %v", err)
+	}
+}
+
+func txtResponse(query []byte, txt string) []byte {
+	resp := make([]byte, 0, len(query)+32)
+	hdr := make([]byte, 12)
+	copy(hdr, query[:12])
+	hdr[2], hdr[3] = 0x81, 0x80
+	binary.BigEndian.PutUint16(hdr[6:8], 1)
+	resp = append(resp, hdr...)
+	resp = append(resp, query[12:]...)
+	resp = append(resp, 0xc0, 0x0c)
+	var tail [10]byte
+	binary.BigEndian.PutUint16(tail[0:2], QTypeTXT)
+	binary.BigEndian.PutUint16(tail[2:4], QClassCH)
+	binary.BigEndian.PutUint16(tail[8:10], uint16(len(txt)+1))
+	resp = append(resp, tail[:]...)
+	resp = append(resp, byte(len(txt)))
+	resp = append(resp, txt...)
+	return resp
+}
+
+// Probes run concurrently, keep input order, and a transport that
+// ignores ctx still times out instead of hanging the verdict.
+func TestProbeWhoamiConcurrentAndTimeout(t *testing.T) {
+	transport := func(ctx context.Context, svc WhoamiService) ([]string, error) {
+		if svc.QueryName == "whoami.akamai.net" {
+			time.Sleep(2 * time.Second) // ignores ctx on purpose
+			return []string{"1.1.1.1"}, nil
+		}
+		time.Sleep(300 * time.Millisecond)
+		return []string{"5.6.7.8"}, nil
+	}
+	start := time.Now()
+	checks := ProbeWhoami(context.Background(), nil, transport, 500*time.Millisecond)
+	elapsed := time.Since(start)
+	if elapsed > 1200*time.Millisecond {
+		t.Fatalf("probes appear serial or hung: %v", elapsed)
+	}
+	if checks[0].Name != "Akamai whoami" || !strings.Contains(checks[0].Error, "超时") {
+		t.Fatalf("akamai check = %+v", checks[0])
+	}
+	if checks[1].Error != "" || checks[1].Answers[0] != "5.6.7.8" {
+		t.Fatalf("google check = %+v", checks[1])
 	}
 }

@@ -53,6 +53,47 @@ type Node struct {
 	ObfsPassword string
 	UpMbps       int
 	DownMbps     int
+
+	// Advanced TLS (see advanced.go). Pins are base64 SHA-256;
+	// certificates are PEM line arrays, as sing-box takes them.
+	CertSHA256            []string // tls.certificate_sha256 (pcs/pinSHA256)
+	CertPublicKeySHA256   []string // tls.certificate_public_key_sha256
+	Certificate           []string // tls.certificate
+	CertificatePath       string
+	ClientCertificate     []string
+	ClientKey             []string
+	ClientCertificatePath string
+	ClientKeyPath         string
+	DisableSNI            bool
+	// DisableSessionTicket is preserved in the stored link only:
+	// sing-box has no session_ticket outbound field to emit.
+	DisableSessionTicket  bool
+	TLSMinVersion         string
+	TLSMaxVersion         string
+	CipherSuites          []string
+	CurvePreferences      []string
+	Fragment              string // ""|segment|disorder|record
+	FragmentFallbackDelay string
+	ECHEnabled            bool
+	ECHConfig             []string // PEM lines (ECH CONFIGS)
+	ECHConfigPath         string
+	ECHQueryServerName    string
+
+	// Advanced transport / multiplex.
+	Multiplex               *Multiplex
+	TransportHeaders        map[string]string
+	HTTPMethod              string
+	MaxEarlyData            int
+	EarlyDataHeaderName     string
+	GRPCIdleTimeout         string
+	GRPCPingTimeout         string
+	GRPCPermitWithoutStream bool
+
+	// AnyTLS idle-session tuning.
+	AnyTLSIdleSessionCheckInterval string
+	AnyTLSIdleSessionTimeout       string
+	AnyTLSMinIdleSession           int
+	AnyTLSClientMetadata           string
 }
 
 // ID is the stable node identifier: the first 16 hex chars of
@@ -126,6 +167,14 @@ type Detail struct {
 	Obfs           string `json:"obfs"`
 	UpMbps         int    `json:"upMbps"`
 	DownMbps       int    `json:"downMbps"`
+	// Advanced presence flags (values themselves stay masked out).
+	CertPinned   bool   `json:"certPinned"`
+	HasCert      bool   `json:"hasCert"`
+	DisableSNI   bool   `json:"disableSni"`
+	ECH          bool   `json:"ech"`
+	Fragment     string `json:"fragment"`
+	Multiplex    bool   `json:"multiplex"`
+	MaxEarlyData int    `json:"maxEarlyData"`
 }
 
 func maskSecret(v string) string {
@@ -157,6 +206,11 @@ func (n *Node) Detail() Detail {
 		Insecure: n.Insecure, Host: n.Host, Path: n.Path,
 		ServiceName: n.ServiceName, Obfs: n.Obfs,
 		UpMbps: n.UpMbps, DownMbps: n.DownMbps,
+		CertPinned: len(n.CertSHA256) > 0 || len(n.CertPublicKeySHA256) > 0,
+		HasCert:    len(n.Certificate) > 0 || n.CertificatePath != "",
+		DisableSNI: n.DisableSNI, ECH: n.ECHEnabled, Fragment: n.Fragment,
+		Multiplex:    n.Multiplex != nil && n.Multiplex.Enabled,
+		MaxEarlyData: n.MaxEarlyData,
 	}
 }
 
@@ -289,6 +343,8 @@ func ParseLink(raw string) (*Node, error) {
 	n.Host = q.Get("host")
 	n.Path = q.Get("path")
 	n.ServiceName = firstNonEmpty(q.Get("serviceName"), q.Get("servicename"))
+	n.parseAdvanced(q)
+	n.splitEarlyDataPath()
 	if n.Protocol == "hysteria2" {
 		n.Security = "tls"
 		n.Obfs = q.Get("obfs")
@@ -410,8 +466,22 @@ func (n *Node) Outbound(tag string) map[string]any {
 		if n.PacketEncoding != "" {
 			out["packet_encoding"] = n.PacketEncoding
 		}
-	case "trojan", "anytls":
+	case "trojan":
 		out["password"] = n.Password
+	case "anytls":
+		out["password"] = n.Password
+		if n.AnyTLSIdleSessionCheckInterval != "" {
+			out["idle_session_check_interval"] = n.AnyTLSIdleSessionCheckInterval
+		}
+		if n.AnyTLSIdleSessionTimeout != "" {
+			out["idle_session_timeout"] = n.AnyTLSIdleSessionTimeout
+		}
+		if n.AnyTLSMinIdleSession > 0 {
+			out["min_idle_session"] = n.AnyTLSMinIdleSession
+		}
+		if n.AnyTLSClientMetadata != "" {
+			out["client_metadata"] = n.AnyTLSClientMetadata
+		}
 	case "hysteria2":
 		out["password"] = n.Password
 		if n.UpMbps > 0 {
@@ -434,6 +504,20 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["username"] = n.Username
 			out["password"] = n.Password
 		}
+		if n.Path != "" {
+			out["path"] = n.Path
+		}
+		if len(n.TransportHeaders) > 0 {
+			out["headers"] = n.TransportHeaders
+		}
+	}
+	// sing-mux multiplex exists on vless/trojan outbounds (anytls
+	// multiplexes internally, hysteria2/socks/http have no such
+	// field); a mux param on those stays in the stored link only.
+	if n.Protocol == "vless" || n.Protocol == "trojan" {
+		if mux := n.Multiplex.outbound(); mux != nil {
+			out["multiplex"] = mux
+		}
 	}
 	if net.ParseIP(n.Server) == nil {
 		out["domain_resolver"] = "dns-bootstrap"
@@ -450,6 +534,9 @@ func (n *Node) Outbound(tag string) map[string]any {
 func (n *Node) tlsOptions() map[string]any {
 	if n.Security != "tls" && n.Security != "reality" {
 		return nil
+	}
+	if n.Protocol == "socks" {
+		return nil // socks outbound has no tls block in sing-box
 	}
 	tls := map[string]any{"enabled": true}
 	if n.SNI != "" {
@@ -470,25 +557,134 @@ func (n *Node) tlsOptions() map[string]any {
 			reality["short_id"] = n.ShortID
 		}
 		tls["reality"] = reality
+		// REALITY authenticates the server itself; certificate
+		// pinning/CA/ECH/disable_sni do not apply on top of it.
+		if n.Fragment != "" && n.Protocol != "hysteria2" {
+			tls["fragment"] = n.Fragment
+			if n.FragmentFallbackDelay != "" {
+				tls["fragment_fallback_delay"] = n.FragmentFallbackDelay
+			}
+		}
+		return tls
+	}
+	if n.DisableSNI {
+		tls["disable_sni"] = true
+	}
+	if n.TLSMinVersion != "" {
+		tls["min_version"] = n.TLSMinVersion
+	}
+	if n.TLSMaxVersion != "" {
+		tls["max_version"] = n.TLSMaxVersion
+	}
+	if len(n.CipherSuites) > 0 {
+		tls["cipher_suites"] = n.CipherSuites
+	}
+	if len(n.CurvePreferences) > 0 {
+		tls["curve_preferences"] = n.CurvePreferences
+	}
+	if len(n.Certificate) > 0 {
+		tls["certificate"] = n.Certificate
+	}
+	if n.CertificatePath != "" {
+		tls["certificate_path"] = n.CertificatePath
+	}
+	if len(n.CertSHA256) > 0 {
+		tls["certificate_sha256"] = n.CertSHA256
+	}
+	if len(n.CertPublicKeySHA256) > 0 {
+		tls["certificate_public_key_sha256"] = n.CertPublicKeySHA256
+	}
+	if len(n.ClientCertificate) > 0 {
+		tls["client_certificate"] = n.ClientCertificate
+	}
+	if n.ClientCertificatePath != "" {
+		tls["client_certificate_path"] = n.ClientCertificatePath
+	}
+	if len(n.ClientKey) > 0 {
+		tls["client_key"] = n.ClientKey
+	}
+	if n.ClientKeyPath != "" {
+		tls["client_key_path"] = n.ClientKeyPath
+	}
+	// TLS fragmentation splits the TCP ClientHello; it has no
+	// meaning over QUIC (hysteria2).
+	if n.Fragment != "" && n.Protocol != "hysteria2" {
+		tls["fragment"] = n.Fragment
+		if n.FragmentFallbackDelay != "" {
+			tls["fragment_fallback_delay"] = n.FragmentFallbackDelay
+		}
+	}
+	if n.ECHEnabled {
+		ech := map[string]any{"enabled": true}
+		if len(n.ECHConfig) > 0 {
+			ech["config"] = n.ECHConfig
+		}
+		if n.ECHConfigPath != "" {
+			ech["config_path"] = n.ECHConfigPath
+		}
+		if n.ECHQueryServerName != "" {
+			ech["query_server_name"] = n.ECHQueryServerName
+		}
+		tls["ech"] = ech
 	}
 	return tls
 }
 
 func (n *Node) transportOptions() map[string]any {
+	// Only vless/trojan outbounds carry a v2ray transport block;
+	// anytls multiplexes internally and hysteria2/socks/http have
+	// no transport field — emitting one fails kernel config load.
+	if n.Protocol != "vless" && n.Protocol != "trojan" {
+		return nil
+	}
+	// Headers other than Host ride along on every transport that
+	// takes them; Host itself has a dedicated field except on ws,
+	// where it is a header.
+	extraHeaders := func(includeHost bool) map[string]any {
+		headers := map[string]any{}
+		for k, v := range n.TransportHeaders {
+			if !includeHost && strings.EqualFold(k, "host") {
+				continue
+			}
+			headers[k] = v
+		}
+		if includeHost && n.Host != "" {
+			headers["Host"] = n.Host
+		}
+		if len(headers) == 0 {
+			return nil
+		}
+		return headers
+	}
 	switch n.Transport {
 	case "ws":
 		tr := map[string]any{"type": "ws"}
 		if n.Path != "" {
 			tr["path"] = n.Path
 		}
-		if n.Host != "" {
-			tr["headers"] = map[string]any{"Host": n.Host}
+		if headers := extraHeaders(true); headers != nil {
+			tr["headers"] = headers
+		}
+		if n.MaxEarlyData > 0 {
+			tr["max_early_data"] = n.MaxEarlyData
+			if n.EarlyDataHeaderName != "" {
+				tr["early_data_header_name"] = n.EarlyDataHeaderName
+			}
 		}
 		return tr
 	case "grpc":
 		tr := map[string]any{"type": "grpc"}
 		if n.ServiceName != "" {
 			tr["service_name"] = n.ServiceName
+		}
+		if n.GRPCIdleTimeout != "" {
+			tr["idle_timeout"] = n.GRPCIdleTimeout
+		}
+		if n.GRPCPingTimeout != "" {
+			tr["ping_timeout"] = n.GRPCPingTimeout
+		}
+		if n.GRPCPermitWithoutStream {
+			tr["permit_without_stream"] = true
 		}
 		return tr
 	case "http", "h2":
@@ -499,6 +695,18 @@ func (n *Node) transportOptions() map[string]any {
 		if n.Path != "" {
 			tr["path"] = n.Path
 		}
+		if n.HTTPMethod != "" {
+			tr["method"] = n.HTTPMethod
+		}
+		if headers := extraHeaders(false); headers != nil {
+			tr["headers"] = headers
+		}
+		if n.GRPCIdleTimeout != "" {
+			tr["idle_timeout"] = n.GRPCIdleTimeout
+		}
+		if n.GRPCPingTimeout != "" {
+			tr["ping_timeout"] = n.GRPCPingTimeout
+		}
 		return tr
 	case "httpupgrade":
 		tr := map[string]any{"type": "httpupgrade"}
@@ -507,6 +715,9 @@ func (n *Node) transportOptions() map[string]any {
 		}
 		if n.Path != "" {
 			tr["path"] = n.Path
+		}
+		if headers := extraHeaders(false); headers != nil {
+			tr["headers"] = headers
 		}
 		return tr
 	}

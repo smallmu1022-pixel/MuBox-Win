@@ -32,6 +32,7 @@ type RuleSet struct {
 	Tag    string
 	URL    string
 	Action string // direct|proxy|reject
+	Format string // binary|source; empty = binary (.srs)
 }
 
 // DefaultRuleSets mirrors the Android five: cn (geosite+geoip) and
@@ -382,14 +383,21 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			})
 		}
 		for _, rs := range opts.RuleSets {
+			format := rs.Format
+			if format != "source" {
+				format = "binary"
+			}
 			if localPath := strings.TrimSpace(opts.RuleSetLocalPaths[rs.Tag]); localPath != "" {
+				if strings.HasSuffix(strings.ToLower(localPath), ".json") {
+					format = "source"
+				}
 				ruleSetDefs = append(ruleSetDefs, map[string]any{
-					"type": "local", "tag": rs.Tag, "format": "binary",
+					"type": "local", "tag": rs.Tag, "format": format,
 					"path": localPath,
 				})
 			} else {
 				ruleSetDefs = append(ruleSetDefs, map[string]any{
-					"type": "remote", "tag": rs.Tag, "format": "binary",
+					"type": "remote", "tag": rs.Tag, "format": format,
 					"url": MirrorRuleSetURL(rs.URL, opts.GitHubMirror), "download_detour": "proxy",
 					"update_interval": ruleSetInterval(opts),
 				})

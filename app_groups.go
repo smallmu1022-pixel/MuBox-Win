@@ -39,6 +39,7 @@ type GroupView struct {
 	UpdatedAt           int64  `json:"updatedAt"`
 	TrafficText         string `json:"trafficText"`
 	ExpireText          string `json:"expireText"`
+	RemainingDays       int    `json:"remainingDays"`
 	AutoUpdate          bool   `json:"autoUpdate"`
 	UpdateIntervalMin   int    `json:"updateIntervalMin"`
 	DNSPreResolve       bool   `json:"dnsPreResolve"`
@@ -104,7 +105,7 @@ func (a *App) ListGroups() []GroupView {
 		out = append(out, GroupView{
 			ID: g.ID, Name: g.Name, Kind: g.Kind, URL: g.URL,
 			Enabled: g.Enabled, NodeCount: count, UpdatedAt: g.UpdatedAt,
-			TrafficText: g.TrafficText(), ExpireText: g.ExpireText(),
+			TrafficText: g.TrafficText(), ExpireText: g.ExpireText(), RemainingDays: g.RemainingDays(),
 			AutoUpdate: g.AutoUpdate, UpdateIntervalMin: g.UpdateIntervalMin, DNSPreResolve: g.PreResolveEnabled(),
 			DNSPreResolveServer: g.PreResolveServerChoice(), DNSOverride: g.DNSOverrideEnabled(),
 		})
@@ -130,6 +131,30 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Many panels only send subscription-userinfo to clash/sing-box
+	// UAs (Android tries those families first). If the header is
+	// missing, retry those UAs for the header only; nodes stay from
+	// the first response unless the retry parses at least as well.
+	info := group.ParseUserInfo(header.Get("subscription-userinfo"))
+	if info.Total == 0 && info.Expire == 0 {
+		for _, ua := range []string{"clash.meta/1.19.0", "sing-box/1.15.0"} {
+			b2, h2, err2 := diag.FetchSubscriptionBody(rawURL,
+				time.Duration(timeoutSec)*time.Second, ua)
+			if err2 != nil {
+				continue
+			}
+			info2 := group.ParseUserInfo(h2.Get("subscription-userinfo"))
+			if info2.Total > 0 || info2.Expire > 0 {
+				info = group.MergeInfo(info, info2)
+				if res2 := node.ParseImport(string(b2)); len(res2.Nodes) >= len(node.ParseImport(string(body)).Nodes) && len(res2.Nodes) > 0 {
+					body = b2
+					header = h2
+				}
+				break
+			}
+		}
+	}
+	info = group.MergeInfo(info, group.ParseInfoFromBody(body))
 	res := node.ParseImport(string(body))
 	// Recognised airport name only: ProfileName's host fallback is
 	// cleared here so AddSubscription can prefer an existing group
@@ -141,7 +166,7 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 	}
 	return &fetchedSub{
 		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
-		info: group.ParseUserInfo(header.Get("subscription-userinfo")),
+		info: info,
 		name: recognised,
 	}, nil
 }

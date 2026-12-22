@@ -19,6 +19,13 @@ type Tracker struct {
 	lastDown int64
 	hasLast  bool
 	now      func() time.Time
+
+	// Today's ranking buckets and live-connection baselines; see
+	// ranking.go. Nil until first use (zero-value Tracker works).
+	byDomain   map[string]Bucket
+	byProcess  map[string]Bucket
+	byOutbound map[string]Bucket
+	connSeen   map[string]connBaseline
 }
 
 // New returns a tracker using the real clock.
@@ -41,6 +48,7 @@ func (t *Tracker) rollover() {
 		t.Day = t.today()
 		t.Upload, t.Download = 0, 0
 		t.hasLast = false
+		t.clearRanking()
 	}
 }
 
@@ -63,7 +71,8 @@ func (t *Tracker) Observe(totalUp, totalDown int64) {
 	t.lastUp, t.lastDown = totalUp, totalDown
 }
 
-// Clear zeroes today's counters (手动清除今日流量). The baseline is
+// Clear zeroes today's counters and ranking buckets (手动清除今日流量).
+// The baseline is
 // dropped (hasLast=false), so the next Observe only re-baselines at
 // the current cumulative kernel totals instead of adding all
 // pre-clear traffic back in.
@@ -72,6 +81,7 @@ func (t *Tracker) Clear() {
 	t.Upload, t.Download = 0, 0
 	t.lastUp, t.lastDown = 0, 0
 	t.hasLast = false
+	t.clearRanking()
 }
 
 // Today returns today's upload/download bytes, clearing first if the
@@ -81,28 +91,45 @@ func (t *Tracker) Today() (up, down int64) {
 	return t.Upload, t.Download
 }
 
-// Marshal persists day + totals (baseline is session-local).
+// Marshal persists day + totals + ranking buckets (baselines are
+// session-local: after a restart, live connections re-baseline on
+// first sight instead of double-counting into the restored buckets).
+// Empty rankings are omitted, so a tracker with no ranking data
+// marshals byte-identically to the pre-ranking format.
 func (t *Tracker) Marshal() ([]byte, error) {
 	t.rollover()
 	type disk struct {
-		Day      string `json:"day"`
-		Upload   int64  `json:"upload"`
-		Download int64  `json:"download"`
+		Day       string            `json:"day"`
+		Upload    int64             `json:"upload"`
+		Download  int64             `json:"download"`
+		Domains   map[string]Bucket `json:"domains,omitempty"`
+		Processes map[string]Bucket `json:"processes,omitempty"`
+		Outbounds map[string]Bucket `json:"outbounds,omitempty"`
 	}
-	return json.Marshal(disk{t.Day, t.Upload, t.Download})
+	return json.Marshal(disk{
+		Day: t.Day, Upload: t.Upload, Download: t.Download,
+		Domains: t.byDomain, Processes: t.byProcess, Outbounds: t.byOutbound,
+	})
 }
 
-// Unmarshal restores persisted totals; a stale day is cleared.
+// Unmarshal restores persisted totals and ranking buckets; a stale
+// day is cleared (buckets included). The pre-ranking format (no
+// domains/processes/outbounds fields) loads with empty rankings.
 func (t *Tracker) Unmarshal(data []byte) error {
 	var d struct {
-		Day      string `json:"day"`
-		Upload   int64  `json:"upload"`
-		Download int64  `json:"download"`
+		Day       string            `json:"day"`
+		Upload    int64             `json:"upload"`
+		Download  int64             `json:"download"`
+		Domains   map[string]Bucket `json:"domains"`
+		Processes map[string]Bucket `json:"processes"`
+		Outbounds map[string]Bucket `json:"outbounds"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
 		return err
 	}
 	t.Day, t.Upload, t.Download = d.Day, d.Upload, d.Download
+	t.byDomain, t.byProcess, t.byOutbound = d.Domains, d.Processes, d.Outbounds
+	t.connSeen = nil
 	t.hasLast = false
 	t.rollover()
 	return nil

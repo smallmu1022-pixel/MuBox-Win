@@ -229,7 +229,27 @@ func (g Group) TrafficText() string {
 	}
 	used := float64(g.Upload+g.Download) / gib
 	total := float64(g.Total) / gib
-	return fmt.Sprintf("%.2f GB / %s GB", used, trimFloat(total))
+	remain := total - used
+	if remain < 0 {
+		remain = 0
+	}
+	return fmt.Sprintf("已用 %.2f GB / 总量 %s GB · 剩余 %.2f GB", used, trimFloat(total), remain)
+}
+
+// RemainingDays until expiry; -1 when not reported.
+func (g Group) RemainingDays() int {
+	if g.Expire <= 0 {
+		return -1
+	}
+	expire := g.Expire
+	if expire > 1e11 {
+		expire /= 1000
+	}
+	d := time.Until(time.Unix(expire, 0))
+	if d < 0 {
+		return 0
+	}
+	return int(d.Hours() / 24)
 }
 
 func trimFloat(v float64) string {
