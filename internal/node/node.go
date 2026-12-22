@@ -23,6 +23,7 @@ type Node struct {
 	Server   string
 	Port     int
 	Raw      string
+	Source   string // subscription label or "" for manual import
 
 	UUID     string // vless
 	Password string // trojan/hysteria2/anytls/socks/http
@@ -56,10 +57,53 @@ type Summary struct {
 	Protocol string `json:"protocol"`
 	Server   string `json:"server"`
 	Port     int    `json:"port"`
+	Source   string `json:"source"`
 }
 
 func (n *Node) Summary() Summary {
-	return Summary{Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port}
+	return Summary{Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port, Source: n.Source}
+}
+
+// Detail is the masked node detail view: credentials and UUID are
+// never shown in full (Android rule).
+type Detail struct {
+	Name      string `json:"name"`
+	Protocol  string `json:"protocol"`
+	Server    string `json:"server"`
+	Port      int    `json:"port"`
+	Source    string `json:"source"`
+	Security  string `json:"security"`
+	SNI       string `json:"sni"`
+	Transport string `json:"transport"`
+	Flow      string `json:"flow"`
+	Account   string `json:"account"` // masked UUID/username/password presence
+}
+
+func maskSecret(v string) string {
+	if v == "" {
+		return ""
+	}
+	if len(v) <= 4 {
+		return "****"
+	}
+	return v[:2] + "****" + v[len(v)-2:]
+}
+
+func (n *Node) Detail() Detail {
+	account := ""
+	switch {
+	case n.UUID != "":
+		account = "UUID " + maskSecret(n.UUID)
+	case n.Username != "":
+		account = n.Username + " / " + maskSecret(n.Password)
+	case n.Password != "":
+		account = "密码 " + maskSecret(n.Password)
+	}
+	return Detail{
+		Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port,
+		Source: n.Source, Security: n.Security, SNI: n.SNI,
+		Transport: n.Transport, Flow: n.Flow, Account: account,
+	}
 }
 
 // IsInfoNode matches the Android rule: airport information entries

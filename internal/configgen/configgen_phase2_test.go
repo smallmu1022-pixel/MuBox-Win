@@ -1,0 +1,135 @@
+package configgen
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"mubox-win/internal/node"
+)
+
+func mustParse(t *testing.T, raw string) *node.Node {
+	t.Helper()
+	n, err := node.ParseLink(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func decode(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestChainDetourUrltest(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
+	f1 := mustParse(t, "socks://u:p@203.0.113.2:1080#front-a")
+	f2 := mustParse(t, "socks://u:p@203.0.113.3:1080#front-b")
+	raw, err := Generate(exit, Options{TUNEnabled: true, Fronts: []*node.Node{f1, f2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{`"detour": "front"`, `"type": "urltest"`, `"front-0"`, `"front-1"`, `"interval": "5m"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("chain config missing %s", want)
+		}
+	}
+	if _, err := Generate(exit, Options{Fronts: []*node.Node{nil}}); err == nil {
+		t.Fatal("nil front must error, never silent direct")
+	}
+	if _, err := Generate(exit, Options{Fronts: []*node.Node{exit}}); err == nil {
+		t.Fatal("front == exit must error")
+	}
+}
+
+func TestSmartProcessAndRuleSetsGlobalExcludes(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
+	pinned := mustParse(t, "socks://u:p@203.0.113.4:1080#pinned")
+	opts := Options{
+		TUNEnabled: true, Smart: true, BlockQUIC: true,
+		DirectProcesses: []string{"wechat.exe"},
+		ProcessExits:    []ProcessExit{{Process: "chrome.exe", Node: pinned}},
+		RuleSets:        DefaultRuleSets(nil),
+	}
+	raw, err := Generate(exit, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{
+		`"process_name"`, "wechat.exe", "chrome.exe", `"exit-0"`,
+		"geosite-cn", "geoip-cn", "geoip-private", "geosite-geolocation-!cn",
+		"geosite-category-ads-all", `"update_interval": "24h"`,
+		`"protocol": "quic"`, `"server": "direct-dns"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("smart config missing %s", want)
+		}
+	}
+	// Global mode must NOT carry process or rule-set rules (Android).
+	opts.Smart = false
+	raw, err = Generate(exit, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = string(raw)
+	for _, banned := range []string{"process_name", "geosite-cn", "rule_set"} {
+		if strings.Contains(s, banned) {
+			t.Fatalf("global config must not contain %s", banned)
+		}
+	}
+}
+
+func TestBrokenSpecifiedExitAndQuicOff(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
+	_, err := Generate(exit, Options{Smart: true, ProcessExits: []ProcessExit{{Process: "chrome.exe"}}})
+	if err == nil || !strings.Contains(err.Error(), "chrome.exe") {
+		t.Fatalf("broken specified exit must error explicitly: %v", err)
+	}
+	raw, err := Generate(exit, Options{TUNEnabled: true, BlockQUIC: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"protocol": "quic"`) {
+		t.Fatal("QUIC rule must be absent when toggle off")
+	}
+	// DNS hijack + DoT reject always present.
+	s := string(raw)
+	if !strings.Contains(s, "hijack-dns") || !strings.Contains(s, `"port": 853`) {
+		t.Fatal("DNS hijack / 853 reject missing")
+	}
+	if strings.Contains(s, "fakeip") && !strings.Contains(s, `"store_fakeip": false`) {
+		t.Fatal("fake DNS must stay off")
+	}
+}
+
+func TestServerIPOverrideKeepsSNI(t *testing.T) {
+	exit := mustParse(t, "vless://00000000-0000-4000-8000-000000000000@exit.example.com:443?security=tls&sni=www.apple.com#exit")
+	raw, err := Generate(exit, Options{
+		TUNEnabled: true,
+		ServerIP:   map[string]string{"exit": "203.0.113.8"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"server": "203.0.113.8"`) || !strings.Contains(s, `"server_name": "www.apple.com"`) {
+		t.Fatalf("IP override must keep SNI: %s", s)
+	}
+}
+
+func TestChainText(t *testing.T) {
+	if got := ChainText("exit", "", nil); got != "" {
+		t.Fatalf("no chain -> no line, got %q", got)
+	}
+	got := ChainText("exit", "front-a", []string{"front-a", "front-b"})
+	if got != "链式：front-a → exit" {
+		t.Fatalf("chain text wrong: %q", got)
+	}
+}

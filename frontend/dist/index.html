@@ -8,22 +8,74 @@
 </head>
 <body>
   <main class="glass">
-    <h1>MuBox</h1>
+    <header class="row spread">
+      <h1>MuBox</h1>
+      <div class="modeSwitch" role="group" aria-label="模式">
+        <button id="modeGlobal">全局代理</button>
+        <button id="modeSmart">智能分流</button>
+      </div>
+    </header>
     <p id="status">未连接</p>
-    <p class="hint">第一阶段预览：全局 TUN + 六协议（Win 版不支持 XHTTP）。连接需要以管理员身份运行。</p>
-    <textarea id="importText" rows="3" placeholder="粘贴节点链接（一行一个）或订阅内容"></textarea>
-    <div class="row">
-      <button id="importBtn">导入节点</button>
-      <input id="subUrl" type="text" placeholder="订阅地址 https://..." />
-      <button id="subBtn">拉取订阅</button>
+    <div class="row center">
+      <button id="connectBtn" class="primary big">连接</button>
+      <button id="disconnectBtn" class="big">断开</button>
+      <button id="reconnectBtn" class="big">重连生效</button>
     </div>
-    <ul id="nodeList"></ul>
+    <p id="chainLine" class="chain"></p>
+    <p class="hint" id="trafficLine">今日代理流量 ↑0 B ↓0 B</p>
+    <p class="hint">连接需要以管理员身份运行（全局/智能都走 TUN）。Win 版不支持 XHTTP，XHTTP 链接会被明确拒绝。</p>
     <div class="row">
-      <button id="connectBtn" class="primary">连接（全局 TUN）</button>
-      <button id="disconnectBtn">断开</button>
       <button id="exitIpBtn">查出口 IP</button>
+      <span id="exitIp"></span>
     </div>
-    <p id="exitIp"></p>
+
+    <section>
+      <h2>节点</h2>
+      <textarea id="importText" rows="3" placeholder="粘贴节点链接（一行一个）或订阅内容"></textarea>
+      <div class="row">
+        <button id="importBtn">导入节点</button>
+        <input id="subUrl" type="text" placeholder="订阅地址 https://..." />
+        <button id="subBtn">拉取订阅</button>
+      </div>
+      <p class="hint">点选 = 出口节点；勾选「前置」= 链式代理前置（可多选，自动测速切换）。</p>
+      <div id="nodeGroups"></div>
+      <p id="nodeDetail" class="hint"></p>
+    </section>
+
+    <section id="smartSection">
+      <h2>智能分流（按进程）</h2>
+      <p class="hint">直连进程走本地 IP，其余走代理；指定出口进程走指定节点。仅智能分流生效，全局代理不生效。改动需重连。</p>
+      <div class="row">
+        <input id="processName" type="text" placeholder="进程名，如 chrome.exe" list="processList" />
+        <datalist id="processList"></datalist>
+        <button id="refreshProcesses">刷新进程</button>
+      </div>
+      <div class="row">
+        <button id="addDirect">设为直连</button>
+        <select id="exitNodeSelect"></select>
+        <button id="addPinned">指定出口</button>
+      </div>
+      <ul id="processRules"></ul>
+      <h3>规则集（智能分流生效，远程下载、24 小时自动更新）</h3>
+      <label><input type="checkbox" id="rsCn" /> cn 直连</label>
+      <label><input type="checkbox" id="rsPrivate" /> private 直连</label>
+      <label><input type="checkbox" id="rsGeo" /> geolocation-!cn 代理</label>
+      <label><input type="checkbox" id="rsAds" /> 广告拦截</label>
+    </section>
+
+    <section>
+      <h2>设置</h2>
+      <label><input type="checkbox" id="blockQuic" /> 屏蔽 QUIC</label>
+      <label><input type="checkbox" id="runningLog" /> 运行日志（默认关）</label>
+      <div class="row">
+        <button id="exportBackup">导出备份（仅节点/订阅）</button>
+        <button id="importBackupBtn">恢复备份</button>
+        <button id="showLog">查看运行日志</button>
+      </div>
+      <textarea id="backupText" rows="3" placeholder="恢复备份时把备份内容粘贴到这里（只含节点与订阅，设置/规则/主题不受影响）"></textarea>
+      <pre id="logView"></pre>
+    </section>
+
     <p id="message"></p>
   </main>
   <script src="./main.js"></script>

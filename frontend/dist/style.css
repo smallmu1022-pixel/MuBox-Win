@@ -41,3 +41,32 @@ textarea { width: 100%; padding: 10px 14px; border-radius: 10px; border: 1px sol
 #nodeList li.selected { background: rgba(80,140,255,.45); }
 button.primary { background: rgba(46,160,90,.85); }
 #message { min-height: 1.4em; opacity: .9; }
+
+/* Phase 2 layout: same glass surface, sections, no duplicate entries. */
+.glass { width: min(880px, 96vw); }
+.row.spread { justify-content: space-between; align-items: center; }
+.row.center { justify-content: center; }
+.modeSwitch button { background: rgba(255,255,255,.12); }
+.modeSwitch button.active { background: rgba(80,140,255,.75); }
+button.big { padding: 12px 28px; font-size: 16px; }
+.chain { text-align: center; min-height: 1.2em; margin: 4px 0; opacity: .9; font-size: 13px; }
+section { margin-top: 22px; border-top: 1px solid rgba(255,255,255,.15); padding-top: 12px; }
+h2 { font-size: 18px; margin: 4px 0 10px; }
+h3 { font-size: 14px; margin: 12px 0 6px; opacity: .85; }
+label { margin-right: 14px; cursor: pointer; }
+select { padding: 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.10); color: inherit; }
+.nodeList { list-style: none; padding: 0; margin: 6px 0; }
+.nodeList li { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 10px; transition: background .25s; }
+.nodeList li span:first-child { flex: 1; cursor: pointer; }
+.nodeList li:hover { background: rgba(255,255,255,.12); }
+.nodeList li.selected { background: rgba(80,140,255,.45); }
+#processRules { list-style: none; padding: 0; }
+#processRules li { padding: 6px 10px; }
+#logView { white-space: pre-wrap; max-height: 180px; overflow: auto; font-size: 12px; opacity: .85; }
+@media (prefers-color-scheme: light) {
+  body { color: #16202e; }
+  .glass { background: rgba(240,246,252,.55); border-color: rgba(20,40,70,.18); }
+  input, textarea, select { background: rgba(255,255,255,.55); border-color: rgba(20,40,70,.25); }
+  .nodeList li:hover { background: rgba(30,80,160,.10); }
+  .nodeList li.selected { background: rgba(80,140,255,.35); }
+}

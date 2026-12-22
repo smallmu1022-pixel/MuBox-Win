@@ -1,24 +1,42 @@
 # Migration checklist (all MuBox-Slim projects)
 
-Phase 1 (feature/phase1-preview): items marked [~] are wired in code and
-unit-tested where noted, but NOT yet verified on a real Windows machine.
-CI green is not device verification.
+Items marked [~] are wired in code and unit-tested where noted, but
+NOT yet verified on a real Windows machine. CI green is not device
+verification. Phase 1+2 ship as one combined preview.
 
 - [~] Six protocols (Reality/Vision) parsing and outbound generation;
       slim patch in CI. XHTTP: NOT done on Windows (Liu 2026-12-22) —
       XHTTP/SplitHTTP links are rejected with an explicit error; the
       Android app keeps XHTTP, this only affects MuBox-Win
-- [ ] Chain front multi-select urltest
-- [~] Global TUN config (auto_route + strict_route, verify exit IP on
-      device) / Smart per-process direct + specified exit: not yet
+- [~] Chain proxy: exit detour through multi-front urltest (5m,
+      tolerance 50); broken/renamed front reference errors explicitly,
+      never silent direct; chain line under the connect button, only
+      while chaining, no latency, follows current front via clash_api
+- [~] Global TUN (auto_route + strict_route) / Smart per-process:
+      direct processes = local IP, others proxy, per-process specified
+      exit (broken node = explicit error); process/rule-set rules are
+      smart-only, global excludes them; mode switch restarts the core
+      (UI says reconnect needed, tray switch reconnects immediately);
+      no manual per-app mode switch (auto decision, as Android)
 - [~] Subscription + clipboard import, info-node filter (placeholder
-      server); latency grouped by subscription: not yet (TCP latency only)
-- [~] DNS Cloudflare DoH via proxy / Ali DoH direct, fake DNS off;
-      QUIC block toggle: not yet
-- [ ] Rule sets, domain routing, nodes-only backup/restore, masked node details
-- [~] Glass theme only (acrylic window, static frosted); follow-system
-      light/dark and 250ms transitions: partial
-- [ ] Tray node/mode switching; [~] local mixed proxy 2080;
-      traffic today, running log off default: not yet
-- [ ] Background fake-death fixes: front IP cache, DNS race, wake
-      warmup, true detour switch
+      server), nodes grouped by subscription source, TCP latency,
+      masked node details (UUID/password never shown in full)
+- [~] DNS Cloudflare DoH via proxy / Ali DoH direct / bootstrap,
+      fake DNS off, TUN hijack 53, DoT 853 reject, cn names resolve
+      direct in smart mode, QUIC block toggle (default on)
+- [~] Rule sets cn/private direct, geolocation-!cn proxy, ads reject;
+      remote .srs (SagerNet), update_interval 24h, smart-only
+- [~] Nodes-only backup/restore (settings/rules/theme excluded by
+      format and by test); glass theme only, follow-system light/dark,
+      250ms transitions, static frosted (power saving)
+- [~] Tray node/mode switching (Win32 Shell_NotifyIcon, menu rebuilt
+      on open, switch reconnects so exit truly changes); local mixed
+      proxy 2080; traffic today only (clash_api counters, midnight
+      clear, baseline not counted); running log default off
+- [~] Background fake-death counterparts: front/exit domain
+      pre-resolution race (system + direct DoH, 2.5s cap), IP cache
+      TTL 1800s with <=24h stale fallback, debounced wake warmup
+      (60s, max 8, no polling, cache-only for next connect), urltest
+      true front switching. Android's live detour re-switch has no
+      exact Windows equivalent; urltest interrupt_exist_connections
+      is off so existing connections are not cut on front switch.
