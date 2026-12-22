@@ -136,3 +136,16 @@ func TestParseImportBase64Subscription(t *testing.T) {
 		t.Fatalf("base64 subscription: got %d nodes, errors %v", len(res.Nodes), res.Errors)
 	}
 }
+
+func TestIsInfoName(t *testing.T) {
+	for _, name := range []string{"剩余流量：100GB", "距离下次重置剩余：10天", "套餐到期：2027-01-01"} {
+		if !IsInfoName(name) {
+			t.Fatalf("info name not detected: %s", name)
+		}
+	}
+	for _, name := range []string{"HK香港高速01", "JP日本高速05", "UK-SOCKS-9800"} {
+		if IsInfoName(name) {
+			t.Fatalf("real node flagged info: %s", name)
+		}
+	}
+}

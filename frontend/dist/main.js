@@ -1066,15 +1066,26 @@ function setProgress(done, total) {
   $("progressFill").style.width = pct + "%";
   $("progressText").textContent = t("testingProgress", { done: done, total: total });
 }
+function currentGroupId() {
+  const g = groups.find((x) => x.name === selectedNodeGroup);
+  return g && g.id ? g.id : "manual";
+}
+function currentGroupNodes() {
+  const gid = currentGroupId();
+  return nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid));
+}
 $("testAllBtn").onclick = () => run(async () => {
   if (testing) return;
-  if (!hasMethod("TestAllDelays")) { setMessage(t("testAllUnsupported")); return; }
+  if (!hasMethod("TestGroupDelays") && !hasMethod("TestAllDelays")) { setMessage(t("testAllUnsupported")); return; }
   testing = true;
   $("testAllBtn").disabled = true;
   $("testProgress").hidden = false;
-  setProgress(0, nodes.filter((n) => !n.disabled).length);
+  // 只测当前选中分组（自建 1 个只测 1 个，良心云 48 只测 48）
+  setProgress(0, currentGroupNodes().length);
   try {
-    const results = await App().TestAllDelays();
+    const results = hasMethod("TestGroupDelays")
+      ? await App().TestGroupDelays(currentGroupId())
+      : await App().TestAllDelays();
     (results || []).forEach((r) => {
       const n = nodes.find((x) => x.id === r.id);
       if (n) n.delayMs = r.delayMs;
@@ -1093,7 +1104,9 @@ $("cancelTestBtn").onclick = () => run(async () => {
 });
 $("fastestBtn").onclick = () => run(async () => {
   if (!hasMethod("SelectFastest")) { setMessage(t("fastestUnsupported")); return; }
-  const st = await App().SelectFastest();
+  const st = hasMethod("SelectFastestInGroup")
+    ? await App().SelectFastestInGroup(currentGroupId())
+    : await App().SelectFastest();
   renderStatus(st);
   if (st && st.message) setMessage(st.message);
   await refresh();
@@ -1878,7 +1891,12 @@ function renderManualCandidates() {
     };
     groupWrap.appendChild(capsule);
   }
-  for (const c of grouped.byName.get(editingGroup)) {
+  const candRank = (ms) => (ms > 0 ? 0 : (ms === 0 ? 1 : 2));
+  const candSorted = [...grouped.byName.get(editingGroup)].sort((a, b) =>
+    ((b.checked ? 1 : 0) - (a.checked ? 1 : 0)) ||
+    (candRank(a.delayMs || 0) - candRank(b.delayMs || 0)) ||
+    ((a.delayMs || 0) - (b.delayMs || 0)));
+  for (const c of candSorted) {
     const index = editingCandidates.indexOf(c);
     const row = document.createElement("label");
     row.className = "candidateRow" + (c.disabled ? " disabled" : "") + (c.checked ? " checked" : "");

@@ -247,29 +247,40 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		effectiveRemote = srv
 	}
 
-	// Outbounds: exit (detour via front urltest when chained), fronts,
-	// specified exits, direct.
+	// Outbounds order is topological (Android expandDetourAutoGroups):
+	// fronts and their urltest group MUST precede the exit owner.
+	// sing-box creates/starts outbounds in list order; an exit listed
+	// before its detour group dials through a not-yet-started group
+	// and the chain fails / exit is wrong (Liu device report).
+	// Single front detours directly to that front (no urltest),
+	// matching Android single-select semantics.
 	proxyOut := outboundFor(exit, "proxy", opts)
 	outbounds := []map[string]any{}
+	detourTag := ""
 	if len(opts.Fronts) > 0 {
-		proxyOut["detour"] = "front"
 		var frontTags []string
 		for i, f := range opts.Fronts {
 			tag := fmt.Sprintf("front-%d", i)
 			frontTags = append(frontTags, tag)
 			outbounds = append(outbounds, outboundFor(f, tag, opts))
 		}
-		outbounds = append(outbounds, map[string]any{
-			"type":                        "urltest",
-			"tag":                         "front",
-			"outbounds":                   frontTags,
-			"url":                         delayTestURL(opts.DelayTestURL),
-			"interval":                    "5m",
-			"tolerance":                   50,
-			"interrupt_exist_connections": false,
-		})
+		if len(frontTags) == 1 {
+			detourTag = frontTags[0]
+		} else {
+			detourTag = "front"
+			outbounds = append(outbounds, map[string]any{
+				"type":                        "urltest",
+				"tag":                         "front",
+				"outbounds":                   frontTags,
+				"url":                         delayTestURL(opts.DelayTestURL),
+				"interval":                    "5m",
+				"tolerance":                   50,
+				"interrupt_exist_connections": false,
+			})
+		}
+		proxyOut["detour"] = detourTag
 	}
-	outbounds = append([]map[string]any{proxyOut}, outbounds...)
+	outbounds = append(outbounds, proxyOut)
 
 	exitTagByNode := map[*node.Node]string{}
 	if opts.Smart {
@@ -280,8 +291,8 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			tag := fmt.Sprintf("exit-%d", len(exitTagByNode))
 			exitTagByNode[pe.Node] = tag
 			o := outboundFor(pe.Node, tag, opts)
-			if len(opts.Fronts) > 0 && pe.Node != exit {
-				o["detour"] = "front"
+			if detourTag != "" && pe.Node != exit {
+				o["detour"] = detourTag
 			}
 			outbounds = append(outbounds, o)
 		}

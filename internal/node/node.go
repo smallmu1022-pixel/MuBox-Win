@@ -158,6 +158,18 @@ func (n *Node) Detail() Detail {
 // IsInfoNode matches the Android rule: airport information entries
 // (remaining traffic / expiry notices) use placeholder server addresses,
 // so those are filtered; names are never keyword-filtered.
+// IsInfoName matches airport information-entry names （剩余流量/重置/到期）.
+// Used only to hide such entries from the chain-front picker; node
+// import/list keep the Android no-keyword-filter rule.
+func IsInfoName(name string) bool {
+	for _, kw := range []string{"剩余流量", "距离下次重置", "流量重置", "套餐到期", "到期时间", "剩余天数", "已用流量", "总流量"} {
+		if strings.Contains(name, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 func IsInfoNode(n *Node) bool {
 	switch strings.ToLower(n.Server) {
 	case "localhost", "127.0.0.1", "0.0.0.0", "::1":

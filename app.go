@@ -286,6 +286,10 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	s.Normalize()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// ChainFronts are owned by the manual-node editor (EditManualNode),
+	// never by generic settings saves: a stale frontend settings object
+	// must not wipe checked fronts (Liu: 勾选前置后出口不对).
+	s.ChainFronts = a.settings.ChainFronts
 	a.settings = s
 	a.saveSettingsLocked()
 	a.applyAutoStartLocked()
@@ -405,7 +409,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if g, ok := a.groupByIDLocked(exit.GroupID); ok {
 		exitOverride = g.DNSOverrideEnabled()
 	}
-	a.logLocked(fmt.Sprintf("dns_preresolve connect exit=%s cache_hit=%v dns_override=%v fronts=%d", exit.Name, hitExit, exitOverride, len(fronts)))
+	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v dns_preresolve cache_hit=%v dns_override=%v", exit.Name, frontNames, hitExit, exitOverride))
 	logLevel := "warn"
 	if a.settings.RunningLog {
 		logLevel = "info"

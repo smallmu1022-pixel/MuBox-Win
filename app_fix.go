@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -89,6 +90,11 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 			if i == idx || isManualNode(n) != manualClass {
 				continue
 			}
+			// Information entries （剩余流量/重置/到期） are not real
+			// nodes: never offer them as chain fronts (Liu).
+			if node.IsInfoNode(n) || node.IsInfoName(n.Name) {
+				continue
+			}
 			groupName := "自建节点"
 			if g, ok := a.groupByIDLocked(n.GroupID); ok {
 				groupName = g.Name
@@ -104,6 +110,28 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 			})
 		}
 	}
+	// Checked fronts first, then delay ascending; untested in the
+	// middle, timeout (-1) at the bottom (Liu). Stable sort keeps
+	// subscription-before-manual order for ties.
+	rank := func(ms int) int {
+		if ms > 0 {
+			return 0
+		}
+		if ms == 0 {
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(edit.Candidates, func(i, j int) bool {
+		a, b := edit.Candidates[i], edit.Candidates[j]
+		if a.Checked != b.Checked {
+			return a.Checked
+		}
+		if rank(a.DelayMs) != rank(b.DelayMs) {
+			return rank(a.DelayMs) < rank(b.DelayMs)
+		}
+		return a.DelayMs < b.DelayMs
+	})
 	return edit
 }
 

@@ -133,3 +133,48 @@ func TestChainText(t *testing.T) {
 		t.Fatalf("chain text wrong: %q", got)
 	}
 }
+
+func outboundTags(t *testing.T, raw []byte) []string {
+	t.Helper()
+	m := decode(t, raw)
+	var tags []string
+	for _, o := range m["outbounds"].([]any) {
+		tags = append(tags, o.(map[string]any)["tag"].(string))
+	}
+	return tags
+}
+
+func TestChainOutboundOrderFrontsBeforeExit(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
+	f1 := mustParse(t, "socks://u:p@203.0.113.2:1080#front-a")
+	f2 := mustParse(t, "socks://u:p@203.0.113.3:1080#front-b")
+	raw, err := Generate(exit, Options{TUNEnabled: true, Fronts: []*node.Node{f1, f2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := outboundTags(t, raw)
+	want := []string{"front-0", "front-1", "front", "proxy", "direct"}
+	if strings.Join(tags, ",") != strings.Join(want, ",") {
+		t.Fatalf("chain order = %v want %v (fronts+urltest before exit)", tags, want)
+	}
+	// Single front: direct detour to front-0, no urltest group.
+	raw, err = Generate(exit, Options{TUNEnabled: true, Fronts: []*node.Node{f1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags = outboundTags(t, raw)
+	if strings.Join(tags, ",") != "front-0,proxy,direct" {
+		t.Fatalf("single-front order = %v", tags)
+	}
+	if !strings.Contains(string(raw), `"detour": "front-0"`) || strings.Contains(string(raw), `"type": "urltest"`) {
+		t.Fatalf("single front must detour front-0 without urltest: %s", raw)
+	}
+	// No fronts: no detour at all (direct exit).
+	raw, err = Generate(exit, Options{TUNEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"detour": "front`) {
+		t.Fatalf("no fronts must not detour: %s", raw)
+	}
+}

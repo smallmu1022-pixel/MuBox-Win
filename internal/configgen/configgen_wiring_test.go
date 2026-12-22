@@ -357,8 +357,9 @@ func TestExcludeSystemProcesses(t *testing.T) {
 func TestDelayTestURLInUrltest(t *testing.T) {
 	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
 	front := mustParse(t, "socks://u:p@203.0.113.2:1080#front")
+	front2 := mustParse(t, "socks://u:p@203.0.113.3:1080#front2")
 	raw, err := Generate(exit, Options{
-		TUNEnabled: true, Fronts: []*node.Node{front},
+		TUNEnabled: true, Fronts: []*node.Node{front, front2},
 		DelayTestURL: "https://example.com/generate_204",
 	})
 	if err != nil {
@@ -367,7 +368,7 @@ func TestDelayTestURLInUrltest(t *testing.T) {
 	if !strings.Contains(string(raw), `"url": "https://example.com/generate_204"`) {
 		t.Fatalf("urltest must use custom delay URL: %s", raw)
 	}
-	raw, err = Generate(exit, Options{TUNEnabled: true, Fronts: []*node.Node{front}})
+	raw, err = Generate(exit, Options{TUNEnabled: true, Fronts: []*node.Node{front, front2}})
 	if err != nil {
 		t.Fatal(err)
 	}

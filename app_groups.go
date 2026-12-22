@@ -570,14 +570,15 @@ func (a *App) DeleteNodeByID(id string) Status {
 
 // SelectFastest picks the enabled node with the lowest measured
 // through-proxy delay. Untested/timeout nodes never win.
-func (a *App) SelectFastest() Status {
+func (a *App) SelectFastest() Status { return a.SelectFastestInGroup("") }
+
+// SelectFastestInGroup picks fastest within the current group only,
+// matching the group-scoped delay test.
+func (a *App) SelectFastestInGroup(groupID string) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var results []delay.Result
-	for _, n := range a.nodes {
-		if a.nodeDisabledLocked(n) {
-			continue
-		}
+	for _, n := range a.nodesInGroupLocked(groupID) {
 		results = append(results, delay.Result{
 			ID: n.ID(), Name: n.Name, DelayMs: a.delays[n.ID()],
 		})
@@ -597,17 +598,43 @@ func (a *App) SelectFastest() Status {
 
 const delayClashPort = 19090
 
-// TestAllDelays measures every enabled node's real through-proxy
-// delay with a throwaway core instance. Progress is emitted as
-// "delay-progress" events {done,total,id,delayMs}.
-func (a *App) TestAllDelays() []delay.Result {
-	a.mu.Lock()
+// nodesInGroupLocked returns enabled nodes of one group only.
+// Manual group id "manual" also covers legacy nodes with empty
+// GroupID. Empty groupID = all groups (compat).
+func (a *App) nodesInGroupLocked(groupID string) []*node.Node {
 	var nodes []*node.Node
 	for _, n := range a.nodes {
-		if !a.nodeDisabledLocked(n) {
-			nodes = append(nodes, n)
+		if a.nodeDisabledLocked(n) {
+			continue
 		}
+		if groupID != "" {
+			gid := n.GroupID
+			if gid == "" {
+				gid = group.ManualGroupID
+			}
+			if gid != groupID {
+				continue
+			}
+		}
+		nodes = append(nodes, n)
 	}
+	return nodes
+}
+
+// TestGroupDelays measures only the currently selected group's
+// nodes (Liu: 自建 1 个只测 1 个，良心云 48 只测 48), never all.
+func (a *App) TestGroupDelays(groupID string) []delay.Result {
+	return a.testDelays(groupID)
+}
+
+// TestAllDelays kept for compatibility; frontend uses TestGroupDelays.
+func (a *App) TestAllDelays() []delay.Result {
+	return a.testDelays("")
+}
+
+func (a *App) testDelays(groupID string) []delay.Result {
+	a.mu.Lock()
+	nodes := a.nodesInGroupLocked(groupID)
 	// Selected node first: the delay config's selector (used for
 	// remote DNS) defaults to the first outbound, so a known-live
 	// node there avoids a dead first node poisoning DNS for all.
