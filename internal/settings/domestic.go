@@ -51,7 +51,8 @@ func IsDomesticProcess(name string) bool {
 	return domesticSet[strings.ToLower(strings.TrimSpace(name))]
 }
 
-// ApplyAutoDirect checks domestic running processes as direct.
+// ApplyAutoDirect checks domestic processes (running + installed
+// apps merged by the caller) as direct.
 // Manual user choices and pinned/blocked processes are untouched;
 // foreign processes stay proxy by default. Returns newly added count.
 func (s *Settings) ApplyAutoDirect(running []string) int {
@@ -83,5 +84,6 @@ func (s *Settings) ApplyAutoDirect(running []string) int {
 	}
 	s.DirectProcesses = normalizeProcesses(s.DirectProcesses)
 	s.AutoDirectDone = true
+	s.AutoDirectVersion = 2
 	return added
 }

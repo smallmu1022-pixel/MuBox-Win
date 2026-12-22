@@ -296,6 +296,9 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	// must not wipe checked fronts (Liu: 勾选前置后出口不对).
 	s.ChainFronts = a.settings.ChainFronts
 	s.ChainExit = a.settings.ChainExit
+	if s.AutoDirectVersion < a.settings.AutoDirectVersion {
+		s.AutoDirectVersion = a.settings.AutoDirectVersion
+	}
 	a.settings = s
 	a.saveSettingsLocked()
 	a.applyAutoStartLocked()
@@ -305,20 +308,25 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	return a.statusLocked("")
 }
 
-// AutoSelectDomesticProcesses auto-checks domestic running processes
-// as direct (smart mode); manual choices are never overwritten.
+// AutoSelectDomesticProcesses auto-checks domestic apps as direct
+// (smart mode), enumerating installed software (Start-menu shortcuts,
+// registry uninstall entries, common install dirs) merged with
+// running processes — an installed-but-not-open domestic app is
+// checked too (Liu: 不会主动获取电脑内软件). Manual choices are
+// never overwritten.
 func (a *App) AutoSelectDomesticProcesses() Status {
-	names, _ := processlist.List()
+	names, _ := processlist.ListAll()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	added := a.settings.ApplyAutoDirect(names)
 	a.saveSettingsLocked()
-	return a.statusLocked(fmt.Sprintf("已自动勾选 %d 个国内进程直连", added))
+	return a.statusLocked(fmt.Sprintf("已扫描 %d 个已安装/运行进程，自动勾选 %d 个国内进程直连", len(names), added))
 }
 
-// ListProcesses returns running process names for the smart-mode picker.
+// ListProcesses returns installed-app + running process names for
+// the smart-mode picker, so apps need not be open to be picked.
 func (a *App) ListProcesses() []string {
-	names, err := processlist.List()
+	names, err := processlist.ListAll()
 	if err != nil {
 		return []string{}
 	}

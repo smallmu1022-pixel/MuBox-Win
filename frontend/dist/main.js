@@ -2656,7 +2656,7 @@ async function refresh() {
   nodes = (await App().ListNodes()) || [];
   groups = hasMethod("ListGroups") ? ((await App().ListGroups()) || []) : [];
   settings = normalizeSettings(await App().GetSettings());
-  if (!settings.autoDirectDone && hasMethod("AutoSelectDomesticProcesses")) {
+  if ((settings.autoDirectVersion || 0) < 2 && hasMethod("AutoSelectDomesticProcesses")) {
     await App().AutoSelectDomesticProcesses().catch(() => null);
     settings = normalizeSettings(await App().GetSettings());
   }

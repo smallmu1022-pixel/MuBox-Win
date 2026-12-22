@@ -56,12 +56,15 @@ type Settings struct {
 	ChainExit       string   `json:"chainExit"`
 	DirectProcesses []string `json:"directProcesses"`
 	// ManualProcesses: user-changed process rules; auto判定 never overwrites.
-	ManualProcesses []string        `json:"manualProcesses"`
-	AutoDirectDone  bool            `json:"autoDirectDone"`
-	ProcessExits    []ProcessExit   `json:"processExits"`
-	BlockQUIC       bool            `json:"blockQuic"`
-	RuleSets        map[string]bool `json:"ruleSets"`
-	RunningLog      bool            `json:"runningLog"` // default off
+	ManualProcesses []string `json:"manualProcesses"`
+	AutoDirectDone  bool     `json:"autoDirectDone"`
+	// AutoDirectVersion: 2 = installed-app enumeration (not only
+	// running processes); older settings re-run auto判定 once.
+	AutoDirectVersion int             `json:"autoDirectVersion"`
+	ProcessExits      []ProcessExit   `json:"processExits"`
+	BlockQUIC         bool            `json:"blockQuic"`
+	RuleSets          map[string]bool `json:"ruleSets"`
+	RunningLog        bool            `json:"runningLog"` // default off
 	// Android-layout settings (连接与启动/路由设置/DNS 设置/设置组).
 	FollowSystem          bool   `json:"followSystem"`
 	HideExitIP            bool   `json:"hideExitIp"`
