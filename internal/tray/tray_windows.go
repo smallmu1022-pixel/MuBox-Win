@@ -139,7 +139,7 @@ func catIcon(connected bool) (uintptr, error) {
 	if icon, ok := catIcons[connected]; ok && icon != 0 {
 		return icon, nil
 	}
-	data, err := caticon.ICO(connected, []int{16, 24, 32, 48})
+	data, err := caticon.ICO(connected, []int{16, 20, 24, 32, 40, 48})
 	if err != nil {
 		return 0, err
 	}

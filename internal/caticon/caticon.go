@@ -21,7 +21,7 @@ import (
 
 // DefaultSizes are the ICO sizes Windows picks from (tray 16/24/32,
 // Explorer 48/64/128/256).
-var DefaultSizes = []int{16, 24, 32, 48, 64, 128, 256}
+var DefaultSizes = []int{16, 20, 24, 32, 40, 48, 64, 128, 256}
 
 var (
 	ringConnected    = color.RGBA{0x22, 0xC5, 0x5E, 0xFF} // green
@@ -49,9 +49,16 @@ func originalCat() image.Image {
 	return catImage
 }
 
-// Draw renders the original cat at size x size pixels, scaled with
-// bilinear filtering. Connected: green ring + green dot bottom
-// right. Disconnected: dimmed/desaturated cat + grey ring.
+// Draw renders the original cat at size x size pixels. Downscaling
+// uses area averaging (box filter over the exact source rectangle,
+// premultiplied alpha) instead of bilinear point sampling, which
+// aliased badly at tray sizes and made the cat look blurry (Liu:
+// 托盘猫图标过于模糊). The artwork is cropped to its alpha bbox so
+// the face fills the icon, and small sizes get a contrast/saturation
+// lift plus a thicker ring and bigger status dot so the face and
+// the green dot stay readable at 16-32px. Connected: green ring +
+// green dot bottom right. Disconnected: dimmed/desaturated cat +
+// grey ring.
 func Draw(size int, connected bool) *image.RGBA {
 	if size < 1 {
 		size = 1
@@ -62,29 +69,67 @@ func Draw(size int, connected bool) *image.RGBA {
 		return img
 	}
 	sb := src.Bounds()
-	sw, sh := sb.Dx(), sb.Dy()
-	for y := 0; y < size; y++ {
-		fy := (float64(y)+0.5)/float64(size)*float64(sh) - 0.5
-		y0 := int(math.Floor(fy))
-		ty := fy - float64(y0)
-		for x := 0; x < size; x++ {
-			fx := (float64(x)+0.5)/float64(size)*float64(sw) - 0.5
-			x0 := int(math.Floor(fx))
-			tx := fx - float64(x0)
-			var r, g, b, a float64
-			for _, d := range []struct {
-				dx, dy int
-				w      float64
-			}{{0, 0, (1 - tx) * (1 - ty)}, {1, 0, tx * (1 - ty)}, {0, 1, (1 - tx) * ty}, {1, 1, tx * ty}} {
-				sx := min(max(x0+d.dx, 0), sw-1)
-				sy := min(max(y0+d.dy, 0), sh-1)
-				cr, cg, cb, ca := src.At(sb.Min.X+sx, sb.Min.Y+sy).RGBA()
-				r += float64(cr>>8) * d.w
-				g += float64(cg>>8) * d.w
-				b += float64(cb>>8) * d.w
-				a += float64(ca>>8) * d.w
+	// Crop to the non-transparent bbox (square, centred) so the face
+	// is as large as possible in the tiny tray slot.
+	minX, minY, maxX, maxY := sb.Max.X, sb.Max.Y, sb.Min.X, sb.Min.Y
+	for y := sb.Min.Y; y < sb.Max.Y; y++ {
+		for x := sb.Min.X; x < sb.Max.X; x++ {
+			if _, _, _, a := src.At(x, y).RGBA(); a > 0x1000 {
+				minX, minY = min(minX, x), min(minY, y)
+				maxX, maxY = max(maxX, x+1), max(maxY, y+1)
 			}
-			c := color.RGBA{uint8(math.Round(r)), uint8(math.Round(g)), uint8(math.Round(b)), uint8(math.Round(a))}
+		}
+	}
+	if maxX <= minX || maxY <= minY {
+		minX, minY, maxX, maxY = sb.Min.X, sb.Min.Y, sb.Max.X, sb.Max.Y
+	}
+	side := float64(max(maxX-minX, maxY-minY))
+	cx := float64(minX+maxX) / 2
+	cy := float64(minY+maxY) / 2
+	originX, originY := cx-side/2, cy-side/2
+	scale := side / float64(size) // source pixels per dest pixel
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			sx0 := originX + float64(x)*scale
+			sy0 := originY + float64(y)*scale
+			sx1, sy1 := sx0+scale, sy0+scale
+			var pr, pg, pb, pa, wsum float64
+			for sy := int(math.Floor(sy0)); sy < int(math.Ceil(sy1)); sy++ {
+				wy := math.Min(sy1, float64(sy+1)) - math.Max(sy0, float64(sy))
+				if wy <= 0 {
+					continue
+				}
+				for sx := int(math.Floor(sx0)); sx < int(math.Ceil(sx1)); sx++ {
+					wx := math.Min(sx1, float64(sx+1)) - math.Max(sx0, float64(sx))
+					if wx <= 0 {
+						continue
+					}
+					w := wx * wy
+					wsum += w
+					if sx < sb.Min.X || sx >= sb.Max.X || sy < sb.Min.Y || sy >= sb.Max.Y {
+						continue
+					}
+					cr, cg, cb, ca := src.At(sx, sy).RGBA() // 16-bit premultiplied
+					pr += float64(cr) / 257 * w
+					pg += float64(cg) / 257 * w
+					pb += float64(cb) / 257 * w
+					pa += float64(ca) / 257 * w
+				}
+			}
+			if wsum == 0 || pa == 0 {
+				continue
+			}
+			a := pa / wsum
+			// Un-premultiply for storage.
+			c := color.RGBA{
+				R: clamp255(pr / wsum * 255 / a),
+				G: clamp255(pg / wsum * 255 / a),
+				B: clamp255(pb / wsum * 255 / a),
+				A: clamp255(a),
+			}
+			if size <= 32 {
+				c = sharpenSmall(c)
+			}
 			if !connected && c.A > 0 {
 				grey := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
 				mix := func(v uint8) uint8 {
@@ -95,26 +140,52 @@ func Draw(size int, connected bool) *image.RGBA {
 			img.SetRGBA(x, y, c)
 		}
 	}
-	// Status ring + dot over the original artwork.
+	// Status ring + dot over the original artwork. Ring/dot are
+	// thicker at tray sizes so they survive 16px.
 	ring := ringDisconnected
 	if connected {
 		ring = ringConnected
 	}
+	ringHalf := math.Max(0.045, 1.1/float64(size))
+	dotR := math.Max(0.13, 2.6/float64(size))
 	aa := 2.0 / float64(size)
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			px := (float64(x)+0.5)/float64(size)*2 - 1
 			py := (float64(y)+0.5)/float64(size)*2 - 1
 			c := img.RGBAAt(x, y)
-			c = over(c, ring, coverage(annulus(px, py, 0.93, 0.045), aa))
+			c = over(c, ring, coverage(annulus(px, py, 0.93, ringHalf), aa))
 			if connected {
-				c = over(c, white, coverage(circle(px, py, 0.62, 0.62, 0.17), aa))
-				c = over(c, ringConnected, coverage(circle(px, py, 0.62, 0.62, 0.13), aa))
+				c = over(c, white, coverage(circle(px, py, 0.62, 0.62, dotR+0.045), aa))
+				c = over(c, ringConnected, coverage(circle(px, py, 0.62, 0.62, dotR), aa))
 			}
 			img.SetRGBA(x, y, c)
 		}
 	}
 	return img
+}
+
+func clamp255(v float64) uint8 {
+	if v < 0 {
+		return 0
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(math.Round(v))
+}
+
+// sharpenSmall lifts contrast and saturation for tray sizes so the
+// white cat's features stay distinguishable against the taskbar.
+func sharpenSmall(c color.RGBA) color.RGBA {
+	grey := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+	adj := func(v uint8) uint8 {
+		f := grey + (float64(v)-grey)*1.12 // saturation
+		f = 128 + (f-128)*1.18             // contrast
+		return clamp255(f)
+	}
+	c.R, c.G, c.B = adj(c.R), adj(c.G), adj(c.B)
+	return c
 }
 
 // PNG renders the cat as PNG bytes at the given size.
