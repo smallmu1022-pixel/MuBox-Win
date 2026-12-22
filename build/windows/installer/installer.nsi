@@ -1,4 +1,4 @@
-﻿; MuBox NSIS installer (MuBox-Setup.exe)
+﻿; MuBox NSIS installer (MuBox-Slim-Setup.exe)
 ;
 ; Self-contained script: CI builds the portable build\bin\MuBox.exe with
 ; `wails build` first, then compiles this script directly with makensis
@@ -10,7 +10,7 @@
 ; Run from the repository root, e.g.:
 ;   makensis /DPRODUCT_VERSION=0.2.0 /DPRODUCT_VERSION4=0.2.0.0 ^
 ;     "/DSOURCE_EXE=$PWD\build\bin\MuBox.exe" ^
-;     "/DOUTPUT_FILE=$PWD\build\bin\MuBox-Setup.exe" ^
+;     "/DOUTPUT_FILE=$PWD\build\bin\MuBox-Slim-Setup.exe" ^
 ;     "/DLICENSE_FILE=$PWD\LICENSE" ^
 ; NOTE: makensis resolves relative File/OutFile paths against the
 ; script directory (build\windows\installer), NOT the working
@@ -41,7 +41,7 @@ SetCompressor /SOLID lzma
   !define SOURCE_EXE "..\..\bin\MuBox.exe"
 !endif
 !ifndef OUTPUT_FILE
-  !define OUTPUT_FILE "..\..\bin\MuBox-Setup.exe"
+  !define OUTPUT_FILE "..\..\bin\MuBox-Slim-Setup.exe"
 !endif
 !ifndef LICENSE_FILE
   !define LICENSE_FILE "..\..\..\LICENSE"
