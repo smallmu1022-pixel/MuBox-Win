@@ -7,6 +7,16 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
+<div class="appShell" id="appShell">
+  <header class="titlebar" id="titlebar">
+    <span class="titlebarName">MuBox</span>
+    <span class="titlebarBtns">
+      <button id="winMinBtn" class="winBtn" type="button" aria-label="最小化" title="最小化">−</button>
+      <button id="winMaxBtn" class="winBtn" type="button" aria-label="最大化/还原" title="最大化/还原">□</button>
+      <button id="winCloseBtn" class="winBtn winClose" type="button" aria-label="关闭" title="关闭（进托盘）">✕</button>
+    </span>
+  </header>
+  <div class="appMain">
   <!-- 侧边栏 = 安卓抽屉对应结构：无头部、无头像，组标题 + 条目 -->
   <aside class="sidebar">
     <nav class="nav" aria-label="主导航" data-i18n-aria="mainNavAria">
@@ -69,19 +79,13 @@
       </div>
 
       <div class="catWrap">
-        <button id="catBtn" class="catBtn" type="button">
-          <svg class="catSvg" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
-            <path d="M28 44 L22 14 L52 30 Z" fill="currentColor" opacity="0.85"></path>
-            <path d="M92 44 L98 14 L68 30 Z" fill="currentColor" opacity="0.85"></path>
-            <path d="M31 38 L28 22 L45 31 Z" fill="var(--surface-strong)"></path>
-            <path d="M89 38 L92 22 L75 31 Z" fill="var(--surface-strong)"></path>
-            <ellipse cx="60" cy="68" rx="42" ry="36" fill="none" stroke="currentColor" stroke-width="5"></ellipse>
-            <circle cx="44" cy="64" r="5" fill="currentColor"></circle>
-            <circle cx="76" cy="64" r="5" fill="currentColor"></circle>
-            <path d="M55 78 Q60 74 65 78 Q60 84 55 78 Z" fill="currentColor"></path>
-            <path d="M60 82 Q60 88 52 88 M60 82 Q60 88 68 88" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
-            <path d="M14 72 L36 76 M16 86 L37 82 M106 72 L84 76 M104 86 L83 82" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+        <button id="catBtn" class="catBtn" type="button" aria-label="连接/断开">
+          <img id="catImg" class="catImg" alt="" draggable="false" />
+          <svg class="catWaves" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+            <path d="M8 30 Q8 14 24 12" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"></path>
+            <path d="M16 32 Q16 20 28 18" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" opacity="0.65"></path>
           </svg>
+          <span id="catDot" class="catDot" aria-hidden="true"></span>
           <span id="catLabel" class="catLabel">点击连接</span>
         </button>
       </div>
@@ -114,6 +118,7 @@
 
       <div class="homeBottomBar">
         <button id="updateAllSubsBtn" class="bottomCell" type="button">
+          <span class="bottomRoundIcon" aria-hidden="true">⟳</span>
           <span class="bottomCellTitle" data-i18n="updateSubs">更新订阅</span>
           <span class="bottomCellSub" data-i18n="updateAllSubs">更新全部订阅</span>
         </button>
@@ -122,6 +127,7 @@
           <span id="bottomTraffic" class="bottomCellSub">↓ 0 B&nbsp;&nbsp;↑ 0 B</span>
         </div>
         <button id="homeDelayTestBtn" class="bottomCell" type="button">
+          <span class="bottomRoundIcon" aria-hidden="true">⚡</span>
           <span class="bottomCellTitle" data-i18n="delayTest">延迟测试</span>
           <span class="bottomCellSub" data-i18n="delayTestAllSub">一键测速全部节点</span>
         </button>
@@ -149,8 +155,13 @@
       <div class="toolbar">
         <button id="testAllBtn" class="primaryBtn" type="button" data-i18n="testAll">一键测速</button>
         <label class="sortToggle">
-          <input type="checkbox" id="sortByDelay" />
-          <span data-i18n="sortByDelay">按延迟排序</span>
+          <span data-i18n="sortLabel">排序</span>
+          <select id="nodeSortMode" aria-label="节点排序" data-i18n-aria="sortLabel">
+            <option value="delay" data-i18n="sortByDelay">按延迟</option>
+            <option value="name" data-i18n="sortByName">按名称</option>
+            <option value="country" data-i18n="sortByCountry">按国家/地区</option>
+            <option value="default" data-i18n="sortDefault">默认顺序</option>
+          </select>
         </label>
         <button id="fastestBtn" type="button" data-i18n="fastest">选最快</button>
         <button id="clearDelaysBtn" type="button" data-i18n="clearDelays">清空延迟</button>
@@ -543,6 +554,9 @@
     </div>
   </div>
 
+  </div>
+</div>
+  <script src="./cat-image.js"></script>
   <script src="./main.js"></script>
 </body>
 </html>

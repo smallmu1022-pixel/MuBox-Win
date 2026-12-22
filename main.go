@@ -19,6 +19,7 @@ func main() {
 		Title: "MuBox",
 		Width: 1100, Height: 760, MinWidth: 900, MinHeight: 600,
 		DisableResize: false, // drag edges/corners to resize (Liu)
+		Frameless:     true,  // self-drawn titlebar + 20px rounded shell (Win10/11 alike)
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -28,9 +29,11 @@ func main() {
 		OnBeforeClose:    app.beforeClose,
 		Bind:             []interface{}{app},
 		Windows: &windows.Options{
+			// Transparent webview so the CSS 20px rounded shell corners
+			// show the desktop through them on Win10 and Win11 alike;
+			// no square acrylic backdrop behind the rounded corners.
 			WebviewIsTransparent: true,
-			WindowIsTranslucent:  true,
-			BackdropType:         windows.Acrylic,
+			WindowIsTranslucent:  false,
 		},
 	})
 	if err != nil {

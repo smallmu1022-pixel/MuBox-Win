@@ -13,6 +13,8 @@ let lastExitIp = "";
 let fullLog = "";
 let processFilter = "all";
 let connectedSinceMs = 0;
+let wasConnected = false;
+let exitIpFetchToken = 0;
 const collapsedGroups = new Set();
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
@@ -45,7 +47,7 @@ const I18N = {
     refresh: "刷新", hideExitIpTitle: "隐藏/显示出口 IP", connDuration: "已连接时长",
     updateSubs: "更新订阅", updateAllSubs: "更新全部订阅", delayTest: "延迟测试",
     delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
-    testAll: "一键测速", sortByDelay: "按延迟排序", fastest: "选最快", clearDelays: "清空延迟",
+    testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", fastest: "选最快", clearDelays: "清空延迟",
     nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消",
     nodesHint: "点选节点行 = 出口节点；自建节点点「编辑」可改名、勾选链式代理前置。禁用分组的节点不可选。",
     emptyNodes: "暂无节点，去「配置管理」添加订阅或导入链接。",
@@ -190,7 +192,7 @@ const I18N = {
     refresh: "Refresh", hideExitIpTitle: "Hide/show exit IP", connDuration: "Connected For",
     updateSubs: "Update Subs", updateAllSubs: "Update all subscriptions", delayTest: "Delay Test",
     delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
-    testAll: "Test All", sortByDelay: "Sort by delay", fastest: "Pick Fastest", clearDelays: "Clear Delays",
+    testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", fastest: "Pick Fastest", clearDelays: "Clear Delays",
     nodeSearchPh: "Search nodes by name", cancel: "Cancel",
     nodesHint: "Tap a node row = exit node; for My Nodes, tap Edit to rename and pick chain-proxy fronts. Nodes in disabled groups cannot be selected.",
     emptyNodes: "No nodes yet. Add a subscription or import links in Profiles.",
@@ -417,6 +419,7 @@ function normalizeSettings(s) {
   s.runningLog = bool(s.runningLog, false);
   s.followSystem = bool(s.followSystem, true);
   s.hideExitIp = bool(s.hideExitIp, false);
+  s.nodeSortMode = ["delay", "name", "country", "default"].includes(s.nodeSortMode) ? s.nodeSortMode : "default";
   s.autoConnect = bool(s.autoConnect, false);
   s.closeToTray = bool(s.closeToTray, true);
   s.proxyPort = num(s.proxyPort, 2080);
@@ -473,11 +476,48 @@ document.querySelectorAll(".navItem").forEach((btn) => {
 });
 
 /* ---------- 跟随系统（侧边栏开关，默认开，关=固定浅色） ---------- */
+const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const follow = document.documentElement.classList.contains("follow-system");
+  document.documentElement.dataset.theme = (follow && systemDarkQuery.matches) ? "dark" : "light";
+}
 function applyFollowSystem(follow) {
   $("followSystem").checked = !!follow;
   document.documentElement.classList.toggle("follow-system", !!follow);
+  applyTheme();
   try { window.localStorage.setItem("mubox-follow-system", follow ? "1" : "0"); } catch (e) { /* 忽略 */ }
 }
+// 系统深/浅色实时切换：只换主题类，250ms 过渡，不重启、不重连
+if (typeof systemDarkQuery.addEventListener === "function") {
+  systemDarkQuery.addEventListener("change", applyTheme);
+} else if (typeof systemDarkQuery.addListener === "function") {
+  systemDarkQuery.addListener(applyTheme);
+}
+
+/* ---------- 自绘标题栏（圆角外壳）：最小化/最大化/关闭进托盘 ---------- */
+(function initWindowControls() {
+  const rt = () => window.runtime || {};
+  const syncMaximised = async () => {
+    try {
+      const max = rt().WindowIsMaximised ? await rt().WindowIsMaximised() : false;
+      document.documentElement.classList.toggle("maximised", !!max);
+    } catch (e) { /* 运行时不可用时保持圆角 */ }
+  };
+  $("winMinBtn").onclick = () => { if (rt().WindowMinimise) rt().WindowMinimise(); };
+  $("winMaxBtn").onclick = async () => {
+    if (rt().WindowToggleMaximise) rt().WindowToggleMaximise();
+    setTimeout(syncMaximised, 120);
+  };
+  // 关闭走后端 OnBeforeClose：点 X 进托盘不断连，托盘退出才真退出
+  $("winCloseBtn").onclick = () => { if (rt().WindowClose) rt().WindowClose(); };
+  $("titlebar").ondblclick = (ev) => {
+    if (ev.target.closest(".titlebarBtns")) return;
+    $("winMaxBtn").click();
+  };
+  window.addEventListener("resize", syncMaximised);
+  syncMaximised();
+  if (window.MUBOX_CAT_IMAGE) $("catImg").src = window.MUBOX_CAT_IMAGE;
+})();
 (function initFollowSystem() {
   let follow = true;
   try {
@@ -492,8 +532,21 @@ function applyFollowSystem(follow) {
 })();
 
 /* ---------- 仪表盘 ---------- */
+function maskExitIp(ip) {
+  const v = typeof ip === "string" ? ip.trim() : "";
+  const v4 = v.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) return v4[1] + "." + v4[2] + ".***.***";
+  if (v.includes(":")) return v.split(":").slice(0, 2).join(":") + ":***";
+  return "***";
+}
+function isValidIp(ip) {
+  const v = typeof ip === "string" ? ip.trim() : "";
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(v) || /^[0-9a-fA-F:]*:[0-9a-fA-F:]+$/.test(v);
+}
 function exitIpDisplay() {
-  if (settings && settings.hideExitIp) return t("exitIpPrefix") + t("exitIpHidden");
+  if (settings && settings.hideExitIp) {
+    return t("exitIpPrefix") + (lastExitIp ? maskExitIp(lastExitIp) : "***");
+  }
   return t("exitIpPrefix") + (lastExitIp || "—");
 }
 function renderStatus(st) {
@@ -536,7 +589,10 @@ function renderStatus(st) {
   const chain = $("chainLine");
   if (st.chainText) { chain.textContent = st.chainText; chain.hidden = false; }
   else { chain.textContent = ""; chain.hidden = true; }
-  if (st.exitIp) lastExitIp = st.exitIp;
+  if (st.exitIp && isValidIp(st.exitIp)) lastExitIp = st.exitIp;
+  if (connected && !wasConnected) scheduleExitIpAutoFetch();
+  if (!connected) { lastExitIp = ""; exitIpFetchToken++; }
+  wasConnected = connected;
   $("exitIpLine").textContent = exitIpDisplay();
   $("hideExitIpBtn").textContent = (settings && settings.hideExitIp) ? "🙈" : "👁";
 
@@ -606,9 +662,22 @@ $("reconnectBtn").onclick = () => run(async () => {
 });
 async function refreshExitIp() {
   const res = await App().ExitIP();
-  const ip = (res && typeof res === "object") ? (res.ip || res.exitIp || "") : res;
+  const raw = (res && typeof res === "object") ? (res.ip || res.exitIp || "") : res;
+  const ip = isValidIp(raw) ? String(raw).trim() : "";
   if (ip) lastExitIp = ip;
-  return ip || "";
+  return ip;
+}
+// 连接成功后自动获取出口 IP（失败重试 1s/3s/6s，仍失败显示 —，不假报）
+function scheduleExitIpAutoFetch() {
+  const token = ++exitIpFetchToken;
+  [0, 1000, 3000, 6000].forEach((delay) => {
+    setTimeout(async () => {
+      if (token !== exitIpFetchToken || lastExitIp) return;
+      if (!(status && status.connected)) return;
+      const ip = await refreshExitIp().catch(() => "");
+      if (ip && status) renderStatus(status);
+    }, delay);
+  });
 }
 $("exitIpBtn").onclick = () => run(async () => {
   if (!(settings && settings.hideExitIp)) $("exitIpLine").textContent = t("exitIpPrefix") + t("exitIpQuerying");
@@ -707,14 +776,28 @@ function setDelayEl(el, n) {
   el.className = "nDelay " + delayClass(n.delayMs || 0);
   el.textContent = delayText(n.delayMs || 0);
 }
-function sortNodes(list) {
-  if (!$("sortByDelay").checked) return list;
-  const rank = (ms) => (ms > 0 ? 0 : (ms === 0 ? 1 : 2)); // 有延迟升序、未测居中、超时沉底
-  return list.slice().sort((a, b) => {
-    const ra = rank(a.delayMs || 0), rb = rank(b.delayMs || 0);
+function sortNodes(list, mode) {
+  const m = mode || (settings && settings.nodeSortMode) || "default";
+  if (m === "default") return list; // 订阅原顺序
+  const indexed = list.map((n, i) => ({ n: n, i: i }));
+  const byName = (a, b) => String(a.n.name || "").localeCompare(String(b.n.name || ""), "zh-CN") || (a.i - b.i);
+  if (m === "name") return indexed.sort(byName).map((x) => x.n);
+  if (m === "country") {
+    return indexed.sort((a, b) => {
+      const ca = normalizeCountry(a.n.country), cb = normalizeCountry(b.n.country);
+      if (!ca && cb) return 1; // 未知国家沉底
+      if (ca && !cb) return -1;
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      return byName(a, b);
+    }).map((x) => x.n);
+  }
+  // delay：有延迟低到高、未测居中、超时沉底
+  const rank = (ms) => (ms > 0 ? 0 : (ms === 0 ? 1 : 2));
+  return indexed.sort((a, b) => {
+    const ra = rank(a.n.delayMs || 0), rb = rank(b.n.delayMs || 0);
     if (ra !== rb) return ra - rb;
-    return (a.delayMs || 0) - (b.delayMs || 0);
-  });
+    return ((a.n.delayMs || 0) - (b.n.delayMs || 0)) || (a.i - b.i);
+  }).map((x) => x.n);
 }
 
 function renderNodes() {
@@ -860,7 +943,10 @@ function renderNodes() {
   if (prev) sel.value = prev;
 }
 
-$("sortByDelay").onchange = () => renderNodes();
+$("nodeSortMode").onchange = () => run(async () => {
+  if (settings) { settings.nodeSortMode = $("nodeSortMode").value; await saveSettings(); }
+  renderNodes();
+});
 $("nodeSearch").oninput = () => renderNodes();
 $("clearDelaysBtn").onclick = () => run(async () => {
   if (hasMethod("ClearDelays")) {
@@ -1204,6 +1290,7 @@ rsBind("rsPrivate", "private");
 function syncSettingsUI() {
   if (!settings) return;
   applyFollowSystem(settings.followSystem);
+  $("nodeSortMode").value = settings.nodeSortMode || "default";
   $("autoConnect").checked = settings.autoConnect;
   $("closeToTray").checked = settings.closeToTray;
   $("proxyPort").value = settings.proxyPort;

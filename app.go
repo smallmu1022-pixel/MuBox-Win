@@ -401,6 +401,7 @@ func (a *App) connectLocked() Status {
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
+	a.exitIP = "" // frontend auto-fetches the new exit IP after connect
 	a.startTrafficPollLocked()
 	modeName := "全局"
 	if a.activeMode == settings.ModeSmart {
@@ -432,6 +433,7 @@ func (a *App) disconnectLocked() Status {
 	a.activeChain = nil
 	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}
 	a.connectedAt = 0
+	a.exitIP = ""
 	a.saveTrafficLocked()
 	a.logLocked("disconnected")
 	return a.statusLocked("已断开")

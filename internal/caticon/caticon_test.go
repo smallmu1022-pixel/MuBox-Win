@@ -123,3 +123,22 @@ func TestGenerateBuildIcons(t *testing.T) {
 		}
 	}
 }
+
+// TestOriginalCatEmbedded proves the icon is the MuBox original
+// artwork (432x432 launcher cat), not a redrawn substitute: the
+// embedded PNG decodes at original size and the rendered centre is
+// the white cat body.
+func TestOriginalCatEmbedded(t *testing.T) {
+	src := originalCat()
+	if src == nil {
+		t.Fatal("embedded original cat failed to decode")
+	}
+	if b := src.Bounds(); b.Dx() != 432 || b.Dy() != 432 {
+		t.Fatalf("original cat size = %dx%d, want 432x432", b.Dx(), b.Dy())
+	}
+	img := Draw(256, true)
+	centre := img.RGBAAt(128, 150)
+	if centre.A == 0 || centre.R < 200 || centre.G < 200 || centre.B < 200 {
+		t.Fatalf("centre should be white cat body: %v", centre)
+	}
+}

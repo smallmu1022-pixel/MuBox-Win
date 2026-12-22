@@ -58,6 +58,7 @@ type Settings struct {
 	// Android-layout settings (连接与启动/路由设置/DNS 设置/设置组).
 	FollowSystem          bool   `json:"followSystem"`
 	HideExitIP            bool   `json:"hideExitIp"`
+	NodeSortMode          string `json:"nodeSortMode"` // delay|name|country|default
 	AutoConnect           bool   `json:"autoConnect"`
 	CloseToTray           bool   `json:"closeToTray"`
 	ProxyPort             int    `json:"proxyPort"`
@@ -94,7 +95,7 @@ func Default() Settings {
 			"geosite-cn": true, "geoip-cn": true, "cn": true,
 			"private": true, "geolocation-!cn": true, "ads": true,
 		},
-		FollowSystem: true, CloseToTray: true,
+		FollowSystem: true, CloseToTray: true, NodeSortMode: "default",
 		ProxyPort: 2080, LatencyConcurrency: 10, LatencyTimeout: 5000,
 		DefaultRule: "proxy", BypassLAN: true,
 		LocalDNS:  "https://223.5.5.5/dns-query",
@@ -138,6 +139,11 @@ func (s *Settings) Normalize() {
 	}
 	if s.DefaultRule != "direct" && s.DefaultRule != "reject" {
 		s.DefaultRule = "proxy"
+	}
+	switch s.NodeSortMode {
+	case "delay", "name", "country", "default":
+	default:
+		s.NodeSortMode = "default"
 	}
 	if s.LocalDNS == "" {
 		s.LocalDNS = "https://223.5.5.5/dns-query"
