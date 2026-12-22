@@ -1,13 +1,15 @@
 {
-  "name": "MuBox-Win",
-  "outputfilename": "MuBox-Win",
+  "name": "MuBox",
+  "outputfilename": "MuBox",
   "frontend:install": "",
   "frontend:build": "",
   "frontend:dev:watcher": "",
   "frontend:dev:serverUrl": "auto",
-  "author": { "name": "smallmu1022-pixel" },
+  "author": {
+    "name": "smallmu1022-pixel"
+  },
   "info": {
-    "productName": "MuBox-Win",
+    "productName": "MuBox",
     "productVersion": "0.1.0",
     "comments": "MuBox for Windows (Go + Wails, acrylic glass)"
   }

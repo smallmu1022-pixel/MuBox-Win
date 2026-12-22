@@ -1,0 +1,83 @@
+package configgen
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"mubox-win/internal/node"
+)
+
+func testNode(t *testing.T) *node.Node {
+	t.Helper()
+	n, err := node.ParseLink("vless://00000000-1111-2222-3333-444444444444@example.com:443?security=reality&sni=www.apple.com&fp=chrome&pbk=PUBKEY&flow=xtls-rprx-vision#UK")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestGenerateGlobalTUN(t *testing.T) {
+	raw, err := Generate(testNode(t), Options{TUNEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	inbounds := cfg["inbounds"].([]any)
+	if len(inbounds) != 2 {
+		t.Fatalf("want tun+mixed inbounds, got %v", inbounds)
+	}
+	tun := inbounds[0].(map[string]any)
+	if tun["type"] != "tun" || tun["auto_route"] != true || tun["strict_route"] != true {
+		t.Fatalf("tun inbound wrong: %v", tun)
+	}
+	mixed := inbounds[1].(map[string]any)
+	if mixed["listen_port"] != float64(2080) || mixed["listen"] != "127.0.0.1" {
+		t.Fatalf("mixed inbound wrong: %v", mixed)
+	}
+	dns := cfg["dns"].(map[string]any)
+	servers := dns["servers"].([]any)
+	remote := servers[1].(map[string]any)
+	direct := servers[2].(map[string]any)
+	if remote["server"] != "1.1.1.1" || remote["detour"] != "proxy" {
+		t.Fatalf("remote dns must go via proxy: %v", remote)
+	}
+	if direct["server"] != "223.5.5.5" || direct["detour"] != nil {
+		t.Fatalf("direct dns wrong: %v", direct)
+	}
+	if strings.Contains(string(raw), `"type": "fakeip"`) || strings.Contains(string(raw), `"fakeip": {`) {
+		t.Fatal("fake DNS must stay off: config contains fakeip")
+	}
+	route := cfg["route"].(map[string]any)
+	if route["final"] != "proxy" {
+		t.Fatalf("route final must be proxy: %v", route)
+	}
+	foundHijack := false
+	for _, r := range route["rules"].([]any) {
+		if r.(map[string]any)["action"] == "hijack-dns" {
+			foundHijack = true
+		}
+	}
+	if !foundHijack {
+		t.Fatal("route must hijack DNS into the DNS module")
+	}
+}
+
+func TestGenerateMixedOnlyIsNotGlobal(t *testing.T) {
+	raw, err := Generate(testNode(t), Options{TUNEnabled: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"tun"`) {
+		t.Fatal("mixed-only config must not contain a tun inbound")
+	}
+}
+
+func TestGenerateNilNode(t *testing.T) {
+	if _, err := Generate(nil, Options{TUNEnabled: true}); err == nil {
+		t.Fatal("nil node must error, never generate a direct-only config")
+	}
+}

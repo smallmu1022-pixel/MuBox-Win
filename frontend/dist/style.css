@@ -8,7 +8,7 @@ body {
   place-items: center;
 }
 .glass {
-  width: min(560px, 90vw);
+  width: min(760px, 94vw); max-height: 92vh; overflow: auto;
   padding: 32px;
   border-radius: 20px;
   background: rgba(30, 34, 44, 0.45);
@@ -30,3 +30,14 @@ button {
   background: rgba(80, 140, 255, 0.75); color: #fff; cursor: pointer;
 }
 button:hover { background: rgba(80, 140, 255, 0.95); }
+
+.hint { opacity: .75; font-size: 13px; }
+textarea { width: 100%; padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.10); color: inherit; resize: vertical; }
+.row { display: flex; gap: 10px; margin: 10px 0; }
+.row input { flex: 1; }
+#nodeList { list-style: none; padding: 0; margin: 10px 0; max-height: 220px; overflow: auto; }
+#nodeList li { padding: 8px 12px; border-radius: 10px; cursor: pointer; transition: background .25s; }
+#nodeList li:hover { background: rgba(255,255,255,.12); }
+#nodeList li.selected { background: rgba(80,140,255,.45); }
+button.primary { background: rgba(46,160,90,.85); }
+#message { min-height: 1.4em; opacity: .9; }

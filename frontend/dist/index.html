@@ -3,17 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MuBox-Win</title>
+  <title>MuBox</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <main class="glass">
-    <h1>MuBox-Win</h1>
-    <p id="greeting">Go + Wails · 亚克力玻璃窗口</p>
+    <h1>MuBox</h1>
+    <p id="status">未连接</p>
+    <p class="hint">第一阶段预览：全局 TUN + 六协议/XHTTP。连接需要以管理员身份运行。</p>
+    <textarea id="importText" rows="3" placeholder="粘贴节点链接（一行一个）或订阅内容"></textarea>
     <div class="row">
-      <input id="name" type="text" placeholder="你的名字" />
-      <button id="greet">打招呼</button>
+      <button id="importBtn">导入节点</button>
+      <input id="subUrl" type="text" placeholder="订阅地址 https://..." />
+      <button id="subBtn">拉取订阅</button>
     </div>
+    <ul id="nodeList"></ul>
+    <div class="row">
+      <button id="connectBtn" class="primary">连接（全局 TUN）</button>
+      <button id="disconnectBtn">断开</button>
+      <button id="exitIpBtn">查出口 IP</button>
+    </div>
+    <p id="exitIp"></p>
+    <p id="message"></p>
   </main>
   <script src="./main.js"></script>
 </body>
