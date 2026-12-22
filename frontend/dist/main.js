@@ -1012,3 +1012,19 @@ setInterval(() => {
     .catch(() => { /* 轮询失败静默，下轮再试 */ })
     .finally(() => { polling = false; });
 }, 2000);
+
+/* ---------- 窗口缩放记忆：拖动边角改变大小，下次恢复 ---------- */
+let windowSaveTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(windowSaveTimer);
+  windowSaveTimer = setTimeout(() => {
+    if (hasMethod("SaveWindowState")) {
+      App().SaveWindowState(
+        window.outerWidth || window.innerWidth,
+        window.outerHeight || window.innerHeight,
+        window.screenX || 0,
+        window.screenY || 0
+      ).catch(() => {});
+    }
+  }, 400);
+});

@@ -457,3 +457,11 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 .trafficCardRow .statValue { margin-top: 0; font-size: 17px; }
 .trafficCardRow[hidden] { display: none; }
 .exitBtns { display: inline-flex; gap: 8px; }
+
+/* 窗口可拖动边角缩放：最小 900x600 下不重叠不溢出 */
+@media (max-width: 980px) {
+  .sidebar { width: 184px; }
+  .page { padding-left: 16px; padding-right: 16px; }
+  .catBtn { width: 172px; height: 172px; }
+  .statGrid, .bottomBar { gap: 10px; }
+}

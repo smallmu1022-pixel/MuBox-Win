@@ -95,6 +95,7 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.loadState()
+	a.restoreWindowState(ctx)
 	go a.runTray()
 	if a.settings.AutoConnect && a.selected >= 0 {
 		go func() { _ = a.Connect() }()
@@ -979,5 +980,51 @@ func (a *App) loadState() {
 		if data, err := os.ReadFile(path); err == nil {
 			_ = a.traffic.Unmarshal(data)
 		}
+	}
+}
+
+// ---------- window size/position persistence ----------
+
+type windowState struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	X      int `json:"x"`
+	Y      int `json:"y"`
+}
+
+// SaveWindowState is called (debounced) by the frontend on resize so
+// the next launch restores the user's window size and position.
+func (a *App) SaveWindowState(width, height, x, y int) {
+	if width < 900 {
+		width = 900
+	}
+	if height < 600 {
+		height = 600
+	}
+	path, err := configFilePath("window.json")
+	if err != nil {
+		return
+	}
+	if data, err := json.Marshal(windowState{width, height, x, y}); err == nil {
+		writeFile600(path, data)
+	}
+}
+
+func (a *App) restoreWindowState(ctx context.Context) {
+	path, err := configFilePath("window.json")
+	if err != nil {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var ws windowState
+	if json.Unmarshal(data, &ws) != nil || ws.Width < 900 || ws.Height < 600 {
+		return
+	}
+	runtime.WindowSetSize(ctx, ws.Width, ws.Height)
+	if ws.X != 0 || ws.Y != 0 {
+		runtime.WindowSetPosition(ctx, ws.X, ws.Y)
 	}
 }

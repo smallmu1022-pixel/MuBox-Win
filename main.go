@@ -17,7 +17,8 @@ func main() {
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title: "MuBox",
-		Width: 1100, Height: 760, MinWidth: 960, MinHeight: 640,
+		Width: 1100, Height: 760, MinWidth: 900, MinHeight: 600,
+		DisableResize: false, // drag edges/corners to resize (Liu)
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
