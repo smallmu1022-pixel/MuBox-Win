@@ -2,12 +2,12 @@
 
 MuBox 的 Windows 桌面版：Go + Wails v2，原生亚克力（玻璃）半透明窗口，
 内嵌 sing-box v1.15.0-beta.4 精简内核（六协议 VLESS/Trojan/Hysteria2/
-AnyTLS/SOCKS/HTTP + XHTTP overlay）。桌面程序名为 **MuBox.exe**，
+AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP）。桌面程序名为 **MuBox.exe**，
 许可证 **GPL-3.0**（见 LICENSE）。
 
 ## 第一阶段（预览分支 feature/phase1-preview）
 
-- 节点链接导入（六协议 + XHTTP，含 Reality/Vision/downloadSettings）、
+- 节点链接导入（六协议，含 Reality/Vision；XHTTP 链接明确报错拒绝）、
   订阅拉取（base64 正文）、信息节点过滤（占位服务器地址）
 - 全局 TUN 连接（需管理员权限）+ 本地 mixed 入站 127.0.0.1:2080
 - DNS：Cloudflare DoH 走代理、Ali DoH 直连、bootstrap 解析节点域名、
@@ -23,10 +23,10 @@ AnyTLS/SOCKS/HTTP + XHTTP overlay）。桌面程序名为 **MuBox.exe**，
 - `internal/configgen` — sing-box 配置生成（纯标准库，有单元测试）
 - `internal/core` — 内核启停；真实 sing-box 引擎只在 `mubox_core`
   构建标签下编译，无标签时连接会明确报错，不假报成功
-- `slim/` — XHTTP kernel overlay + 六协议 slim patch（与安卓版同一份）
+- `slim/` — 六协议 slim patch（与安卓版同一份；Win 版无 XHTTP overlay）
 - `frontend/dist/` — 静态前端（玻璃拟态，无构建步骤）
 - `.github/workflows/windows-build.yml` — Windows 构建：检出
-  sing-box v1.15.0-beta.4、装 overlay、打 slim patch、跑测试、
+  sing-box v1.15.0-beta.4、打 slim patch、跑测试、
   带内核标签构建 `MuBox.exe`
 
 ## 构建

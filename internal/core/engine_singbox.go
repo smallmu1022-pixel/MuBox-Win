@@ -14,7 +14,8 @@ import (
 )
 
 // New returns the real engine backed by the embedded sing-box kernel
-// (pinned v1.15.0-beta.4 + MuBox slim patch + XHTTP overlay, wired in CI).
+// (pinned v1.15.0-beta.4 + MuBox slim patch, wired in CI; no XHTTP
+// overlay on Windows).
 func New() Engine { return &singBoxEngine{} }
 
 type singBoxEngine struct {

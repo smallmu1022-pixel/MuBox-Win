@@ -29,6 +29,11 @@ func Generate(n *node.Node, opts Options) ([]byte, error) {
 	if n == nil {
 		return nil, fmt.Errorf("未选择节点")
 	}
+	// Defence in depth: ParseLink already rejects XHTTP, but a Node
+	// built any other way must never render a config without it.
+	if n.Transport == "xhttp" || n.Transport == "splithttp" {
+		return nil, fmt.Errorf("Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
+	}
 	if opts.MixedPort == 0 {
 		opts.MixedPort = 2080
 	}

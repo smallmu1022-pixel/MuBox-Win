@@ -81,3 +81,24 @@ func TestGenerateNilNode(t *testing.T) {
 		t.Fatal("nil node must error, never generate a direct-only config")
 	}
 }
+
+func TestGenerateNoXHTTP(t *testing.T) {
+	raw, err := Generate(testNode(t), Options{TUNEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(raw)), "xhttp") {
+		t.Fatal("generated config must not contain xhttp")
+	}
+}
+
+func TestGenerateRejectsXHTTPNode(t *testing.T) {
+	// Even a hand-built XHTTP node (bypassing ParseLink) must error,
+	// never render a silently downgraded config.
+	n := &node.Node{Protocol: "vless", Server: "example.com", Port: 9163,
+		UUID: "00000000-1111-2222-3333-444444444444", Transport: "xhttp"}
+	if _, err := Generate(n, Options{TUNEnabled: true}); err == nil ||
+		!strings.Contains(err.Error(), "Win 版不支持 XHTTP") {
+		t.Fatalf("XHTTP node must be rejected, got err=%v", err)
+	}
+}

@@ -1,12 +1,13 @@
 // Package node parses share links for the six MuBox protocols
-// (VLESS, Trojan, Hysteria2, AnyTLS, SOCKS, HTTP) plus the XHTTP
-// transport overlay, and renders sing-box outbound JSON objects.
-// It uses only the standard library so it can be unit-tested anywhere.
+// (VLESS, Trojan, Hysteria2, AnyTLS, SOCKS, HTTP) and renders sing-box
+// outbound JSON objects. The Windows build deliberately has no XHTTP
+// transport (Liu, 2026-12-22): XHTTP/SplitHTTP links are rejected with
+// an explicit error, never silently downgraded. It uses only the
+// standard library so it can be unit-tested anywhere.
 package node
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -37,12 +38,10 @@ type Node struct {
 	PublicKey string
 	ShortID   string
 
-	Transport   string // tcp|ws|grpc|http|xhttp|httpupgrade
+	Transport   string // tcp|ws|grpc|http|httpupgrade
 	Host        string
 	Path        string
 	ServiceName string
-	Mode        string // xhttp mode
-	Extra       map[string]any
 
 	// Hysteria2
 	Obfs         string
@@ -163,25 +162,19 @@ func ParseLink(raw string) (*Node, error) {
 	if t := strings.ToLower(q.Get("type")); t != "" {
 		n.Transport = t
 	}
+	// Windows build has no XHTTP: reject explicitly instead of
+	// downgrading to TCP or pretending to connect. downloadSettings /
+	// xhttpSettings only exist on XHTTP links, so their presence is
+	// rejected too even if type= is missing.
+	if n.Transport == "xhttp" || n.Transport == "splithttp" ||
+		q.Has("downloadSettings") ||
+		strings.Contains(strings.ToLower(q.Get("extra")), "downloadsettings") ||
+		strings.Contains(strings.ToLower(q.Get("extra")), "xhttpsettings") {
+		return nil, fmt.Errorf("Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
+	}
 	n.Host = q.Get("host")
 	n.Path = q.Get("path")
 	n.ServiceName = firstNonEmpty(q.Get("serviceName"), q.Get("servicename"))
-	n.Mode = q.Get("mode")
-	if ds := q.Get("downloadSettings"); ds != "" {
-		var m map[string]any
-		if jerr := json.Unmarshal([]byte(ds), &m); jerr == nil {
-			if n.Extra == nil {
-				n.Extra = map[string]any{}
-			}
-			n.Extra["downloadSettings"] = m
-		}
-	}
-	if extra := q.Get("extra"); extra != "" {
-		var m map[string]any
-		if jerr := json.Unmarshal([]byte(extra), &m); jerr == nil {
-			n.Extra = m
-		}
-	}
 	if n.Protocol == "hysteria2" {
 		n.Security = "tls"
 		n.Obfs = q.Get("obfs")
@@ -342,8 +335,6 @@ func (n *Node) tlsOptions() map[string]any {
 	}
 	if len(n.ALPN) > 0 {
 		tls["alpn"] = n.ALPN
-	} else if n.Transport == "xhttp" || n.Transport == "splithttp" {
-		tls["alpn"] = []string{"h2"}
 	}
 	if n.FP != "" {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": n.FP}
@@ -393,96 +384,6 @@ func (n *Node) transportOptions() map[string]any {
 			tr["path"] = n.Path
 		}
 		return tr
-	case "xhttp", "splithttp":
-		tr := map[string]any{"type": "xhttp"}
-		if n.Host != "" {
-			tr["host"] = strings.Split(n.Host, ",")
-		}
-		if n.Path != "" {
-			tr["path"] = n.Path
-		}
-		mode := n.Mode
-		if mode == "" {
-			mode = "auto"
-		}
-		tr["mode"] = mode
-		if ds := n.downloadSettings(); ds != nil {
-			tr["download_settings"] = ds
-		}
-		return tr
 	}
 	return nil
-}
-
-// downloadSettings converts an Xray-style extra.downloadSettings block
-// (address/port/security/realitySettings/xhttpSettings) into the overlay
-// download_settings shape. Unknown fields are dropped deliberately.
-func (n *Node) downloadSettings() map[string]any {
-	if n.Extra == nil {
-		return nil
-	}
-	raw, ok := n.Extra["downloadSettings"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	ds := map[string]any{}
-	if v, ok := raw["server"].(string); ok && v != "" {
-		ds["server"] = v
-	}
-	if v, ok := raw["server_port"].(float64); ok && v > 0 {
-		ds["server_port"] = int(v)
-	}
-	if v, ok := raw["path"].(string); ok && v != "" {
-		ds["path"] = v
-	}
-	if v, ok := raw["tls"].(map[string]any); ok {
-		ds["tls"] = v
-	}
-	if v, ok := raw["address"].(string); ok && v != "" {
-		ds["server"] = v
-	}
-	if v, ok := raw["port"].(float64); ok && v > 0 {
-		ds["server_port"] = int(v)
-	}
-	if xs, ok := raw["xhttpSettings"].(map[string]any); ok {
-		if v, ok := xs["path"].(string); ok && v != "" {
-			ds["path"] = v
-		}
-		// Overlay download_settings has no host/mode fields; the download
-		// side inherits the main transport host/mode. Dropping them here
-		// avoids unknown-field rejection by the kernel option parser.
-	}
-	security, _ := raw["security"].(string)
-	if security == "reality" || security == "tls" {
-		tls := map[string]any{"enabled": true}
-		if rs, ok := raw["realitySettings"].(map[string]any); ok {
-			if v, ok := rs["serverName"].(string); ok && v != "" {
-				tls["server_name"] = v
-			}
-			reality := map[string]any{"enabled": true}
-			if v, ok := rs["publicKey"].(string); ok {
-				reality["public_key"] = v
-			}
-			if v, ok := rs["shortId"].(string); ok && v != "" {
-				reality["short_id"] = v
-			}
-			tls["reality"] = reality
-			if v, ok := rs["fingerprint"].(string); ok && v != "" {
-				tls["utls"] = map[string]any{"enabled": true, "fingerprint": v}
-			}
-		}
-		if ts, ok := raw["tlsSettings"].(map[string]any); ok {
-			if v, ok := ts["serverName"].(string); ok && v != "" {
-				tls["server_name"] = v
-			}
-			if v, ok := ts["allowInsecure"].(bool); ok && v {
-				tls["insecure"] = true
-			}
-		}
-		ds["tls"] = tls
-	}
-	if len(ds) == 0 {
-		return nil
-	}
-	return ds
 }

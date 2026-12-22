@@ -4,8 +4,10 @@ Phase 1 (feature/phase1-preview): items marked [~] are wired in code and
 unit-tested where noted, but NOT yet verified on a real Windows machine.
 CI green is not device verification.
 
-- [~] Six protocols + XHTTP (Reality/Vision/download-split) parsing and
-      outbound generation; kernel overlay + slim patch in CI
+- [~] Six protocols (Reality/Vision) parsing and outbound generation;
+      slim patch in CI. XHTTP: NOT done on Windows (Liu 2026-12-22) —
+      XHTTP/SplitHTTP links are rejected with an explicit error; the
+      Android app keeps XHTTP, this only affects MuBox-Win
 - [ ] Chain front multi-select urltest
 - [~] Global TUN config (auto_route + strict_route, verify exit IP on
       device) / Smart per-process direct + specified exit: not yet

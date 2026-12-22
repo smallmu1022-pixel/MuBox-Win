@@ -31,28 +31,29 @@ func TestParseVLESSRealityVision(t *testing.T) {
 	}
 }
 
-func TestParseVLESSXHTTPDownloadSettings(t *testing.T) {
-	extra := `{"downloadSettings":{"address":"203.0.113.7","port":9410,"security":"reality","realitySettings":{"serverName":"www.apple.com","publicKey":"DLKEY","shortId":"cd34","fingerprint":"chrome"},"xhttpSettings":{"path":"/dl","host":"cdn.example.com","mode":"stream-up"}}}`
-	raw := "vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=reality&sni=www.apple.com&fp=chrome&pbk=PUBKEY&type=xhttp&host=example.com&path=%2Fup&mode=auto&extra=" + extra + "#XHTTP"
-	// extra must be URL-escaped in a real link; rebuild properly.
-	raw = "vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=reality&sni=www.apple.com&fp=chrome&pbk=PUBKEY&type=xhttp&host=example.com&path=%2Fup&mode=auto&extra=" +
-		strings.NewReplacer(`"`, "%22", "{", "%7B", "}", "%7D", ":", "%3A", ",", "%2C", "/", "%2F").Replace(extra) + "#XHTTP"
-	n := mustParse(t, raw)
-	out := n.Outbound("proxy")
-	tr := out["transport"].(map[string]any)
-	if tr["type"] != "xhttp" || tr["mode"] != "auto" || tr["path"] != "/up" {
-		t.Fatalf("xhttp transport wrong: %v", tr)
+func TestParseRejectsXHTTP(t *testing.T) {
+	for _, raw := range []string{
+		"vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=reality&sni=www.apple.com&fp=chrome&pbk=PUBKEY&type=xhttp&host=example.com&path=%2Fup&mode=auto#XHTTP",
+		"vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=tls&type=splithttp&path=%2Fup#SplitHTTP",
+		"trojan://secret@example.com:443?security=tls&type=XHTTP&path=%2Fup#TJ-XHTTP",
+		// downloadSettings without type= is still an XHTTP link.
+		"vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=reality&pbk=PUBKEY&extra=%7B%22downloadSettings%22%3A%7B%22address%22%3A%22203.0.113.7%22%2C%22port%22%3A9410%7D%7D#DL",
+	} {
+		n, err := ParseLink(raw)
+		if err == nil || n != nil {
+			t.Fatalf("XHTTP link must be rejected, got node=%v err=%v", n, err)
+		}
+		if !strings.Contains(err.Error(), "Win 版不支持 XHTTP") {
+			t.Fatalf("error must say Win 版不支持 XHTTP, got %v", err)
+		}
 	}
-	ds := tr["download_settings"].(map[string]any)
-	if ds["server"] != "203.0.113.7" || ds["server_port"] != 9410 || ds["path"] != "/dl" {
-		t.Fatalf("download_settings wrong: %v", ds)
-	}
-	if _, ok := ds["host"]; ok {
-		t.Fatalf("download_settings must not carry host (overlay has no such field): %v", ds)
-	}
-	dtls := ds["tls"].(map[string]any)
-	if dtls["reality"].(map[string]any)["public_key"] != "DLKEY" {
-		t.Fatalf("download reality wrong: %v", dtls)
+	// In a subscription, XHTTP entries surface as errors; other nodes
+	// still import (no silent drop, no fake node).
+	res := ParseImport("vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=reality&pbk=PUBKEY&type=xhttp#X\n" +
+		"trojan://secret@example.com:443?sni=example.com#OK\n")
+	if len(res.Nodes) != 1 || len(res.Errors) != 1 ||
+		!strings.Contains(res.Errors[0], "Win 版不支持 XHTTP") {
+		t.Fatalf("import with XHTTP wrong: nodes=%d errors=%v", len(res.Nodes), res.Errors)
 	}
 }
 
