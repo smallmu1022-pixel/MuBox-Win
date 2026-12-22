@@ -293,10 +293,10 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	a.settings = s
 	a.saveSettingsLocked()
 	a.applyAutoStartLocked()
-	if a.engine.Running() {
-		return a.statusLocked("设置已保存，需断开重连后生效（切换全局/智能需重启核心）")
-	}
-	return a.statusLocked("设置已保存")
+	// No bottom status text on save (Liu: 清除底部字样); pending
+	// changes still take effect on reconnect, the dashboard shows the
+	// reconnect button when the mode differs from the running core.
+	return a.statusLocked("")
 }
 
 // ListProcesses returns running process names for the smart-mode picker.

@@ -19,7 +19,16 @@ const collapsedGroups = new Set();
 let selectedNodeGroup = "";
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
-function setMessage(text) { $("message").textContent = text || ""; }
+let messageTimer = 0;
+function setMessage(text) {
+  // Bottom status line: never show long save/reconnect notices (Liu:
+  // 清除底部字样), and auto-clear so nothing lingers at the bottom.
+  const s = text || "";
+  if (/需断开重连|需重启核心|Reconnect to Apply/.test(s)) { $("message").textContent = ""; return; }
+  $("message").textContent = s;
+  clearTimeout(messageTimer);
+  if (s) messageTimer = setTimeout(() => { $("message").textContent = ""; }, 4000);
+}
 function errText(e) { return (e && e.message) ? e.message : String(e); }
 async function run(fn) {
   try { await fn(); } catch (e) { setMessage(t("opFailed", { err: errText(e) })); }
@@ -768,7 +777,6 @@ const setMode = (mode) => run(async () => {
   settings.mode = mode;
   await saveSettings();
   if (status) renderStatus(status);
-  if (status && status.connected) setMessage(t("modeSwitchedMsg"));
 });
 $("modeSmart").onclick = () => setMode("smart");
 $("modeGlobal").onclick = () => setMode("global");
