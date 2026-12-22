@@ -15,6 +15,7 @@ let processFilter = "all";
 let connectedSinceMs = 0;
 let wasConnected = false;
 let exitIpFetchToken = 0;
+let lastExitNodeKey = "";
 const collapsedGroups = new Set();
 let selectedNodeGroup = "";
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
@@ -677,8 +678,16 @@ function renderStatus(st) {
   const chain = $("chainLine");
   if (st.chainText) { chain.textContent = st.chainText; chain.hidden = false; }
   else { chain.textContent = ""; chain.hidden = true; }
-  if (st.exitIp && isValidIp(st.exitIp)) lastExitIp = st.exitIp;
-  if (connected && !wasConnected) scheduleExitIpAutoFetch();
+  // 节点切换/重连后自动刷新出口 IP：选中节点变化或刚连接时
+  // 清掉旧出口并重新获取（旧逻辑只在未连接->已连接时获取，
+  // 连接中换节点出口 IP 不更新，Liu 真机反馈）。
+  const nodeKey = (st.selectedId || st.nodeName || "") + "|" + (st.connectedAt || "");
+  if (connected && (!wasConnected || nodeKey !== lastExitNodeKey)) {
+    lastExitIp = "";
+    scheduleExitIpAutoFetch();
+  }
+  lastExitNodeKey = connected ? nodeKey : "";
+  if (st.exitIp && isValidIp(st.exitIp) && st.exitIp !== lastExitIp) lastExitIp = st.exitIp;
   if (!connected) { lastExitIp = ""; exitIpFetchToken++; }
   wasConnected = connected;
   $("exitIpLine").textContent = exitIpDisplay();
