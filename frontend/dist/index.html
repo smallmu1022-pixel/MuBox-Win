@@ -148,8 +148,7 @@
           <div id="nodesAddMenu" class="menu addMenu" role="menu" hidden>
             <button type="button" role="menuitem" data-add-action="sub" data-i18n="addSub">添加订阅</button>
             <button type="button" role="menuitem" data-add-action="import" data-i18n="importLinks">导入链接</button>
-            <button type="button" role="menuitem" data-add-action="socks" data-i18n="addSocks">手动添加 SOCKS</button>
-            <button type="button" role="menuitem" data-add-action="create">手动添加节点（六协议）</button>
+            <button type="button" role="menuitem" data-add-action="create" data-i18n="addNodeManual">手动添加节点</button>
             <button type="button" role="menuitem" data-add-action="clipboard" data-i18n="clipboardImport">剪贴板导入</button>
           </div>
         </div>
@@ -187,6 +186,7 @@
         </div>
         <p id="manualEditError" class="formError" role="alert"></p>
         <div class="row">
+          <button id="manualEditBack" type="button" data-i18n="back">← 返回</button>
           <button id="manualEditSave" class="primaryBtn" type="button" data-i18n="save">保存</button>
           <button id="manualEditCancel" type="button" data-i18n="cancel">取消</button>
         </div>
@@ -195,6 +195,7 @@
         <h2 data-i18n="nodeDetailTitle">节点详情（只读）</h2>
         <div id="nodeDetailBody"></div>
         <div class="row">
+          <button id="nodeDetailBack" type="button" data-i18n="back">← 返回</button>
           <button id="nodeDetailClose" type="button" data-i18n="cancel">关闭</button>
         </div>
       </div>
@@ -210,30 +211,12 @@
           <div id="configAddMenu" class="menu addMenu" role="menu" hidden>
             <button type="button" role="menuitem" data-add-action="sub" data-i18n="addSub">添加订阅</button>
             <button type="button" role="menuitem" data-add-action="import" data-i18n="importLinks">导入链接</button>
-            <button type="button" role="menuitem" data-add-action="socks" data-i18n="addSocks">手动添加 SOCKS</button>
-            <button type="button" role="menuitem" data-add-action="create">手动添加节点（六协议）</button>
+            <button type="button" role="menuitem" data-add-action="create" data-i18n="addNodeManual">手动添加节点</button>
             <button type="button" role="menuitem" data-add-action="clipboard" data-i18n="clipboardImport">剪贴板导入</button>
           </div>
         </div>
       </div>
       <div id="groupList"></div>
-
-      <div class="card formCard">
-        <h2 data-i18n="addSub">添加订阅</h2>
-        <div class="row">
-          <input id="subName" type="text" placeholder="订阅名称，如 顺畅网络" data-i18n-ph="subNamePh" />
-          <input id="subUrl" type="text" placeholder="订阅地址 https://..." data-i18n-ph="subUrlPh" />
-          <button id="addSubBtn" class="primaryBtn" type="button" data-i18n="addSub">添加订阅</button>
-        </div>
-      </div>
-
-      <div class="card formCard">
-        <h2 data-i18n="importLinks">导入链接</h2>
-        <textarea id="importText" rows="4" placeholder="粘贴节点链接（一行一个），导入到自建节点" data-i18n-ph="importTextPh"></textarea>
-        <div class="row">
-          <button id="importBtn" class="primaryBtn" type="button" data-i18n="importBtn">导入到自建节点</button>
-        </div>
-      </div>
     </section>
 
     <!-- 连接与启动 -->
@@ -603,8 +586,36 @@
       </label>
       <p id="importPreviewError" class="formError" role="alert"></p>
       <div class="row">
+        <button id="importPreviewBackBtn" type="button" data-i18n="back">← 返回</button>
         <button id="importPreviewSaveBtn" class="primaryBtn" type="button" data-i18n="confirmBtn">确定</button>
         <button id="importPreviewCancelBtn" type="button" data-i18n="cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 添加订阅 / 导入链接（＋菜单入口，弹窗） -->
+  <div id="addSubOverlay" class="overlay" hidden>
+    <div class="card socksDialog" role="dialog" aria-modal="true" aria-labelledby="addSubTitle">
+      <h2 id="addSubTitle" data-i18n="addSub">添加订阅</h2>
+      <div class="fieldRow">
+        <input id="subName" type="text" placeholder="订阅名称，如 顺畅网络" data-i18n-ph="subNamePh" />
+      </div>
+      <div class="fieldRow">
+        <input id="subUrl" type="text" placeholder="订阅地址 https://..." data-i18n-ph="subUrlPh" />
+      </div>
+      <div class="row">
+        <button id="addSubBackBtn" type="button" data-i18n="back">← 返回</button>
+        <button id="addSubBtn" class="primaryBtn" type="button" data-i18n="addSub">添加订阅</button>
+      </div>
+    </div>
+  </div>
+  <div id="importOverlay" class="overlay" hidden>
+    <div class="card socksDialog" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+      <h2 id="importTitle" data-i18n="importLinks">导入链接</h2>
+      <textarea id="importText" rows="4" placeholder="粘贴节点链接（一行一个），导入到自建节点" data-i18n-ph="importTextPh"></textarea>
+      <div class="row">
+        <button id="importBackBtn" type="button" data-i18n="back">← 返回</button>
+        <button id="importBtn" class="primaryBtn" type="button" data-i18n="importBtn">导入到自建节点</button>
       </div>
     </div>
   </div>
@@ -635,6 +646,7 @@
       </div>
       <p id="socksError" class="formError" role="alert"></p>
       <div class="row">
+        <button id="socksBackBtn" type="button" data-i18n="back">← 返回</button>
         <button id="socksSaveBtn" class="primaryBtn" type="button" data-i18n="save">保存</button>
         <button id="socksCancelBtn" type="button" data-i18n="cancel">取消</button>
       </div>

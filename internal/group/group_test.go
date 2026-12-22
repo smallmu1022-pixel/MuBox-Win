@@ -161,3 +161,30 @@ func TestPreResolveServerChoiceAndOverride(t *testing.T) {
 		t.Fatalf("dns override choice must persist: %s", raw)
 	}
 }
+
+// Edit-save round-trip: checking DNS 预解析 (and server/override/
+// auto-update) in the subscription edit form, saving, then reopening
+// must echo the exact choices from the persisted JSON.
+func TestEditSaveOptionsEchoAfterReload(t *testing.T) {
+	for _, pre := range []bool{true, false} {
+		g := Group{ID: "g-1", Name: "良心云", Kind: KindSubscription, Enabled: true}
+		g.AutoUpdate = true
+		g.SetPreResolveEnabled(pre)
+		g.DNSPreResolveServer = NormalizePreResolveServer("alidns")
+		g.SetDNSOverride(true)
+		raw, err := json.Marshal([]Group{g})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back []Group
+		if err := json.Unmarshal(raw, &back); err != nil || len(back) != 1 {
+			t.Fatalf("reload failed: %v %s", err, raw)
+		}
+		b := back[0]
+		if b.PreResolveEnabled() != pre || !b.AutoUpdate ||
+			b.PreResolveServerChoice() != PreResolveAliDNS ||
+			b.PreResolveServerIP() != "223.5.5.5" || !b.DNSOverrideEnabled() {
+			t.Fatalf("saved options did not echo after reload (pre=%v): %s", pre, raw)
+		}
+	}
+}

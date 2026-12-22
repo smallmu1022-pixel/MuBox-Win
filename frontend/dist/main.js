@@ -62,7 +62,7 @@ const I18N = {
     testingProgress: "测速中 {done} / {total}",
     addSub: "添加订阅", subNamePh: "订阅名称，如 顺畅网络", subUrlPh: "订阅地址 https://...",
     importLinks: "导入链接", importTextPh: "粘贴节点链接（一行一个），导入到自建节点",
-    importBtn: "导入到自建节点", emptyGroups: "暂无分组，在下方添加订阅或导入链接。",
+    importBtn: "导入到自建节点", emptyGroups: "暂无分组，点右上角＋添加订阅或导入链接。",
     badgeDisabled: "已禁用", subKind: "订阅", expireAt: "到期 {date}",
     selfBuiltMeta: "自建节点 · 剪贴板导入", updatedAt: "更新于 {time}",
     editSubNamePh: "订阅名称", save: "保存", groupMenuAria: "分组菜单",
@@ -155,7 +155,7 @@ const I18N = {
     noSubsToUpdate: "没有订阅分组可更新。", updatingSubsCount: "正在逐个更新 {n} 个订阅…",
     kernelMissing: "注意：此构建未包含 sing-box 内核，连接会明确报错。",
     modeSwitchedMsg: "模式已切换，点仪表盘「重连生效」后生效。",
-    addAria: "添加", addSocks: "手动添加 SOCKS", clipboardImport: "剪贴板导入",
+    addAria: "添加", addSocks: "手动添加 SOCKS", addNodeManual: "手动添加节点", back: "← 返回", clipboardImport: "剪贴板导入",
     clipboardImporting: "正在从剪贴板导入…", clipboardUnsupported: "此构建不支持剪贴板导入。",
     clipboardNoResult: "剪贴板里没有可导入的节点链接。",
     confirmSaveImport: "确认保存", dnsPreResolve: "DNS 预解析",
@@ -225,7 +225,7 @@ const I18N = {
     testingProgress: "Testing {done} / {total}",
     addSub: "Add Subscription", subNamePh: "Subscription name", subUrlPh: "Subscription URL https://...",
     importLinks: "Import Links", importTextPh: "Paste node links (one per line) into My Nodes",
-    importBtn: "Import to My Nodes", emptyGroups: "No groups yet. Add a subscription or import links below.",
+    importBtn: "Import to My Nodes", emptyGroups: "No groups yet. Tap + at the top right to add a subscription or import links.",
     badgeDisabled: "Disabled", subKind: "Subscription", expireAt: "Expires {date}",
     selfBuiltMeta: "My Nodes · clipboard import", updatedAt: "Updated {time}",
     editSubNamePh: "Subscription name", save: "Save", groupMenuAria: "Group menu",
@@ -326,7 +326,7 @@ const I18N = {
     updatingSubsCount: "Updating {n} subscriptions one by one…",
     kernelMissing: "Note: this build has no sing-box core; connecting will report an explicit error.",
     modeSwitchedMsg: "Mode switched; tap \"Reconnect to Apply\" on the dashboard to apply.",
-    addAria: "Add", addSocks: "Add SOCKS Manually", clipboardImport: "Import from Clipboard",
+    addAria: "Add", addSocks: "Add SOCKS Manually", addNodeManual: "Add Node Manually", back: "← Back", clipboardImport: "Import from Clipboard",
     clipboardImporting: "Importing from clipboard…",
     clipboardUnsupported: "This build does not support clipboard import.",
     clipboardNoResult: "No importable node links found on the clipboard.",
@@ -503,13 +503,40 @@ async function saveSettings() {
 }
 
 /* ---------- 页面切换 ---------- */
-function gotoPage(page) {
+let currentPage = "dashboard";
+const pageHistory = [];
+function gotoPage(page, isBack) {
+  if (!isBack && page !== currentPage) pageHistory.push(currentPage);
+  currentPage = page;
   document.querySelectorAll(".navItem").forEach((b) =>
     b.classList.toggle("active", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
   closeMenus();
 }
+function goBackPage() {
+  gotoPage(pageHistory.pop() || "dashboard", true);
+}
+// 各子页面标题前加返回按钮，回上一级（无历史回仪表盘）
+document.querySelectorAll(".page").forEach((p) => {
+  if (p.id === "page-dashboard") return;
+  const title = p.querySelector(".pageTitle");
+  if (!title) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "backBtn";
+  btn.dataset.i18n = "back";
+  btn.textContent = "← 返回";
+  btn.onclick = goBackPage;
+  const row = title.closest(".pageTitleRow");
+  if (row) row.insertBefore(btn, title);
+  else {
+    const wrap = document.createElement("div");
+    wrap.className = "pageTitleRow";
+    title.parentNode.insertBefore(wrap, title);
+    wrap.append(btn, title);
+  }
+});
 document.querySelectorAll(".navItem").forEach((btn) => {
   btn.onclick = () => gotoPage(btn.dataset.page);
 });
@@ -1233,21 +1260,41 @@ function renderGroups() {
     saveBtn.className = "primaryBtn";
     saveBtn.textContent = t("save");
     const editOptions = buildOptionsControls(g);
+    editForm.dataset.groupId = g.id;
     saveBtn.onclick = () => run(async () => {
-      if (!hasMethod("EditSubscription")) { setMessage(t("editSubUnsupported")); return; }
-      showResult(await App().EditSubscription(g.id, editName.value.trim(), editUrl.value.trim()));
-      if (hasMethod("SetGroupOptions")) {
-        const o = editOptions.read();
-        renderStatus(await App().SetGroupOptions(
-          g.id, o.autoUpdate, o.dnsPreResolve, o.server, o.dnsOverride));
+      if (!hasMethod("EditSubscription") || !hasMethod("SetGroupOptions")) {
+        setMessage(t("editSubUnsupported")); return;
       }
+      // 先读勾选再保存，避免保存途中刷新重渲染把勾选冲掉；
+      // 选项先落盘，再改名/地址，最后刷新并重开编辑回显验证。
+      const o = editOptions.read();
+      const name = editName.value.trim();
+      const url = editUrl.value.trim();
+      renderStatus(await App().SetGroupOptions(
+        g.id, o.autoUpdate, o.dnsPreResolve, o.server, o.dnsOverride));
+      showResult(await App().EditSubscription(g.id, name, url));
       await refresh();
+      const fresh = groups.find((x) => x.id === g.id);
+      const form = document.querySelector(
+        '.editForm[data-group-id="' + g.id + '"]');
+      if (form) form.hidden = false;
+      if (fresh) {
+        setMessage("已保存：DNS 预解析" + (fresh.dnsPreResolve ? "开" : "关") +
+          "（" + (fresh.dnsPreResolveServer || "cloudflare") + "），自动更新" +
+          (fresh.autoUpdate ? "开" : "关") + "，DNS 覆写" +
+          (fresh.dnsOverride ? "开" : "关"));
+      }
     });
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.textContent = t("cancel");
     cancelBtn.onclick = () => { editForm.hidden = true; };
-    editRow.append(editName, editUrl, saveBtn, cancelBtn);
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "backBtn";
+    backBtn.textContent = t("back");
+    backBtn.onclick = () => { editForm.hidden = true; };
+    editRow.append(backBtn, editName, editUrl, saveBtn, cancelBtn);
     editForm.append(editRow, editOptions.el);
     main.appendChild(editForm);
 
@@ -1318,6 +1365,7 @@ $("addSubBtn").onclick = () => run(async () => {
     showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
     return;
   }
+  $("addSubOverlay").hidden = true;
   openImportPreview(preview, () => { $("subName").value = ""; $("subUrl").value = ""; });
 });
 $("importBtn").onclick = () => run(async () => {
@@ -1325,6 +1373,7 @@ $("importBtn").onclick = () => run(async () => {
   if (!text) { setMessage(t("fillImport")); return; }
   showResult(await App().ImportText(text));
   $("importText").value = "";
+  $("importOverlay").hidden = true;
   await refresh();
 });
 
@@ -2346,6 +2395,12 @@ function closeImportPreview(cancelBackend) {
   }
 }
 $("importPreviewCancelBtn").onclick = () => closeImportPreview(true);
+$("importPreviewBackBtn").onclick = () => closeImportPreview(true);
+$("addSubBackBtn").onclick = () => { $("addSubOverlay").hidden = true; };
+$("importBackBtn").onclick = () => { $("importOverlay").hidden = true; };
+$("manualEditBack").onclick = () => { $("manualEditPanel").hidden = true; };
+$("nodeDetailBack").onclick = () => { $("nodeDetailPanel").hidden = true; };
+$("socksBackBtn").onclick = () => { $("socksOverlay").hidden = true; };
 $("importPreviewOverlay").addEventListener("click", (ev) => {
   if (ev.target === $("importPreviewOverlay")) closeImportPreview(true);
 });
@@ -2387,15 +2442,11 @@ async function importFromClipboard() {
 }
 function handleAddAction(action) {
   if (action === "sub") {
-    gotoPage("config");
-    $("subName").scrollIntoView({ behavior: "smooth", block: "center" });
-    $("subName").focus();
+    $("addSubOverlay").hidden = false;
+    $("subUrl").focus();
   } else if (action === "import") {
-    gotoPage("config");
-    $("importText").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("importOverlay").hidden = false;
     $("importText").focus();
-  } else if (action === "socks") {
-    openSocksDialog();
   } else if (action === "create") {
     gotoPage("nodes");
     openCreateNode();

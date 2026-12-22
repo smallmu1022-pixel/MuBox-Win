@@ -1039,3 +1039,6 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 
 .groupCapsuleGear { flex: 0 0 auto; font-size: 13px; opacity: .75; padding: 0 2px; border-radius: 50%; }
 .groupCapsuleGear:hover { opacity: 1; }
+
+.backBtn { flex: 0 0 auto; }
+.pageTitleRow { align-items: center; gap: 12px; }
