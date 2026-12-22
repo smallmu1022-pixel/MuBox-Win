@@ -894,6 +894,18 @@ function renderNodes() {
     cnt.className = "groupCapsuleCount";
     cnt.textContent = String(byGroup.get(name).length);
     cap.append(dot, label, cnt);
+    // 订阅分组胶囊齿轮：直接打开订阅选项弹窗（DNS 预解析/服务器/
+    // 自动更新/DNS 覆写），订阅节点本身只读不编辑（Liu）。
+    const grp = groups.find((g) => g.name === name);
+    if (grp && grp.id && grp.id !== "manual") {
+      const gear = document.createElement("span");
+      gear.className = "groupCapsuleGear";
+      gear.textContent = "⚙";
+      gear.title = t("subOptions");
+      gear.onclick = (ev) => { ev.stopPropagation(); openGroupOptions(grp); };
+      cap.appendChild(gear);
+      cap.oncontextmenu = (ev) => { ev.preventDefault(); openGroupOptions(grp); };
+    }
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
     capsuleBar.appendChild(cap);
   }

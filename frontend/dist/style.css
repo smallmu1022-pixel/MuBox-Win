@@ -1036,3 +1036,6 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
   #page-dashboard .catWrap { padding: 4px 0 2px; }
   #page-dashboard .bottomCellSub { display: none; }
 }
+
+.groupCapsuleGear { flex: 0 0 auto; font-size: 13px; opacity: .75; padding: 0 2px; border-radius: 50%; }
+.groupCapsuleGear:hover { opacity: 1; }
