@@ -69,7 +69,7 @@ jobs:
           } else {
             makensis /VERSION
           }
-      - name: Build MuBox-Setup.exe (NSIS installer)
+      - name: Build MuBox-Slim-Setup.exe (NSIS installer)
         shell: pwsh
         run: |
           $wails = Get-Content wails.json -Raw | ConvertFrom-Json
@@ -78,10 +78,10 @@ jobs:
           $parts = @($version -split '\.')
           while ($parts.Count -lt 4) { $parts += '0' }
           $version4 = ($parts[0..3] -join '.')
-          Write-Host "Building MuBox-Setup.exe version $version ($version4)"
-          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
+          Write-Host "Building MuBox-Slim-Setup.exe version $version ($version4)"
+          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
-          Get-Item build\bin\MuBox.exe, build\bin\MuBox-Setup.exe | Select-Object Name, Length
+          Get-Item build\bin\MuBox.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: MuBox-windows-amd64
@@ -89,6 +89,6 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: MuBox-Setup
-          path: build/bin/MuBox-Setup.exe
+          name: MuBox-Slim-Setup
+          path: build/bin/MuBox-Slim-Setup.exe
           if-no-files-found: error
