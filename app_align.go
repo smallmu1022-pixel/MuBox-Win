@@ -153,3 +153,60 @@ func customRulesForConfig(in []settings.CustomRule) []configgen.CustomRule {
 	}
 	return out
 }
+
+// SetGroupDNSPreResolve toggles per-subscription DNS pre-resolution
+// (Android ProfileImportDialogs toggle, default on).
+func (a *App) SetGroupDNSPreResolve(id string, enabled bool) Status {
+	a.mu.Lock()
+	for i := range a.groups {
+		if a.groups[i].ID == id {
+			v := enabled
+			a.groups[i].DNSPreResolve = &v
+			a.saveNodesLocked()
+			name := a.groups[i].Name
+			msg := "订阅「" + name + "」已关闭 DNS 预解析"
+			if enabled {
+				msg = "订阅「" + name + "」已开启 DNS 预解析，正在后台预解析节点域名"
+			}
+			st := a.statusLocked(msg)
+			a.mu.Unlock()
+			if enabled {
+				go a.preResolveGroup(id)
+			}
+			return st
+		}
+	}
+	st := a.statusLocked("订阅分组不存在")
+	a.mu.Unlock()
+	return st
+}
+
+// preResolveGroup pre-resolves every node domain in one group into
+// the frontcache (best-effort background, never blocks import), and
+// logs the hit count so the running log can prove it ran.
+func (a *App) preResolveGroup(id string) {
+	a.mu.Lock()
+	var hosts []string
+	name := ""
+	enabled := false
+	for _, g := range a.groups {
+		if g.ID == id {
+			name, enabled = g.Name, g.PreResolveEnabled()
+		}
+	}
+	if enabled {
+		for _, n := range a.nodes {
+			if n.GroupID == id {
+				hosts = append(hosts, n.Server)
+			}
+		}
+	}
+	a.mu.Unlock()
+	if !enabled || len(hosts) == 0 {
+		return
+	}
+	ok, total := a.fronts.PreResolve(hosts)
+	a.mu.Lock()
+	a.logLocked(fmt.Sprintf("dns_preresolve group=%s ok=%d/%d", name, ok, total))
+	a.mu.Unlock()
+}

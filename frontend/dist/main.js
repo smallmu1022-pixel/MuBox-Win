@@ -1183,6 +1183,11 @@ function renderGroups() {
         await refresh();
       });
       addMenuItem(t("menuEdit"), async () => { editForm.hidden = false; editName.focus(); });
+      addMenuItem(g.dnsPreResolve === false ? "开启 DNS 预解析" : "关闭 DNS 预解析", async () => {
+        if (!hasMethod("SetGroupDNSPreResolve")) { setMessage("当前版本不支持 DNS 预解析开关"); return; }
+        renderStatus(await App().SetGroupDNSPreResolve(g.id, g.dnsPreResolve === false));
+        await refresh();
+      });
       addMenuItem(g.autoUpdate ? "关闭自动更新" : "开启自动更新（每24小时）", async () => {
         if (!hasMethod("SetGroupAutoUpdate")) { setMessage("当前版本不支持订阅自动更新"); return; }
         renderStatus(await App().SetGroupAutoUpdate(g.id, !g.autoUpdate, g.updateIntervalMin || 1440));

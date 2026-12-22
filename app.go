@@ -325,9 +325,11 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 			serverIP[f.Name] = ip
 		}
 	}
+	hitExit := a.fronts.Cached(exit.Server)
 	if ip, _, err := a.fronts.Resolve(exit.Server); err == nil {
 		serverIP[exit.Name] = ip
 	}
+	a.logLocked(fmt.Sprintf("dns_preresolve connect exit=%s cache_hit=%v fronts=%d", exit.Name, hitExit, len(fronts)))
 	logLevel := "warn"
 	if a.settings.RunningLog {
 		logLevel = "info"

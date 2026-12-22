@@ -40,6 +40,7 @@ type GroupView struct {
 	ExpireText        string `json:"expireText"`
 	AutoUpdate        bool   `json:"autoUpdate"`
 	UpdateIntervalMin int    `json:"updateIntervalMin"`
+	DNSPreResolve     bool   `json:"dnsPreResolve"`
 }
 
 func (a *App) ensureManualLocked() {
@@ -101,7 +102,7 @@ func (a *App) ListGroups() []GroupView {
 			ID: g.ID, Name: g.Name, Kind: g.Kind, URL: g.URL,
 			Enabled: g.Enabled, NodeCount: count, UpdatedAt: g.UpdatedAt,
 			TrafficText: g.TrafficText(), ExpireText: g.ExpireText(),
-			AutoUpdate: g.AutoUpdate, UpdateIntervalMin: g.UpdateIntervalMin,
+			AutoUpdate: g.AutoUpdate, UpdateIntervalMin: g.UpdateIntervalMin, DNSPreResolve: g.PreResolveEnabled(),
 		})
 	}
 	return out
@@ -185,6 +186,7 @@ func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 	}
 	msg := a.replaceGroupNodesLocked(g, fetched)
 	a.saveNodesLocked()
+	go a.preResolveGroup(g.ID) // DNS 预解析：后台 best-effort，不阻塞导入
 	verb := "订阅「" + g.Name + "」已更新"
 	if created {
 		verb = "订阅「" + g.Name + "」已添加"
@@ -218,6 +220,7 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 		if a.groups[i].ID == id {
 			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
 			a.saveNodesLocked()
+			go a.preResolveGroup(id) // DNS 预解析 after subscription update
 			m := "订阅「" + a.groups[i].Name + "」已更新"
 			if msg != "" {
 				m += "；" + msg

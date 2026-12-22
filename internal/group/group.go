@@ -45,6 +45,14 @@ type Group struct {
 	// AutoUpdate: background refresh when due (Android parity).
 	AutoUpdate        bool `json:"autoUpdate"`
 	UpdateIntervalMin int  `json:"updateIntervalMin"` // >=15, default 1440
+	// DNSPreResolve mirrors Android per-profile dnsPreResolve
+	// (default on; nil = on for groups saved before this field).
+	DNSPreResolve *bool `json:"dnsPreResolve,omitempty"`
+}
+
+// PreResolveEnabled reports the effective DNS pre-resolve toggle.
+func (g Group) PreResolveEnabled() bool {
+	return g.DNSPreResolve == nil || *g.DNSPreResolve
 }
 
 // ManualGroup returns the built-in group holding hand-imported nodes.

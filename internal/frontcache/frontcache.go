@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -139,4 +140,51 @@ func (c *Cache) Warmup(hosts []string) int {
 		}
 	}
 	return done
+}
+
+// Cached reports whether host has a fresh (inside-TTL) cached IP —
+// the discriminating signal that pre-resolution actually hit.
+func (c *Cache) Cached(host string) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[host]
+	return ok && len(e.ips) > 0 && c.now().Sub(e.at) < TTL
+}
+
+// PreResolve resolves many hosts ahead of time (DNS 预解析， Android
+// per-profile parity): deduplicated, IP literals skipped, bounded
+// concurrency, best-effort. Returns (succeeded, attempted domains).
+func (c *Cache) PreResolve(hosts []string) (int, int) {
+	seen := map[string]bool{}
+	var domains []string
+	for _, h := range hosts {
+		h = strings.TrimSpace(h)
+		if h == "" || seen[h] || net.ParseIP(h) != nil {
+			continue
+		}
+		seen[h] = true
+		domains = append(domains, h)
+	}
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for _, h := range domains {
+		wg.Add(1)
+		go func(host string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if _, _, err := c.Resolve(host); err == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}(h)
+	}
+	wg.Wait()
+	return ok, len(domains)
 }

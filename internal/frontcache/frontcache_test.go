@@ -68,3 +68,18 @@ func TestDNSQueryRoundTripParse(t *testing.T) {
 		t.Fatalf("parse: %v %v", ips, err)
 	}
 }
+
+func TestPreResolveAndCached(t *testing.T) {
+	calls := 0
+	c := NewWithLookups(time.Now, func(ctx context.Context, host string) ([]net.IP, error) {
+		calls++
+		return []net.IP{net.ParseIP("203.0.113.9")}, nil
+	})
+	ok, total := c.PreResolve([]string{"a.example.com", "b.example.com", "a.example.com", "198.51.100.1", ""})
+	if ok != 2 || total != 2 {
+		t.Fatalf("ok=%d total=%d", ok, total)
+	}
+	if !c.Cached("a.example.com") || c.Cached("nope.example.com") {
+		t.Fatal("Cached must hit pre-resolved and miss unknown")
+	}
+}
