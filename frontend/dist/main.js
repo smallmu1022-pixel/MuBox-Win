@@ -116,7 +116,7 @@ const I18N = {
     processSearchPh: "搜索进程", filterAria: "筛选", filterAll: "全部", filterPinned: "指定节点",
     excludeSystemOn: "排除系统进程：开", excludeSystemOff: "排除系统进程：关",
     addProcess: "添加进程", processNamePh: "进程名，如 chrome.exe",
-    refreshProcesses: "刷新进程列表", setDirect: "设为直连", exitNodeAria: "指定出口节点",
+    refreshProcesses: "刷新进程列表", autoDomestic: "自动判定国内直连", setDirect: "设为直连", exitNodeAria: "指定出口节点",
     setPinned: "指定出口",
     proxyDefaultHint: "未设置规则的进程默认走代理（代理 = 无规则，不在此列出）。",
     noProcessRulesFiltered: "没有符合筛选的进程规则。",
@@ -283,7 +283,7 @@ const I18N = {
     processSearchPh: "Search processes", filterAria: "Filter", filterAll: "All", filterPinned: "Pinned",
     excludeSystemOn: "Exclude System Processes: On", excludeSystemOff: "Exclude System Processes: Off",
     addProcess: "Add Process", processNamePh: "Process name, e.g. chrome.exe",
-    refreshProcesses: "Refresh Process List", setDirect: "Set Direct", exitNodeAria: "Pinned exit node",
+    refreshProcesses: "Refresh Process List", autoDomestic: "Auto Direct (Domestic)", setDirect: "Set Direct", exitNodeAria: "Pinned exit node",
     setPinned: "Pin Exit",
     proxyDefaultHint: "Processes without a rule use the proxy by default (proxy = no rule, not listed here).",
     noProcessRulesFiltered: "No process rules match the filter.",
@@ -457,6 +457,7 @@ function normalizeSettings(s) {
   s.mode = s.mode === "smart" ? "smart" : "global";
   if (!Array.isArray(s.chainFronts)) s.chainFronts = [];
   if (!Array.isArray(s.directProcesses)) s.directProcesses = [];
+  if (!Array.isArray(s.manualProcesses)) s.manualProcesses = [];
   if (!Array.isArray(s.processExits)) s.processExits = [];
   s.blockQuic = bool(s.blockQuic, true);
   s.runningLog = bool(s.runningLog, false);
@@ -1582,6 +1583,7 @@ async function setProcessRule(process, kind, nodeName) {
   settings.processExits = settings.processExits.filter((x) => x.process !== process);
   if (kind === "direct") settings.directProcesses.push(process);
   if (kind === "pinned") settings.processExits.push({ process: process, nodeName: nodeName });
+  if (!settings.manualProcesses.includes(process)) settings.manualProcesses.push(process);
   // kind === "proxy"：移除规则即默认代理
   await saveSettings();
   renderProcessRules();
@@ -1659,6 +1661,12 @@ document.querySelectorAll(".filterBtn").forEach((btn) => {
   };
 });
 
+$("autoDomesticBtn").onclick = () => run(async () => {
+  const st = await App().AutoSelectDomesticProcesses();
+  settings = normalizeSettings(await App().GetSettings());
+  renderProcessRules();
+  if (st && st.message) setMessage(st.message);
+});
 $("refreshProcesses").onclick = () => run(async () => {
   const names = await App().ListProcesses();
   const dl = $("processList");
@@ -2598,6 +2606,10 @@ async function refresh() {
   nodes = (await App().ListNodes()) || [];
   groups = hasMethod("ListGroups") ? ((await App().ListGroups()) || []) : [];
   settings = normalizeSettings(await App().GetSettings());
+  if (!settings.autoDirectDone && hasMethod("AutoSelectDomesticProcesses")) {
+    await App().AutoSelectDomesticProcesses().catch(() => null);
+    settings = normalizeSettings(await App().GetSettings());
+  }
   syncSettingsUI();
   await loadRuleSets(false);
   renderStatus(await App().GetStatus().catch(() => status || {}));

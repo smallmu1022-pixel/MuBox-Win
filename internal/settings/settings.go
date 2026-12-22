@@ -55,6 +55,9 @@ type Settings struct {
 	// the chain (Liu: 更换节点后无法启动). Empty = legacy, apply.
 	ChainExit       string          `json:"chainExit"`
 	DirectProcesses []string        `json:"directProcesses"`
+	// ManualProcesses: user-changed process rules; auto判定 never overwrites.
+	ManualProcesses []string `json:"manualProcesses"`
+	AutoDirectDone  bool     `json:"autoDirectDone"`
 	ProcessExits    []ProcessExit   `json:"processExits"`
 	BlockQUIC       bool            `json:"blockQuic"`
 	RuleSets        map[string]bool `json:"ruleSets"`
@@ -237,6 +240,7 @@ func (s *Settings) Normalize() {
 	}
 	s.CustomRules = rules
 	s.DirectProcesses = normalizeProcesses(s.DirectProcesses)
+	s.ManualProcesses = normalizeProcesses(s.ManualProcesses)
 	seen := map[string]bool{}
 	exits := s.ProcessExits[:0]
 	for _, e := range s.ProcessExits {

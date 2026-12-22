@@ -304,6 +304,17 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	return a.statusLocked("")
 }
 
+// AutoSelectDomesticProcesses auto-checks domestic running processes
+// as direct (smart mode); manual choices are never overwritten.
+func (a *App) AutoSelectDomesticProcesses() Status {
+	names, _ := processlist.List()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	added := a.settings.ApplyAutoDirect(names)
+	a.saveSettingsLocked()
+	return a.statusLocked(fmt.Sprintf("已自动勾选 %d 个国内进程直连", added))
+}
+
 // ListProcesses returns running process names for the smart-mode picker.
 func (a *App) ListProcesses() []string {
 	names, err := processlist.List()
