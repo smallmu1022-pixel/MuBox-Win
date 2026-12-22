@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"mubox-win/internal/appinfo"
 )
 
 // Defaults for Download.
@@ -68,7 +70,7 @@ func Download(rawURL, destPath string, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("规则集下载失败: %w", err)
 	}
-	req.Header.Set("User-Agent", "MuBox-Win")
+	req.Header.Set("User-Agent", appinfo.UserAgent())
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

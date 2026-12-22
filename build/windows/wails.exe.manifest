@@ -9,6 +9,7 @@
   launch instead of MuBox starting unelevated and failing to connect.
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <description>MuBox for Windows - sing-box proxy client (GPL-3.0)</description>
   <assemblyIdentity type="win32" name="com.mubox.MuBox" version="0.2.0.0" processorArchitecture="*"/>
   <dependency>
     <dependentAssembly>

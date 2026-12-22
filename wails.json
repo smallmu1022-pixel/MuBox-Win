@@ -6,15 +6,16 @@
   "frontend:dev:watcher": "",
   "frontend:dev:serverUrl": "auto",
   "author": {
-    "name": "smallmu1022-pixel"
+    "name": "MuBox"
   },
   "info": {
-    "companyName": "smallmu1022-pixel",
+    "companyName": "MuBox",
     "productName": "MuBox",
     "productVersion": "0.2.0",
-    "comments": "MuBox for Windows (Go + Wails, acrylic glass)",
+    "comments": "MuBox for Windows - sing-box proxy client (six protocols, TUN global/smart routing, chain proxy)",
     "windows": {
       "executionLevel": "requireAdministrator"
-    }
+    },
+    "copyright": "Copyright (c) 2026 MuBox. Licensed under GPL-3.0."
   }
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"mubox-win/internal/appinfo"
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
 	"mubox-win/internal/delay"
@@ -125,7 +126,7 @@ type fetchedSub struct {
 func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 	// Panels key traffic/expiry headers and node format off the UA.
 	body, header, err := diag.FetchSubscriptionBody(rawURL,
-		time.Duration(timeoutSec)*time.Second, "MuBox-Win/0.2")
+		time.Duration(timeoutSec)*time.Second, appinfo.UserAgent())
 	if err != nil {
 		return nil, err
 	}

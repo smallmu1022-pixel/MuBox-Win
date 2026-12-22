@@ -38,4 +38,27 @@ AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
 工作流后，在 Actions 产物中下载 `MuBox.exe`。
 
 - 界面按安卓 MuBox 排版：侧边栏对应抽屉（仪表盘/节点列表/配置管理/网络/工具/设置组/关于应用），主界面猫按钮居中、链式小字行在猫下方；点窗口 X 最小化到托盘不断连，托盘退出才真退出
-- CI 产出 NSIS 安装程序 MuBox-Setup.exe（主包，装到 Program Files\MuBox，桌面/开始菜单快捷方式+卸载入口，管理员权限）与便携 MuBox.exe（附带）
+- CI 产出 NSIS 安装程序 MuBox-Slim-Setup.exe（主包，装到 Program Files\MuBox，桌面/开始菜单快捷方式+卸载入口，管理员权限）与便携 MuBox.exe（附带）
+
+## 代码签名（自签名）
+
+预览版使用自签名代码签名证书（CN=MuBox，10 年期）签名 MuBox.exe 与
+安装包，每个版本同一签名、发布者显示 MuBox。CI 从仓库 Secrets
+`MUBOX_SIGN_PFX_BASE64` / `MUBOX_SIGN_PASSWORD` 读取证书签名并带时间戳；
+未配置 Secrets 时产物为未签名，CI 日志会明确警告。自签名不受 Windows
+信任链认可，安装时 SmartScreen 仍会提示未知发布者，点「仍要运行」即可。
+证书 PFX 与密码由维护者本人保存，不进仓库。workflow 签名步骤见
+`workflow-signing-patch.md`。
+
+## 版本与包名元数据
+
+单一版本来源：`wails.json` 的 `info.productVersion`（当前预览版
+0.2.0）。CI 构建时把该版本注入程序（`-ldflags -X
+mubox-win/internal/appinfo.Version=<version>`），Wails 把
+`wails.json info`（产品名 MuBox、公司 MuBox、描述、版权
+GPL-3.0、版本）写进 MuBox.exe 的 Windows 文件属性，NSIS 安装器
+（MuBox-Slim-Setup.exe，名称/标题/BrandingText/VI 版本键/卸载注册表
+DisplayName+DisplayVersion+Publisher）同样从该版本生成；关于页
+版本由后端 `GetAppInfo` 运行时返回，不写死。`internal/appinfo`
+单测锁定 wails.json / installer.nsi / manifest / 关于页一致，
+改版本漏改一处 CI 直接失败。

@@ -64,3 +64,31 @@ verification. Phase 1+2 ship as one combined preview.
 ## 对齐安卓功能轮（2026-12-23）
 已补：节点编辑全字段（服务器配置式）+订阅只读详情、订阅自动更新、自定义规则、拦截进程、sing-box JSON/Clash YAML 导入、文件导入节点/备份、备份导出文件、手动创建六协议、接管模式（TUN/纯代理/系统代理）、开机自启、启动最小化、单实例、DNS 查询超时、DNS 查询诊断、运行配置查看（打码）、日志导出、定位当前节点、语言跟随系统、默认值对齐（测速并发5/订阅超时30s）。
 仍缺（后续轮）：规则集中心/自定义规则集、二维码图片解码、自定义组合配置、出口自动故障切换、节点高级字段（证书/ECH/Multiplex 等）、流量明细分布。连接信息页/流量页/Ping 为此前刘确认删除的重复项，未恢复。
+
+## 自签名（2026-12-23 Liu 确认）
+- 自签名代码签名证书 CN=MuBox、RSA-4096、10 年（2026-12-22 至
+  2036-12-19），SHA-256 指纹 92:75:E6:EF:4E:41:9C:7B:FB:83:33:19:3B:
+  23:0F:C7:B4:47:5C:76:47:36:7C:E7:87:0E:7C:40:8A:47:E6:A9。PFX+密码
+  交 Liu 保存，不进仓库/记忆。
+- CI 签名步骤（signtool 签 MuBox.exe + MuBox-Slim-Setup.exe、DigiCert
+  时间戳、按签名者指纹验证、无 secret 警告跳过不假称已签）写在
+  workflow-signing-patch.md，待浏览器提交 workflow + Liu 在
+  Settings>Secrets 添加 MUBOX_SIGN_PFX_BASE64 / MUBOX_SIGN_PASSWORD
+  后才真正生效；在此之前产物仍未签名。SmartScreen 提示不会消失。
+
+## 版本/包名元数据（2026-12-23 Liu 要求全加上）
+- 单一来源 wails.json info.productVersion=0.2.0；internal/appinfo
+  持有产品名 MuBox/公司 MuBox/描述/版权 GPL-3.0/内核版本，Version
+  为 var 供 CI -ldflags -X 注入。关于页 GetAppInfo 运行时显示
+  产品/版本 v0.2.0/公司/许可证/内核，不写死。订阅/规则集/更新
+  UA 统一 MuBox-Win/<version>。
+- wails.json info 补 copyright，companyName/author 改 MuBox（与
+  自签名 CN=MuBox 一致）；exe 文件属性由 Wails 按 info 生成。
+- installer.nsi：PRODUCT_PUBLISHER=MuBox，VI 键补 LegalCopyright/
+  OriginalFilename=MuBox-Slim-Setup.exe/InternalName/Comments，
+  卸载 DisplayName 带版本、Publisher=MuBox，注册表补
+  ProductName/Publisher。manifest 补 description。
+- appinfo 单测跨文件一致性锁定。CI 注入+产物属性验证步骤写在
+  workflow-signing-patch.md「版本注入与元数据验证」，待浏览器随
+  签名步骤一并提交 workflow 后生效；在此之前程序内版本为默认值
+  0.2.0，与 wails.json 一致，不假称已注入。

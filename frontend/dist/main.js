@@ -140,7 +140,7 @@ const I18N = {
     importBackup: "导入备份", importBackupHint: "粘贴备份内容恢复节点与订阅。",
     backupTextPh: "恢复备份时把备份内容粘贴到这里",
     backupExported: "备份已导出（仅节点与订阅）", fillBackup: "请先粘贴备份内容。",
-    appVersion: "应用版本", kernelVersion: "内核版本",
+    appProduct: "产品", appVersion: "应用版本", appCompany: "公司", appLicense: "许可证", kernelVersion: "内核版本",
     aboutDescLabel: "说明", aboutDesc: "基于 Sing-box 内核构建", aboutAddrLabel: "地址",
     checkUpdate: "检查更新", checkingUpdate: "检查中…",
     autoCheckUpdate: "自动检查更新", autoCheckUpdateSub: "启动时自动检查新版本，有更新时提示",
@@ -309,7 +309,7 @@ const I18N = {
     backupTextPh: "Paste backup content here to restore",
     backupExported: "Backup exported (nodes and subscriptions only)",
     fillBackup: "Paste backup content first.",
-    appVersion: "App Version", kernelVersion: "Core Version",
+    appProduct: "Product", appVersion: "App Version", appCompany: "Company", appLicense: "License", kernelVersion: "Core Version",
     aboutDescLabel: "About", aboutDesc: "Built on the Sing-box core", aboutAddrLabel: "Address",
     checkUpdate: "Check for Updates", checkingUpdate: "Checking…",
     autoCheckUpdate: "Auto-check for Updates",
@@ -2489,7 +2489,20 @@ $("updateAllRuleSetsBtn").onclick = (ev) =>
   updateRuleSets("UpdateAllRuleSets", () => App().UpdateAllRuleSets(), ev.currentTarget, "ruleSetsUpdatedAll");
 
 /* ---------- 刷新 / 轮询 ---------- */
+async function loadAppInfo() {
+  if (!hasMethod("GetAppInfo")) return;
+  const info = await App().GetAppInfo();
+  if (!info) return;
+  const set = (id, v) => { const el = $(id); if (el && v) el.textContent = v; };
+  set("aboutProduct", pick(info, "productName", "ProductName"));
+  const v = pick(info, "version", "Version");
+  set("aboutVersion", v ? "v" + v : "");
+  set("aboutCompany", pick(info, "companyName", "CompanyName"));
+  set("aboutLicense", pick(info, "license", "License"));
+  set("aboutKernel", pick(info, "kernelVersion", "KernelVersion"));
+}
 async function refresh() {
+  await loadAppInfo();
   nodes = (await App().ListNodes()) || [];
   groups = hasMethod("ListGroups") ? ((await App().ListGroups()) || []) : [];
   settings = normalizeSettings(await App().GetSettings());

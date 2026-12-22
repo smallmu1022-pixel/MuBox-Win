@@ -14,14 +14,16 @@ import (
 	"sync"
 	"time"
 
+	"mubox-win/internal/appinfo"
 	"mubox-win/internal/diag"
 	"mubox-win/internal/processlist"
 	"mubox-win/internal/settings"
 )
 
-// appVersion mirrors wails.json productVersion (0.2.0). Keep the
-// two in sync on release.
-const appVersion = "0.2.0"
+// GetAppInfo returns the product metadata (name/company/version/
+// licence) for the About page. Single source: internal/appinfo,
+// version injected by CI from wails.json productVersion.
+func (a *App) GetAppInfo() appinfo.Info { return appinfo.Get() }
 
 const updateAPIURL = "https://api.github.com/repos/smallmu1022-pixel/MuBox-Win/releases/latest"
 
@@ -75,7 +77,7 @@ func (a *App) subTimeoutSec() int {
 // 404 (no formal release yet) is reported as such; failures are
 // reported verbatim, never as "already latest".
 func (a *App) CheckUpdate() diag.UpdateResult {
-	return diag.CheckUpdate(nil, updateAPIURL, appVersion)
+	return diag.CheckUpdate(nil, updateAPIURL, appinfo.Version)
 }
 
 // RouteTest deduces where target (domain/IP) from process would go

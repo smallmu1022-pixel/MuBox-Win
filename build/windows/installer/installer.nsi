@@ -48,7 +48,7 @@ SetCompressor /SOLID lzma
 !endif
 
 !define PRODUCT_NAME "MuBox"
-!define PRODUCT_PUBLISHER "smallmu1022-pixel"
+!define PRODUCT_PUBLISHER "MuBox"
 !define PRODUCT_EXE "MuBox.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MuBox"
 
@@ -69,9 +69,13 @@ VIProductVersion "${PRODUCT_VERSION4}"
 VIFileVersion "${PRODUCT_VERSION4}"
 VIAddVersionKey "ProductName" "MuBox"
 VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
-VIAddVersionKey "FileDescription" "MuBox 安装程序"
+VIAddVersionKey "FileDescription" "MuBox ${PRODUCT_VERSION} 安装程序"
 VIAddVersionKey "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 MuBox. Licensed under GPL-3.0."
+VIAddVersionKey "OriginalFilename" "MuBox-Slim-Setup.exe"
+VIAddVersionKey "InternalName" "MuBox-Slim-Setup"
+VIAddVersionKey "Comments" "MuBox for Windows - sing-box proxy client (six protocols, TUN global/smart routing, chain proxy)"
 
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -144,7 +148,9 @@ Section "MuBox" SecMain
   ; location, and register the uninstall entry (设置 / 控制面板).
   WriteRegStr HKLM "Software\MuBox" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\MuBox" "Version" "${PRODUCT_VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "MuBox"
+  WriteRegStr HKLM "Software\MuBox" "ProductName" "MuBox"
+  WriteRegStr HKLM "Software\MuBox" "Publisher" "${PRODUCT_PUBLISHER}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "MuBox ${PRODUCT_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${PRODUCT_EXE}"
