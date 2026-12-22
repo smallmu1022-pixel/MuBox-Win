@@ -135,3 +135,59 @@ func TestGenerateDelayTestErrors(t *testing.T) {
 		t.Fatalf("XHTTP node must be rejected, got err=%v", err)
 	}
 }
+
+func TestGenerateDelayTestChainFronts(t *testing.T) {
+	nodes := delayTestNodes(t) // UK, TJ, SK(socks exit)
+	exit := nodes[2]
+	// Multi-front: fronts + urltest precede exit, exit detours via group.
+	raw, tags, err := GenerateDelayTestWithChain([]*node.Node{exit}, 19090, "",
+		map[string][]*node.Node{exit.Name: {nodes[0], nodes[1]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(tags) != "[test-0]" {
+		t.Fatalf("tags=%v", tags)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	obs := cfg["outbounds"].([]any)
+	var order []string
+	byTag := map[string]map[string]any{}
+	for _, o := range obs {
+		m := o.(map[string]any)
+		order = append(order, m["tag"].(string))
+		byTag[m["tag"].(string)] = m
+	}
+	want := "[test-0-front-0 test-0-front-1 test-0-front test-0 select direct]"
+	if fmt.Sprint(order) != want {
+		t.Fatalf("order=%v want %v", order, want)
+	}
+	if byTag["test-0"]["detour"] != "test-0-front" {
+		t.Fatalf("exit detour=%v", byTag["test-0"]["detour"])
+	}
+	if byTag["test-0-front"]["type"] != "urltest" {
+		t.Fatal("front group not urltest")
+	}
+	// Single front: direct detour, no urltest.
+	raw, _, err = GenerateDelayTestWithChain([]*node.Node{exit}, 19090, "",
+		map[string][]*node.Node{exit.Name: {nodes[0]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"urltest"`) {
+		t.Fatal("single front must not urltest")
+	}
+	if !strings.Contains(string(raw), `"detour": "test-0-front-0"`) {
+		t.Fatal("single front detour missing")
+	}
+	// No fronts: unchanged direct outbound, no detour.
+	raw, _, err = GenerateDelayTest([]*node.Node{exit}, 19090)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"detour": "test-`) {
+		t.Fatal("no-front exit must not detour")
+	}
+}

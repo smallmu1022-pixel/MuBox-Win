@@ -528,6 +528,16 @@ func GenerateDelayTest(nodes []*node.Node, clashPort int) ([]byte, []string, err
 // invalid URL fails here explicitly instead of timing out every
 // node. Empty means DefaultDelayTestURL.
 func GenerateDelayTestWithURL(nodes []*node.Node, clashPort int, testURL string) ([]byte, []string, error) {
+	return GenerateDelayTestWithChain(nodes, clashPort, testURL, nil)
+}
+
+// GenerateDelayTestWithChain additionally detours chain-exit nodes
+// through their checked fronts (keyed by exit node name), so the
+// measured delay is the real chained delay, not a direct dial to
+// the exit (Liu: SOCKS exit showed 1257ms direct while the chain
+// itself was fast). Fronts precede the exit outbound (topological
+// order); single front detours directly, multiple via urltest.
+func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node) ([]byte, []string, error) {
 	if u := strings.TrimSpace(testURL); u != "" {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" ||
@@ -552,7 +562,33 @@ func GenerateDelayTestWithURL(nodes []*node.Node, clashPort int, testURL string)
 		}
 		tag := fmt.Sprintf("test-%d", i)
 		tags = append(tags, tag)
-		outbounds = append(outbounds, n.Outbound(tag))
+		out := n.Outbound(tag)
+		if fronts := chainFronts[n.Name]; len(fronts) > 0 {
+			var frontTags []string
+			for j, f := range fronts {
+				if f == nil || f == n {
+					return nil, nil, fmt.Errorf("链式前置无效: %s", n.Name)
+				}
+				if f.Transport == "xhttp" || f.Transport == "splithttp" {
+					return nil, nil, fmt.Errorf("Win 版不支持 XHTTP 前置: %s", f.Name)
+				}
+				ftag := fmt.Sprintf("test-%d-front-%d", i, j)
+				frontTags = append(frontTags, ftag)
+				outbounds = append(outbounds, f.Outbound(ftag))
+			}
+			if len(frontTags) == 1 {
+				out["detour"] = frontTags[0]
+			} else {
+				gtag := fmt.Sprintf("test-%d-front", i)
+				outbounds = append(outbounds, map[string]any{
+					"type": "urltest", "tag": gtag, "outbounds": frontTags,
+					"url": delayTestURL(testURL), "interval": "5m", "tolerance": 50,
+					"interrupt_exist_connections": false,
+				})
+				out["detour"] = gtag
+			}
+		}
+		outbounds = append(outbounds, out)
 	}
 	outbounds = append(outbounds, map[string]any{
 		"type":      "selector",

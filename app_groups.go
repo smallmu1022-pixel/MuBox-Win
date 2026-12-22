@@ -731,8 +731,23 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	}
 	a.mu.Lock()
 	delayTestURL := a.settings.DelayTestURL
+	// Chain exit in the test set measures through its checked
+	// fronts (real chained delay), never a direct dial to the exit.
+	var chainFronts map[string][]*node.Node
+	for _, n := range nodes {
+		if a.settings.ChainExit != "" && n.Name == a.settings.ChainExit {
+			fronts, ferr := a.settings.ResolveFronts(a.nodes, n)
+			if ferr != nil {
+				a.mu.Unlock()
+				return failAll(ferr.Error())
+			}
+			if len(fronts) > 0 {
+				chainFronts = map[string][]*node.Node{n.Name: fronts}
+			}
+		}
+	}
 	a.mu.Unlock()
-	cfg, tags, err := configgen.GenerateDelayTestWithURL(nodes, delayClashPort, delayTestURL)
+	cfg, tags, err := configgen.GenerateDelayTestWithChain(nodes, delayClashPort, delayTestURL, chainFronts)
 	if err != nil {
 		return failAll(err.Error())
 	}
