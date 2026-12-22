@@ -55,6 +55,36 @@ jobs:
             throw "requireAdministrator not found in MuBox.exe - manifest was not embedded"
           }
           Write-Host "requireAdministrator manifest embedded in MuBox.exe"
+      - name: Sign MuBox.exe (self-signed, if secrets present)
+        shell: pwsh
+        env:
+          MUBOX_SIGN_PFX_BASE64: ${{ secrets.MUBOX_SIGN_PFX_BASE64 }}
+          MUBOX_SIGN_PASSWORD: ${{ secrets.MUBOX_SIGN_PASSWORD }}
+        run: |
+          if (-not $env:MUBOX_SIGN_PFX_BASE64 -or -not $env:MUBOX_SIGN_PASSWORD) {
+            Write-Host "::warning::UNSIGNED: signing secrets not present, MuBox.exe will not be signed"
+            "MUBOX_SIGNED=0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
+          $pfx = "$env:RUNNER_TEMP\mubox-signing.pfx"
+          [System.IO.File]::WriteAllBytes($pfx, [System.Convert]::FromBase64String($env:MUBOX_SIGN_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found under Windows Kits" }
+          Write-Host "Using signtool: $signtool"
+          & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox /tr http://timestamp.digicert.com /td SHA256 build\bin\MuBox.exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Timestamped signing failed (exit $LASTEXITCODE), retrying without timestamp"
+            & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox build\bin\MuBox.exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for MuBox.exe with exit code $LASTEXITCODE" }
+          }
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MUBOX_SIGN_PASSWORD)
+          $sig = Get-AuthenticodeSignature build\bin\MuBox.exe
+          if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+            throw "MuBox.exe signer thumbprint does not match signing PFX certificate"
+          }
+          Write-Host "MuBox.exe signed, thumbprint $($cert.Thumbprint)"
+          "MUBOX_SIGNED=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MUBOX_SIGNTOOL=$signtool" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Ensure NSIS (makensis)
         shell: pwsh
         run: |
@@ -82,6 +112,41 @@ jobs:
           makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
           Get-Item build\bin\MuBox.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
+      - name: Sign MuBox-Slim-Setup.exe (self-signed, if secrets present)
+        shell: pwsh
+        env:
+          MUBOX_SIGN_PFX_BASE64: ${{ secrets.MUBOX_SIGN_PFX_BASE64 }}
+          MUBOX_SIGN_PASSWORD: ${{ secrets.MUBOX_SIGN_PASSWORD }}
+        run: |
+          if ($env:MUBOX_SIGNED -ne "1") {
+            Write-Host "::warning::UNSIGNED: MuBox.exe was not signed, skipping installer signing"
+            exit 0
+          }
+          $pfx = "$env:RUNNER_TEMP\mubox-signing.pfx"
+          $signtool = $env:MUBOX_SIGNTOOL
+          if (-not $signtool -or -not (Test-Path $signtool)) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $signtool) { throw "signtool.exe not found under Windows Kits" }
+          Write-Host "Using signtool: $signtool"
+          & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox /tr http://timestamp.digicert.com /td SHA256 build\bin\MuBox-Slim-Setup.exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Timestamped signing failed (exit $LASTEXITCODE), retrying without timestamp"
+            & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox build\bin\MuBox-Slim-Setup.exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for MuBox-Slim-Setup.exe with exit code $LASTEXITCODE" }
+          }
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MUBOX_SIGN_PASSWORD)
+          $sig = Get-AuthenticodeSignature build\bin\MuBox-Slim-Setup.exe
+          if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+            throw "MuBox-Slim-Setup.exe signer thumbprint does not match signing PFX certificate"
+          }
+          Write-Host "MuBox-Slim-Setup.exe signed, thumbprint $($cert.Thumbprint)"
+      - name: Clean up signing PFX
+        if: always()
+        shell: pwsh
+        run: |
+          $pfx = "$env:RUNNER_TEMP\mubox-signing.pfx"
+          if (Test-Path $pfx) { Remove-Item $pfx -Force; Write-Host "Removed signing PFX" }
       - uses: actions/upload-artifact@v4
         with:
           name: MuBox-windows-amd64
