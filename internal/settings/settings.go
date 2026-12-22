@@ -38,7 +38,6 @@ type Settings struct {
 	HideExitIP            bool   `json:"hideExitIp"`
 	AutoConnect           bool   `json:"autoConnect"`
 	CloseToTray           bool   `json:"closeToTray"`
-	TrayShowSpeed         bool   `json:"trayShowSpeed"`
 	ProxyPort             int    `json:"proxyPort"`
 	AllowLAN              bool   `json:"allowLan"`
 	LatencyConcurrency    int    `json:"latencyConcurrency"`
@@ -63,7 +62,7 @@ func Default() Settings {
 			"geosite-cn": true, "geoip-cn": true, "cn": true,
 			"private": true, "geolocation-!cn": true, "ads": true,
 		},
-		FollowSystem: true, CloseToTray: true, TrayShowSpeed: true,
+		FollowSystem: true, CloseToTray: true,
 		ProxyPort: 2080, LatencyConcurrency: 10, LatencyTimeout: 5000,
 		DefaultRule: "proxy", BypassLAN: true,
 		LocalDNS:  "https://223.5.5.5/dns-query",

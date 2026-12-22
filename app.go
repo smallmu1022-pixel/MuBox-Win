@@ -956,9 +956,6 @@ func (a *App) loadState() {
 				if _, ok := raw["closeToTray"]; !ok {
 					s.CloseToTray = d.CloseToTray
 				}
-				if _, ok := raw["trayShowSpeed"]; !ok {
-					s.TrayShowSpeed = d.TrayShowSpeed
-				}
 				if _, ok := raw["bypassLan"]; !ok {
 					s.BypassLAN = d.BypassLAN
 				}

@@ -179,10 +179,6 @@
           <span class="rowText"><span>关闭窗口最小化到托盘</span><span class="rowSub">点窗口关闭按钮时隐藏到系统托盘，连接保持</span></span>
           <span class="switch"><input type="checkbox" id="closeToTray" checked /><span class="track"></span></span>
         </label>
-        <label class="switchRow">
-          <span class="rowText"><span>托盘显示速度</span><span class="rowSub">在托盘图标提示中显示实时速度</span></span>
-          <span class="switch"><input type="checkbox" id="trayShowSpeed" /><span class="track"></span></span>
-        </label>
         <div class="editRow">
           <span class="rowText"><span>代理端口</span><span class="rowSub">本地 Mixed 代理端口，改动需重连</span></span>
           <input id="proxyPort" class="numInput" type="number" min="1" max="65535" step="1" value="2080" />
@@ -199,20 +195,6 @@
           <span class="rowText"><span>延迟超时时间 (ms)</span><span class="rowSub">单个节点测速超时</span></span>
           <input id="latencyTimeout" class="numInput" type="number" min="100" step="100" value="5000" />
         </div>
-      </div>
-      <div class="card formCard">
-        <label class="switchRow rowDisabled">
-          <span class="rowText"><span>按网络自动切换</span><span class="rowSub">Win 不适用</span></span>
-          <span class="switch"><input type="checkbox" id="autoSwitchNetwork" disabled /><span class="track"></span></span>
-        </label>
-        <label class="switchRow rowDisabled">
-          <span class="rowText"><span>获取唤醒锁</span><span class="rowSub">Win 不适用</span></span>
-          <span class="switch"><input type="checkbox" id="wakeLock" disabled /><span class="track"></span></span>
-        </label>
-        <label class="switchRow rowDisabled">
-          <span class="rowText"><span>后台省电延迟</span><span class="rowSub">Win 不适用</span></span>
-          <span class="switch"><input type="checkbox" id="bgPowerDelay" disabled /><span class="track"></span></span>
-        </label>
       </div>
     </section>
 

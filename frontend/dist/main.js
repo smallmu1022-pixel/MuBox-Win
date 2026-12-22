@@ -66,7 +66,6 @@ function normalizeSettings(s) {
   s.hideExitIp = bool(s.hideExitIp, false);
   s.autoConnect = bool(s.autoConnect, false);
   s.closeToTray = bool(s.closeToTray, true);
-  s.trayShowSpeed = bool(s.trayShowSpeed, false);
   s.proxyPort = num(s.proxyPort, 2080);
   s.allowLan = bool(s.allowLan, false);
   s.latencyConcurrency = num(s.latencyConcurrency, 10);
@@ -734,7 +733,6 @@ function bindText(id, key) {
 }
 bindSwitch("autoConnect", "autoConnect");
 bindSwitch("closeToTray", "closeToTray");
-bindSwitch("trayShowSpeed", "trayShowSpeed");
 bindNumber("proxyPort", "proxyPort", 1, 65535);
 bindSwitch("allowLan", "allowLan");
 bindNumber("latencyConcurrency", "latencyConcurrency", 1, 100);
@@ -777,7 +775,6 @@ function syncSettingsUI() {
   applyFollowSystem(settings.followSystem);
   $("autoConnect").checked = settings.autoConnect;
   $("closeToTray").checked = settings.closeToTray;
-  $("trayShowSpeed").checked = settings.trayShowSpeed;
   $("proxyPort").value = settings.proxyPort;
   $("allowLan").checked = settings.allowLan;
   $("latencyConcurrency").value = settings.latencyConcurrency;
