@@ -376,7 +376,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .navGroup { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 1px; padding: 16px 12px 4px; }
 .navRow {
   display: flex; align-items: center; gap: 8px;
-  padding: 9px 11px; font-size: 15px; color: var(--text);
+  padding: 9px 11px; font-size: 14px; color: var(--text);
+}
+.navRow > span { white-space: nowrap; flex: 0 0 auto; }
+.navRow select {
+  margin-left: auto; flex: 0 1 auto; min-width: 0; width: 100px;
+  padding: 5px 8px; font-size: 13px;
 }
 .navRow .navValue { margin-left: auto; color: var(--muted); font-size: 13px; }
 .navRow .switch { margin-left: auto; }
@@ -470,6 +475,8 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 /* 窗口可拖动边角缩放：最小 900x600 下不重叠不溢出 */
 @media (max-width: 980px) {
   .sidebar { width: 184px; }
+  .navRow { padding: 9px 8px; gap: 6px; }
+  .navRow select { width: 76px; padding: 5px 6px; }
   .page { padding-left: 16px; padding-right: 16px; }
   .catBtn { width: 172px; height: 172px; }
   .statGrid, .bottomBar { gap: 10px; }
