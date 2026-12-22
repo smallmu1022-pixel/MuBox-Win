@@ -24,20 +24,14 @@ jobs:
           repository: SagerNet/sing-box
           ref: v1.15.0-beta.4
           path: sing-box
-      - name: Install MuBox kernel overlay (XHTTP) and slim patch (6 protocols)
+      # Windows build has no XHTTP overlay (Liu 2026-12-22): only the
+      # six-protocol slim patch is applied to the pinned kernel.
+      - name: Apply slim patch (6 protocols, no XHTTP)
         shell: bash
         run: |
           set -euo pipefail
-          cp -r slim/kernel-overlay/. sing-box/
           cd sing-box
           git apply ../slim/kernel-slim.patch
-      - name: Run kernel overlay tests
-        shell: bash
-        working-directory: sing-box
-        run: |
-          set -euo pipefail
-          go vet ./transport/v2rayxhttp/ ./option/
-          go test ./transport/v2rayxhttp/ ./option/
       - name: Wire embedded kernel and resolve dependencies
         shell: bash
         run: |
