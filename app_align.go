@@ -40,6 +40,7 @@ func (a *App) CreateManualNode(fields node.EditFields, frontNames []string) Impo
 	a.nodes = append(a.nodes, n)
 	if len(frontNames) > 0 {
 		a.settings.ChainFronts = frontNames
+		a.settings.ChainExit = n.Name
 		a.saveSettingsLocked()
 	}
 	a.saveNodesLocked()

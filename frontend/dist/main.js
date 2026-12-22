@@ -726,13 +726,14 @@ $("catBtn").onclick = () => run(async () => {
   connecting = true;
   renderStatus(status || {});
   try {
-    const st = (status && status.connected) ? await App().Disconnect() : await App().Connect();
+    const op = (status && status.connected) ? App().Disconnect() : App().Connect();
+    const st = await Promise.race([op, new Promise((_, rej) => setTimeout(() => rej(new Error("连接超时，请重试")), 20000))]);
     connecting = false;
     renderStatus(st);
     if (st && st.message) setMessage(st.message);
   } finally {
     connecting = false;
-    renderStatus(await App().GetStatus());
+    renderStatus(await App().GetStatus().catch(() => status || {}));
   }
 });
 $("reconnectBtn").onclick = () => run(async () => {
@@ -786,7 +787,7 @@ $("clearTrafficBtn").onclick = () => run(async () => {
   if (!hasMethod("ClearTraffic")) { setMessage(t("clearTrafficUnsupported")); return; }
   const st = await App().ClearTraffic();
   if (st && typeof st === "object") renderStatus(st);
-  else renderStatus(await App().GetStatus());
+  else renderStatus(await App().GetStatus().catch(() => status || {}));
   setMessage((st && st.message) || t("trafficCleared"));
 });
 $("updateAllSubsBtn").onclick = () => run(async () => {
@@ -2599,7 +2600,7 @@ async function refresh() {
   settings = normalizeSettings(await App().GetSettings());
   syncSettingsUI();
   await loadRuleSets(false);
-  renderStatus(await App().GetStatus());
+  renderStatus(await App().GetStatus().catch(() => status || {}));
   renderNodes();
   renderGroups();
   renderProcessRules();

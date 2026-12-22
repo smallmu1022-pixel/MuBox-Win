@@ -65,3 +65,24 @@ func TestNormalizeDefaults(t *testing.T) {
 		t.Fatal("QUIC block must default on")
 	}
 }
+
+func TestChainFrontsOnlyForChainExit(t *testing.T) {
+	exit := mustNode(t, "socks://u:p@203.0.113.1:1080#uk-exit")
+	front := mustNode(t, "socks://u:p@203.0.113.2:1080#front-a")
+	other := mustNode(t, "socks://u:p@203.0.113.3:1080#airport-node")
+	s := Settings{ChainFronts: []string{"front-a"}, ChainExit: "uk-exit"}
+	nodes := []*node.Node{exit, front, other}
+	fronts, err := s.ResolveFronts(nodes, exit)
+	if err != nil || len(fronts) != 1 {
+		t.Fatalf("chain exit must keep fronts: %v %v", fronts, err)
+	}
+	fronts, err = s.ResolveFronts(nodes, other)
+	if err != nil || len(fronts) != 0 {
+		t.Fatalf("switched node must not inherit chain: %v %v", fronts, err)
+	}
+	// Switching to the front itself must connect directly, not error.
+	fronts, err = s.ResolveFronts(nodes, front)
+	if err != nil || len(fronts) != 0 {
+		t.Fatalf("front as exit must not inherit chain: %v %v", fronts, err)
+	}
+}

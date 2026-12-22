@@ -48,8 +48,12 @@ type ProcessExit struct {
 // Settings is persisted as JSON in the per-user config directory.
 // It is NOT part of backup (backup is nodes/subscriptions only).
 type Settings struct {
-	Mode            string          `json:"mode"` // global|smart
-	ChainFronts     []string        `json:"chainFronts"`
+	Mode        string   `json:"mode"` // global|smart
+	ChainFronts []string `json:"chainFronts"`
+	// ChainExit is the exit node ChainFronts belong to. Fronts apply
+	// only to that exit; switching to another node must not inherit
+	// the chain (Liu: 更换节点后无法启动). Empty = legacy, apply.
+	ChainExit       string          `json:"chainExit"`
 	DirectProcesses []string        `json:"directProcesses"`
 	ProcessExits    []ProcessExit   `json:"processExits"`
 	BlockQUIC       bool            `json:"blockQuic"`
@@ -326,6 +330,9 @@ func FindNode(nodes []*node.Node, name string) (*node.Node, error) {
 
 // ResolveFronts resolves chain front names to nodes, in saved order.
 func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.Node, error) {
+	if s.ChainExit != "" && exit != nil && exit.Name != s.ChainExit {
+		return nil, nil
+	}
 	var fronts []*node.Node
 	for _, name := range s.ChainFronts {
 		n, err := FindNode(nodes, name)

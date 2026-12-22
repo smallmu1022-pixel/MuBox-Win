@@ -247,6 +247,10 @@ func (a *App) SelectNode(index int) Status {
 		}
 		a.selected = index
 		a.saveNodesLocked()
+		if a.engine.Running() {
+			_ = a.disconnectLocked()
+			return a.connectLocked()
+		}
 	}
 	return a.statusLocked("")
 }
@@ -290,6 +294,7 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	// never by generic settings saves: a stale frontend settings object
 	// must not wipe checked fronts (Liu: 勾选前置后出口不对).
 	s.ChainFronts = a.settings.ChainFronts
+	s.ChainExit = a.settings.ChainExit
 	a.settings = s
 	a.saveSettingsLocked()
 	a.applyAutoStartLocked()

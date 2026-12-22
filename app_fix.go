@@ -235,6 +235,9 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 				a.settings.ChainFronts[i] = name
 			}
 		}
+		if a.settings.ChainExit == oldName {
+			a.settings.ChainExit = name
+		}
 		for i := range a.settings.ProcessExits {
 			if a.settings.ProcessExits[i].NodeName == oldName {
 				a.settings.ProcessExits[i].NodeName = name
@@ -247,6 +250,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 		}
 	}
 	a.settings.ChainFronts = fronts
+	a.settings.ChainExit = name
 	a.selected = idx
 	a.saveNodesLocked()
 	a.saveSettingsLocked()
