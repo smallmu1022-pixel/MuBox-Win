@@ -2,7 +2,7 @@ name: windows-build
 
 "on":
   push:
-    branches: [main]
+    branches: [main, "feature/phase1-preview"]
   workflow_dispatch:
 
 permissions:
@@ -15,15 +15,45 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          # sing-box v1.15.0-beta.4 requires Go 1.26.11 (same as Android CI).
+          go-version: "1.26.11"
+          cache: false
+      - name: Checkout pinned sing-box kernel
+        uses: actions/checkout@v4
+        with:
+          repository: SagerNet/sing-box
+          ref: v1.15.0-beta.4
+          path: sing-box
+      - name: Install MuBox kernel overlay (XHTTP) and slim patch (6 protocols)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -r slim/kernel-overlay/. sing-box/
+          cd sing-box
+          git apply ../slim/kernel-slim.patch
+      - name: Run kernel overlay tests
+        shell: bash
+        working-directory: sing-box
+        run: |
+          set -euo pipefail
+          go vet ./transport/v2rayxhttp/ ./option/
+          go test ./transport/v2rayxhttp/ ./option/
+      - name: Wire embedded kernel and resolve dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod edit -require=github.com/sagernet/sing-box@v1.15.0-beta.4 -replace=github.com/sagernet/sing-box=./sing-box
+          go mod tidy
+      - name: Unit tests (node parsing + config generation)
+        shell: bash
+        run: go test ./internal/...
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.1
-      - name: Resolve dependencies
-        run: go mod tidy
-      - name: Build
-        run: wails build -platform windows/amd64
+      - name: Build MuBox.exe with embedded slim kernel
+        shell: bash
+        run: wails build -platform windows/amd64 -tags "mubox_core with_quic with_utls with_clash_api with_low_memory"
       - uses: actions/upload-artifact@v4
         with:
-          name: MuBox-Win-windows-amd64
-          path: build/bin/*.exe
+          name: MuBox-windows-amd64
+          path: build/bin/MuBox.exe
           if-no-files-found: error
