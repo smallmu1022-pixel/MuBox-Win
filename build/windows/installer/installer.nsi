@@ -8,9 +8,16 @@
 ; our control and independent of the Wails template.
 ;
 ; Run from the repository root, e.g.:
-;   makensis /DPRODUCT_VERSION=0.1.0 /DPRODUCT_VERSION4=0.1.0.0 ^
-;     /DSOURCE_EXE=build\bin\MuBox.exe ^
-;     /DOUTPUT_FILE=build\bin\MuBox-Setup.exe ^
+;   makensis /DPRODUCT_VERSION=0.2.0 /DPRODUCT_VERSION4=0.2.0.0 ^
+;     "/DSOURCE_EXE=$PWD\build\bin\MuBox.exe" ^
+;     "/DOUTPUT_FILE=$PWD\build\bin\MuBox-Setup.exe" ^
+;     "/DLICENSE_FILE=$PWD\LICENSE" ^
+; NOTE: makensis resolves relative File/OutFile paths against the
+; script directory (build\windows\installer), NOT the working
+; directory — CI must pass absolute paths (windows-build #8 failed
+; with File: "build\bin\MuBox.exe" -> no files found). The defaults
+; below are script-relative so a bare `makensis installer.nsi` from
+; the repo root also works.
 ;     build\windows\installer\installer.nsi
 ; PRODUCT_VERSION must match info.productVersion in wails.json
 ; (CI reads it from wails.json and passes it in; the defaults below are
@@ -25,19 +32,19 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "0.1.0"
+  !define PRODUCT_VERSION "0.2.0"
 !endif
 !ifndef PRODUCT_VERSION4
-  !define PRODUCT_VERSION4 "0.1.0.0"
+  !define PRODUCT_VERSION4 "0.2.0.0"
 !endif
 !ifndef SOURCE_EXE
-  !define SOURCE_EXE "build\bin\MuBox.exe"
+  !define SOURCE_EXE "..\..\bin\MuBox.exe"
 !endif
 !ifndef OUTPUT_FILE
-  !define OUTPUT_FILE "build\bin\MuBox-Setup.exe"
+  !define OUTPUT_FILE "..\..\bin\MuBox-Setup.exe"
 !endif
 !ifndef LICENSE_FILE
-  !define LICENSE_FILE "LICENSE"
+  !define LICENSE_FILE "..\..\..\LICENSE"
 !endif
 
 !define PRODUCT_NAME "MuBox"
@@ -72,9 +79,9 @@ VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
 ; Wails generates build\windows\icon.ico during `wails build`; use it for
 ; the installer when present, otherwise fall back to the NSIS default icon
 ; instead of failing the compile.
-!if /FileExists "build\windows\icon.ico"
-  !define MUI_ICON "build\windows\icon.ico"
-  !define MUI_UNICON "build\windows\icon.ico"
+!if /FileExists "..\icon.ico"
+  !define MUI_ICON "..\icon.ico"
+  !define MUI_UNICON "..\icon.ico"
 !endif
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"

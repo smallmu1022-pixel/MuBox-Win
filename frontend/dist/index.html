@@ -9,43 +9,39 @@
 <body>
   <!-- 侧边栏 = 安卓抽屉对应结构：无头部、无猫头像，组标题 + 条目 -->
   <aside class="sidebar">
-    <nav class="nav" aria-label="主导航">
-      <button class="navItem active" data-page="dashboard" type="button">仪表盘</button>
-      <button class="navItem" data-page="nodes" type="button">节点列表</button>
-      <button class="navItem" data-page="config" type="button">配置管理</button>
+    <nav class="nav" aria-label="主导航" data-i18n-aria="mainNavAria">
+      <button class="navItem active" data-page="dashboard" type="button" data-i18n="navDashboard">仪表盘</button>
+      <button class="navItem" data-page="nodes" type="button" data-i18n="navNodes">节点列表</button>
+      <button class="navItem" data-page="config" type="button" data-i18n="navConfig">配置管理</button>
 
-      <div class="navGroup">网络</div>
-      <button class="navItem" data-page="connect" type="button">连接与启动</button>
-      <button class="navItem" data-page="route" type="button">路由设置</button>
-      <button class="navItem" data-page="dns" type="button">DNS 设置</button>
-      <button class="navItem" data-page="perapp" type="button">分应用代理</button>
+      <div class="navGroup" data-i18n="navGroupNetwork">网络</div>
+      <button class="navItem" data-page="connect" type="button" data-i18n="navConnect">连接与启动</button>
+      <button class="navItem" data-page="route" type="button" data-i18n="navRoute">路由设置</button>
+      <button class="navItem" data-page="dns" type="button" data-i18n="navDns">DNS 设置</button>
+      <button class="navItem" data-page="perapp" type="button" data-i18n="navPerApp">分应用代理</button>
 
-      <div class="navGroup">工具</div>
-      <button class="navItem" data-page="conninfo" type="button">连接信息</button>
-      <button class="navItem" data-page="diagnose" type="button">网络诊断</button>
-      <button class="navItem" data-page="log" type="button">运行日志</button>
-      <button class="navItem" data-page="traffic" type="button">流量统计</button>
+      <div class="navGroup" data-i18n="navGroupTools">工具</div>
+      <button class="navItem" data-page="diagnose" type="button" data-i18n="navDiagnose">网络诊断</button>
+      <button class="navItem" data-page="log" type="button" data-i18n="navLog">运行日志</button>
 
-      <div class="navGroup">设置</div>
+      <div class="navGroup" data-i18n="navGroupSettings">设置</div>
       <div class="navRow">
-        <span>跟随系统</span>
-        <label class="switch" title="跟随系统深浅色，关闭时固定浅色">
+        <span data-i18n="followSystem">跟随系统</span>
+        <label class="switch" title="跟随系统深浅色，关闭时固定浅色" data-i18n-title="followSystemTitle">
           <input type="checkbox" id="followSystem" checked />
           <span class="track"></span>
         </label>
       </div>
-      <div class="navRow navRowDisabled">
-        <span>应用语言</span>
-        <span class="navValue">跟随系统</span>
-        <span class="tagUnwired">未接通</span>
-      </div>
       <div class="navRow">
-        <span>管理员权限</span>
-        <span class="navValue">TUN 需要</span>
+        <span data-i18n="appLanguage">应用语言</span>
+        <select id="languageSelect" style="margin-left:auto" aria-label="应用语言" data-i18n-aria="appLanguage">
+          <option value="zh-CN">中文</option>
+          <option value="en-US">English</option>
+        </select>
       </div>
-      <button class="navItem" data-page="backup" type="button">备份与恢复</button>
+      <button class="navItem" data-page="backup" type="button" data-i18n="navBackup">备份与恢复</button>
 
-      <button class="navItem navAbout" data-page="about" type="button">关于应用</button>
+      <button class="navItem navAbout" data-page="about" type="button" data-i18n="navAbout">关于应用</button>
     </nav>
   </aside>
 
@@ -54,26 +50,26 @@
     <section class="page active" id="page-dashboard">
       <div class="homeHead">
         <span id="statusCapsule" class="statusCapsule">未连接</span>
-        <div class="modeCapsule" role="group" aria-label="模式">
-          <button id="modeSmart" type="button">智能分流</button>
-          <button id="modeGlobal" type="button">全局代理</button>
+        <div class="modeCapsule" role="group" aria-label="模式" data-i18n-aria="modeAria">
+          <button id="modeSmart" type="button" data-i18n="modeSmart">智能分流</button>
+          <button id="modeGlobal" type="button" data-i18n="modeGlobal">全局代理</button>
         </div>
       </div>
 
       <div class="capsuleRow">
-        <button id="configCapsule" class="infoCapsule" type="button" title="打开配置管理">
-          <span class="infoCapsuleLabel">配置</span>
+        <button id="configCapsule" class="infoCapsule" type="button" title="打开配置管理" data-i18n-title="openConfigTitle">
+          <span class="infoCapsuleLabel" data-i18n="configLabel">配置</span>
           <span id="configCapsuleName" class="infoCapsuleName">—</span>
         </button>
-        <button id="nodeCapsule" class="infoCapsule" type="button" title="打开节点列表">
-          <span class="infoCapsuleLabel">节点</span>
+        <button id="nodeCapsule" class="infoCapsule" type="button" title="打开节点列表" data-i18n-title="openNodesTitle">
+          <span class="infoCapsuleLabel" data-i18n="nodeLabel">节点</span>
           <span id="nodeCapsuleName" class="infoCapsuleName">未选择节点</span>
         </button>
       </div>
 
       <div class="catWrap">
         <button id="catBtn" class="catBtn" type="button">
-          <span class="catGlyph">猫</span>
+          <span class="catGlyph" data-i18n="catGlyph">猫</span>
           <span id="catLabel" class="catLabel">点击连接</span>
         </button>
       </div>
@@ -81,118 +77,120 @@
 
       <div class="card trafficCard">
         <div class="trafficCardRow">
-          <span class="muted">今日代理流量</span>
-          <span id="trafficLine" class="statValue">↓ 0 B&nbsp;&nbsp;↑ 0 B</span>
+          <span class="muted" data-i18n="todayTraffic">今日代理流量</span>
+          <span class="exitBtns">
+            <span id="trafficLine" class="statValue">↓ 0 B&nbsp;&nbsp;↑ 0 B</span>
+            <button id="clearTrafficBtn" class="smallBtn" type="button" data-i18n="clearTraffic">清除统计</button>
+          </span>
         </div>
         <div class="trafficCardRow">
-          <span class="muted">实时速度</span>
+          <span class="muted" data-i18n="realtimeSpeed">实时速度</span>
           <span id="speedLine" class="statValue">↓ 0 B/s&nbsp;&nbsp;↑ 0 B/s</span>
         </div>
         <div class="trafficCardRow">
           <span id="exitIpLine" class="muted">出口 IP：—</span>
           <span class="exitBtns">
-            <button id="exitIpBtn" class="smallBtn" type="button">刷新</button>
-            <button id="hideExitIpBtn" class="smallBtn" type="button" title="隐藏/显示出口 IP">👁</button>
+            <button id="exitIpBtn" class="smallBtn" type="button" data-i18n="refresh">刷新</button>
+            <button id="hideExitIpBtn" class="smallBtn" type="button" title="隐藏/显示出口 IP" data-i18n-title="hideExitIpTitle">👁</button>
           </span>
         </div>
         <div class="trafficCardRow" id="connDurationRow" hidden>
-          <span class="muted">已连接时长</span>
+          <span class="muted" data-i18n="connDuration">已连接时长</span>
           <span id="connDuration" class="statValue">00:00</span>
         </div>
       </div>
 
       <div class="homeBottomBar">
         <button id="updateAllSubsBtn" class="bottomCell" type="button">
-          <span class="bottomCellTitle">更新订阅</span>
-          <span class="bottomCellSub">更新全部订阅</span>
+          <span class="bottomCellTitle" data-i18n="updateSubs">更新订阅</span>
+          <span class="bottomCellSub" data-i18n="updateAllSubs">更新全部订阅</span>
         </button>
         <div class="bottomCell bottomCellStatic">
-          <span class="bottomCellTitle">今日代理流量</span>
+          <span class="bottomCellTitle" data-i18n="todayTraffic">今日代理流量</span>
           <span id="bottomTraffic" class="bottomCellSub">↓ 0 B&nbsp;&nbsp;↑ 0 B</span>
         </div>
         <button id="homeDelayTestBtn" class="bottomCell" type="button">
-          <span class="bottomCellTitle">延迟测试</span>
-          <span class="bottomCellSub">一键测速全部节点</span>
+          <span class="bottomCellTitle" data-i18n="delayTest">延迟测试</span>
+          <span class="bottomCellSub" data-i18n="delayTestAllSub">一键测速全部节点</span>
         </button>
       </div>
 
       <div class="homeFoot">
-        <button id="reconnectBtn" class="smallBtn" type="button" hidden>重连生效</button>
+        <button id="reconnectBtn" class="smallBtn" type="button" hidden data-i18n="reconnect">重连生效</button>
       </div>
     </section>
 
     <!-- 节点列表 -->
     <section class="page" id="page-nodes">
-      <h1 class="pageTitle">节点列表</h1>
+      <h1 class="pageTitle" data-i18n="navNodes">节点列表</h1>
       <div class="toolbar">
-        <button id="testAllBtn" class="primaryBtn" type="button">一键测速</button>
+        <button id="testAllBtn" class="primaryBtn" type="button" data-i18n="testAll">一键测速</button>
         <label class="sortToggle">
           <input type="checkbox" id="sortByDelay" />
-          <span>按延迟排序</span>
+          <span data-i18n="sortByDelay">按延迟排序</span>
         </label>
-        <button id="fastestBtn" type="button">选最快</button>
-        <button id="clearDelaysBtn" type="button">清空延迟</button>
-        <input id="nodeSearch" class="searchInput" type="text" placeholder="搜索节点（按名称过滤）" />
+        <button id="fastestBtn" type="button" data-i18n="fastest">选最快</button>
+        <button id="clearDelaysBtn" type="button" data-i18n="clearDelays">清空延迟</button>
+        <input id="nodeSearch" class="searchInput" type="text" placeholder="搜索节点（按名称过滤）" data-i18n-ph="nodeSearchPh" />
       </div>
       <div id="testProgress" class="progressWrap" hidden>
         <div class="progressBar"><div id="progressFill" class="progressFill"></div></div>
         <span id="progressText" class="muted">测速中…</span>
-        <button id="cancelTestBtn" class="smallBtn" type="button">取消</button>
+        <button id="cancelTestBtn" class="smallBtn" type="button" data-i18n="cancel">取消</button>
       </div>
-      <p class="hint">点选节点行 = 出口节点；勾选「前置」= 链式代理前置（可多选，自动测速切换）。禁用分组的节点不可选。</p>
+      <p class="hint" data-i18n="nodesHint">点选节点行 = 出口节点；勾选「前置」= 链式代理前置（可多选，自动测速切换）。禁用分组的节点不可选。</p>
       <div id="nodeGroups"></div>
     </section>
 
     <!-- 配置管理 -->
     <section class="page" id="page-config">
-      <h1 class="pageTitle">配置管理</h1>
+      <h1 class="pageTitle" data-i18n="navConfig">配置管理</h1>
       <div id="groupList"></div>
 
       <div class="card formCard">
-        <h2>添加订阅</h2>
+        <h2 data-i18n="addSub">添加订阅</h2>
         <div class="row">
-          <input id="subName" type="text" placeholder="订阅名称，如 顺畅网络" />
-          <input id="subUrl" type="text" placeholder="订阅地址 https://..." />
-          <button id="addSubBtn" class="primaryBtn" type="button">添加订阅</button>
+          <input id="subName" type="text" placeholder="订阅名称，如 顺畅网络" data-i18n-ph="subNamePh" />
+          <input id="subUrl" type="text" placeholder="订阅地址 https://..." data-i18n-ph="subUrlPh" />
+          <button id="addSubBtn" class="primaryBtn" type="button" data-i18n="addSub">添加订阅</button>
         </div>
       </div>
 
       <div class="card formCard">
-        <h2>导入链接</h2>
-        <textarea id="importText" rows="4" placeholder="粘贴节点链接（一行一个），导入到自建节点"></textarea>
+        <h2 data-i18n="importLinks">导入链接</h2>
+        <textarea id="importText" rows="4" placeholder="粘贴节点链接（一行一个），导入到自建节点" data-i18n-ph="importTextPh"></textarea>
         <div class="row">
-          <button id="importBtn" class="primaryBtn" type="button">导入到自建节点</button>
+          <button id="importBtn" class="primaryBtn" type="button" data-i18n="importBtn">导入到自建节点</button>
         </div>
-        <p class="hint">Win 版不支持 XHTTP，XHTTP 链接会被明确拒绝。</p>
       </div>
     </section>
 
     <!-- 连接与启动 -->
     <section class="page" id="page-connect">
-      <h1 class="pageTitle">连接与启动</h1>
+      <h1 class="pageTitle" data-i18n="navConnect">连接与启动</h1>
       <div class="card formCard">
         <label class="switchRow">
-          <span class="rowText"><span>自动连接</span><span class="rowSub">启动应用后自动连接上次节点</span></span>
+          <span class="rowText"><span data-i18n="autoConnect">自动连接</span><span class="rowSub" data-i18n="autoConnectSub">启动应用后自动连接上次节点</span></span>
           <span class="switch"><input type="checkbox" id="autoConnect" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>关闭窗口最小化到托盘</span><span class="rowSub">点窗口关闭按钮时隐藏到系统托盘，连接保持</span></span>
+          <span class="rowText"><span data-i18n="closeToTray">关闭窗口最小化到托盘</span><span class="rowSub" data-i18n="closeToTraySub">点窗口关闭按钮时隐藏到系统托盘，连接保持</span></span>
           <span class="switch"><input type="checkbox" id="closeToTray" checked /><span class="track"></span></span>
         </label>
         <div class="editRow">
-          <span class="rowText"><span>代理端口</span><span class="rowSub">本地 Mixed 代理端口，改动需重连</span></span>
+          <span class="rowText"><span data-i18n="proxyPort">代理端口</span><span class="rowSub" data-i18n="proxyPortSub">本地 Mixed 代理端口，改动需重连</span></span>
           <input id="proxyPort" class="numInput" type="number" min="1" max="65535" step="1" value="2080" />
         </div>
         <label class="switchRow">
-          <span class="rowText"><span>允许来自局域网的连接</span><span class="rowSub">代理端口监听局域网地址</span></span>
+          <span class="rowText"><span data-i18n="allowLan">允许来自局域网的连接</span><span class="rowSub" data-i18n="allowLanSub">代理端口监听局域网地址</span></span>
           <span class="switch"><input type="checkbox" id="allowLan" /><span class="track"></span></span>
         </label>
         <div class="editRow">
-          <span class="rowText"><span>延迟测试并发数</span><span class="rowSub">一键测速时同时测试的节点数</span></span>
+          <span class="rowText"><span data-i18n="latencyConcurrency">延迟测试并发数</span><span class="rowSub" data-i18n="latencyConcurrencySub">一键测速时同时测试的节点数</span></span>
           <input id="latencyConcurrency" class="numInput" type="number" min="1" max="100" step="1" value="10" />
         </div>
         <div class="editRow">
-          <span class="rowText"><span>延迟超时时间 (ms)</span><span class="rowSub">单个节点测速超时</span></span>
+          <span class="rowText"><span data-i18n="latencyTimeout">延迟超时时间 (ms)</span><span class="rowSub" data-i18n="latencyTimeoutSub">单个节点测速超时</span></span>
           <input id="latencyTimeout" class="numInput" type="number" min="100" step="100" value="5000" />
         </div>
       </div>
@@ -200,116 +198,123 @@
 
     <!-- 路由设置 -->
     <section class="page" id="page-route">
-      <h1 class="pageTitle">路由设置</h1>
+      <h1 class="pageTitle" data-i18n="navRoute">路由设置</h1>
       <div class="card formCard">
         <div class="editRow">
-          <span class="rowText"><span>路由模式</span><span class="rowSub">切换后需重连生效</span></span>
-          <span class="radioGroup" role="radiogroup" aria-label="路由模式">
-            <label><input type="radio" name="routeMode" id="routeModeSmart" value="smart" /> 智能分流</label>
-            <label><input type="radio" name="routeMode" id="routeModeGlobal" value="global" /> 全局代理</label>
+          <span class="rowText"><span data-i18n="routeMode">路由模式</span><span class="rowSub" data-i18n="routeModeSub">切换后需重连生效</span></span>
+          <span class="radioGroup" role="radiogroup" aria-label="路由模式" data-i18n-aria="routeMode">
+            <label><input type="radio" name="routeMode" id="routeModeSmart" value="smart" /> <span data-i18n="modeSmart">智能分流</span></label>
+            <label><input type="radio" name="routeMode" id="routeModeGlobal" value="global" /> <span data-i18n="modeGlobal">全局代理</span></label>
           </span>
         </div>
         <div class="editRow">
-          <span class="rowText"><span>默认规则</span><span class="rowSub">未命中任何规则时的处理（智能分流）</span></span>
-          <span class="radioGroup" role="radiogroup" aria-label="默认规则">
-            <label><input type="radio" name="defaultRule" id="defaultRuleDirect" value="direct" /> 直连</label>
-            <label><input type="radio" name="defaultRule" id="defaultRuleProxy" value="proxy" /> 代理</label>
-            <label><input type="radio" name="defaultRule" id="defaultRuleBlock" value="block" /> 拦截</label>
+          <span class="rowText"><span data-i18n="defaultRule">默认规则</span><span class="rowSub" data-i18n="defaultRuleSub">未命中任何规则时的处理（智能分流）</span></span>
+          <span class="radioGroup" role="radiogroup" aria-label="默认规则" data-i18n-aria="defaultRule">
+            <label><input type="radio" name="defaultRule" id="defaultRuleDirect" value="direct" /> <span data-i18n="ruleDirect">直连</span></label>
+            <label><input type="radio" name="defaultRule" id="defaultRuleProxy" value="proxy" /> <span data-i18n="ruleProxy">代理</span></label>
+            <label><input type="radio" name="defaultRule" id="defaultRuleBlock" value="block" /> <span data-i18n="ruleBlock">拦截</span></label>
           </span>
         </div>
-        <div class="editRow rowDisabled">
-          <span class="rowText"><span>延迟测试地址</span><span class="rowSub">静态地址，未接通（不可改）</span></span>
-          <input id="delayTestUrl" class="textInputWide" type="text" value="https://www.gstatic.com/generate_204" disabled />
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="delayTestUrl">延迟测试地址</span><span class="rowSub" data-i18n="delayTestUrlSub">测速时请求的地址，返回 204 视为可达</span></span>
+          <input id="delayTestUrl" class="textInputWide" type="text" value="https://www.gstatic.com/generate_204" />
         </div>
         <label class="switchRow">
-          <span class="rowText"><span>屏蔽 QUIC</span><span class="rowSub">拦截 UDP 443，迫使浏览器回落 TCP</span></span>
+          <span class="rowText"><span data-i18n="blockQuic">屏蔽 QUIC</span><span class="rowSub" data-i18n="blockQuicSub">拦截 UDP 443，迫使浏览器回落 TCP</span></span>
           <span class="switch"><input type="checkbox" id="blockQuic" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>绕过局域网</span><span class="rowSub">局域网 / 私有地址直连</span></span>
+          <span class="rowText"><span data-i18n="bypassLan">绕过局域网</span><span class="rowSub" data-i18n="bypassLanSub">局域网 / 私有地址直连</span></span>
           <span class="switch"><input type="checkbox" id="bypassLan" checked /><span class="track"></span></span>
         </label>
-        <label class="switchRow rowDisabled">
-          <span class="rowText"><span>ICMP Echo 分流</span><span class="rowSub">未接通</span></span>
-          <span class="switch"><input type="checkbox" id="icmpEcho" disabled /><span class="track"></span></span>
+        <label class="switchRow">
+          <span class="rowText"><span data-i18n="icmpEcho">ICMP Echo 分流</span><span class="rowSub" data-i18n="icmpEchoSub">处理 Ping（ICMP Echo）流量，改动需重连生效</span></span>
+          <span class="switch"><input type="checkbox" id="icmpEcho" /><span class="track"></span></span>
         </label>
       </div>
 
       <div class="card formCard">
-        <h2>管理规则集</h2>
-        <p class="hint">智能分流生效，远程下载。</p>
+        <h2 data-i18n="manageRuleSets">管理规则集</h2>
+        <p class="hint" data-i18n="ruleSetsHint">智能分流生效，远程下载。</p>
         <label class="switchRow">
-          <span class="rowText"><span>geosite-cn</span><span class="rowSub">直连</span></span>
+          <span class="rowText"><span>geosite-cn</span><span class="rowSub" data-i18n="ruleDirect">直连</span></span>
           <span class="switch"><input type="checkbox" id="rsGeositeCn" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>geoip-cn</span><span class="rowSub">直连</span></span>
+          <span class="rowText"><span>geoip-cn</span><span class="rowSub" data-i18n="ruleDirect">直连</span></span>
           <span class="switch"><input type="checkbox" id="rsGeoipCn" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>geosite-geolocation-!cn</span><span class="rowSub">代理</span></span>
+          <span class="rowText"><span>geosite-geolocation-!cn</span><span class="rowSub" data-i18n="ruleProxy">代理</span></span>
           <span class="switch"><input type="checkbox" id="rsGeo" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>geosite-category-ads-all</span><span class="rowSub">拦截</span></span>
+          <span class="rowText"><span>geosite-category-ads-all</span><span class="rowSub" data-i18n="ruleBlock">拦截</span></span>
           <span class="switch"><input type="checkbox" id="rsAds" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>geosite-private</span><span class="rowSub">直连</span></span>
+          <span class="rowText"><span>geosite-private</span><span class="rowSub" data-i18n="ruleDirect">直连</span></span>
           <span class="switch"><input type="checkbox" id="rsPrivate" /><span class="track"></span></span>
         </label>
         <label class="switchRow">
-          <span class="rowText"><span>规则集定时更新</span><span class="rowSub">按间隔自动更新远程规则集</span></span>
+          <span class="rowText"><span data-i18n="ruleSetAutoUpdate">规则集定时更新</span><span class="rowSub" data-i18n="ruleSetAutoUpdateSub">按间隔自动更新远程规则集</span></span>
           <span class="switch"><input type="checkbox" id="ruleSetAutoUpdate" checked /><span class="track"></span></span>
         </label>
         <div class="editRow">
-          <span class="rowText"><span>更新间隔（分钟）</span><span class="rowSub">默认 1440（24 小时）</span></span>
+          <span class="rowText"><span data-i18n="ruleSetInterval">更新间隔（分钟）</span><span class="rowSub" data-i18n="ruleSetIntervalSub">默认 1440（24 小时）</span></span>
           <input id="ruleSetUpdateInterval" class="numInput" type="number" min="1" step="1" value="1440" />
         </div>
       </div>
 
       <div class="card formCard">
-        <div class="editRow rowDisabled">
-          <span class="rowText"><span>GitHub 镜像</span><span class="rowSub">未接通</span></span>
-          <input id="githubMirror" class="textInputWide" type="text" placeholder="未接通" disabled />
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="githubMirror">GitHub 镜像</span><span class="rowSub" data-i18n="githubMirrorSub">规则集等 GitHub 下载使用的镜像前缀，留空为原站</span></span>
+          <input id="githubMirror" class="textInputWide" type="text" list="githubMirrorPresets" placeholder="留空 = 原站" data-i18n-ph="githubMirrorPh" />
+          <datalist id="githubMirrorPresets">
+            <option value="" label="原站（不使用镜像）"></option>
+            <option value="https://cdn.jsdelivr.net/gh/" label="jsDelivr"></option>
+          </datalist>
         </div>
-        <div class="editRow rowDisabled">
-          <span class="rowText"><span>订阅更新超时</span><span class="rowSub">未接通</span></span>
-          <input id="subUpdateTimeout" class="numInput" type="number" placeholder="未接通" disabled />
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="subUpdateTimeout">订阅更新超时（秒）</span><span class="rowSub" data-i18n="subUpdateTimeoutSub">拉取订阅的超时时间，1–120 秒</span></span>
+          <input id="subUpdateTimeout" class="numInput" type="number" min="1" max="120" step="1" value="30" />
         </div>
       </div>
     </section>
 
     <!-- DNS 设置 -->
     <section class="page" id="page-dns">
-      <h1 class="pageTitle">DNS 设置</h1>
+      <h1 class="pageTitle" data-i18n="navDns">DNS 设置</h1>
       <div class="card formCard">
         <div class="editRow">
-          <span class="rowText"><span>本地 DNS</span><span class="rowSub">直连流量使用的 DoH，改动需重连</span></span>
+          <span class="rowText"><span data-i18n="localDns">本地 DNS</span><span class="rowSub" data-i18n="localDnsSub">直连流量使用的 DoH，改动需重连</span></span>
           <input id="localDns" class="textInputWide" type="text" value="https://223.5.5.5/dns-query" />
         </div>
         <div class="editRow">
-          <span class="rowText"><span>远程 DNS</span><span class="rowSub">经代理使用的 DoH，改动需重连</span></span>
+          <span class="rowText"><span data-i18n="remoteDns">远程 DNS</span><span class="rowSub" data-i18n="remoteDnsSub">经代理使用的 DoH，改动需重连</span></span>
           <input id="remoteDns" class="textInputWide" type="text" value="https://1.1.1.1/dns-query" />
         </div>
         <label class="switchRow">
-          <span class="rowText"><span>DNS 缓存</span><span class="rowSub">缓存解析结果</span></span>
+          <span class="rowText"><span data-i18n="dnsCache">DNS 缓存</span><span class="rowSub" data-i18n="dnsCacheSub">缓存解析结果</span></span>
           <span class="switch"><input type="checkbox" id="dnsCache" checked /><span class="track"></span></span>
         </label>
       </div>
       <div class="card formCard">
-        <label class="switchRow rowDisabled">
-          <span class="rowText"><span>启用备用 DNS</span><span class="rowSub">未接通</span></span>
-          <span class="switch"><input type="checkbox" id="backupDnsEnabled" disabled /><span class="track"></span></span>
+        <label class="switchRow">
+          <span class="rowText"><span data-i18n="backupDnsEnabled">启用备用 DNS</span><span class="rowSub" data-i18n="backupDnsEnabledSub">主 DNS 失败时使用备用 DNS，改动需重连</span></span>
+          <span class="switch"><input type="checkbox" id="backupDnsEnabled" /><span class="track"></span></span>
         </label>
-        <div class="editRow rowDisabled">
-          <span class="rowText"><span>备用 DNS 地址</span><span class="rowSub">未接通</span></span>
-          <input id="backupDns" class="textInputWide" type="text" placeholder="未接通" disabled />
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="backupDns">备用 DNS 地址</span><span class="rowSub" data-i18n="backupDnsSub">备用 DoH 地址，改动需重连</span></span>
+          <input id="backupDns" class="textInputWide" type="text" placeholder="https://8.8.8.8/dns-query" data-i18n-ph="backupDnsPh" />
         </div>
-        <div class="editRow rowDisabled">
-          <span class="rowText"><span>解析策略</span><span class="rowSub">未接通</span></span>
-          <select id="dnsStrategy" disabled>
-            <option>未接通</option>
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="dnsStrategy">解析策略</span><span class="rowSub" data-i18n="dnsStrategySub">域名解析的 IP 版本偏好，改动需重连</span></span>
+          <select id="dnsStrategy">
+            <option value="prefer_ipv4" data-i18n="strategyPreferIpv4">优先 IPv4</option>
+            <option value="prefer_ipv6" data-i18n="strategyPreferIpv6">优先 IPv6</option>
+            <option value="ipv4_only" data-i18n="strategyIpv4Only">仅 IPv4</option>
+            <option value="ipv6_only" data-i18n="strategyIpv6Only">仅 IPv6</option>
           </select>
         </div>
       </div>
@@ -317,147 +322,112 @@
 
     <!-- 分应用代理 -->
     <section class="page" id="page-perapp">
-      <h1 class="pageTitle">分应用代理</h1>
-      <p class="hint">勾选直连 = 本地 IP；未勾选默认代理；可指定出口。仅智能分流生效，全局代理不生效，改动需重连。</p>
-      <p id="perAppGlobalHint" class="hint warnHint" hidden>当前是全局代理模式，下面的进程规则不会生效；切到智能分流并重连后生效。</p>
+      <h1 class="pageTitle" data-i18n="navPerApp">分应用代理</h1>
+      <p class="hint" data-i18n="perAppHint">勾选直连 = 本地 IP；未勾选默认代理；可指定出口。仅智能分流生效，全局代理不生效，改动需重连。</p>
+      <p id="perAppGlobalHint" class="hint warnHint" hidden data-i18n="perAppGlobalHint">当前是全局代理模式，下面的进程规则不会生效；切到智能分流并重连后生效。</p>
       <div class="toolbar">
-        <input id="processSearch" class="searchInput" type="text" placeholder="搜索进程" />
-        <span class="filterCapsule" role="group" aria-label="筛选">
-          <button class="filterBtn active" data-filter="all" type="button">全部</button>
-          <button class="filterBtn" data-filter="direct" type="button">直连</button>
-          <button class="filterBtn" data-filter="proxy" type="button">代理</button>
-          <button class="filterBtn" data-filter="pinned" type="button">指定节点</button>
+        <input id="processSearch" class="searchInput" type="text" placeholder="搜索进程" data-i18n-ph="processSearchPh" />
+        <span class="filterCapsule" role="group" aria-label="筛选" data-i18n-aria="filterAria">
+          <button class="filterBtn active" data-filter="all" type="button" data-i18n="filterAll">全部</button>
+          <button class="filterBtn" data-filter="direct" type="button" data-i18n="ruleDirect">直连</button>
+          <button class="filterBtn" data-filter="proxy" type="button" data-i18n="ruleProxy">代理</button>
+          <button class="filterBtn" data-filter="pinned" type="button" data-i18n="filterPinned">指定节点</button>
         </span>
-        <button id="excludeSystemCapsule" class="capsuleBtn" type="button" disabled title="未接通">排除系统进程（未接通）</button>
+        <button id="excludeSystemCapsule" class="capsuleBtn" type="button" aria-pressed="false">排除系统进程：关</button>
       </div>
       <div class="card formCard">
         <ul id="processRules" class="ruleList"></ul>
       </div>
       <div class="card formCard">
-        <h2>添加进程</h2>
+        <h2 data-i18n="addProcess">添加进程</h2>
         <div class="row">
-          <input id="processName" type="text" placeholder="进程名，如 chrome.exe" list="processList" />
+          <input id="processName" type="text" placeholder="进程名，如 chrome.exe" data-i18n-ph="processNamePh" list="processList" />
           <datalist id="processList"></datalist>
-          <button id="refreshProcesses" type="button">刷新进程列表</button>
+          <button id="refreshProcesses" type="button" data-i18n="refreshProcesses">刷新进程列表</button>
         </div>
         <div class="row">
-          <button id="addDirect" type="button">设为直连</button>
-          <select id="exitNodeSelect" aria-label="指定出口节点"></select>
-          <button id="addPinned" type="button">指定出口</button>
+          <button id="addDirect" type="button" data-i18n="setDirect">设为直连</button>
+          <select id="exitNodeSelect" aria-label="指定出口节点" data-i18n-aria="exitNodeAria"></select>
+          <button id="addPinned" type="button" data-i18n="setPinned">指定出口</button>
         </div>
-      </div>
-    </section>
-
-    <!-- 连接信息 -->
-    <section class="page" id="page-conninfo">
-      <h1 class="pageTitle">连接信息</h1>
-      <div class="card formCard">
-        <div class="infoRow"><span>连接状态</span><span id="ciStatus" class="muted">未连接</span></div>
-        <div class="infoRow"><span>当前节点</span><span id="ciNode" class="muted">—</span></div>
-        <div class="infoRow"><span>出口 IP</span><span id="ciExitIp" class="muted">—</span></div>
-        <div class="infoRow"><span>今日上传</span><span id="ciUp" class="muted">0 B</span></div>
-        <div class="infoRow"><span>今日下载</span><span id="ciDown" class="muted">0 B</span></div>
-      </div>
-      <div class="row">
-        <button id="disconnectAllBtn" type="button">断开（关闭所有连接）</button>
       </div>
     </section>
 
     <!-- 网络诊断 -->
     <section class="page" id="page-diagnose">
-      <h1 class="pageTitle">网络诊断</h1>
+      <h1 class="pageTitle" data-i18n="navDiagnose">网络诊断</h1>
       <div class="card formCard">
         <div class="diagRow">
-          <span class="rowText"><span>连通性检查</span><span class="rowSub">查询当前出口 IP</span></span>
-          <button id="diagConnBtn" type="button">检查</button>
+          <span class="rowText"><span data-i18n="diagConn">连通性检查</span><span class="rowSub" data-i18n="diagConnSub">查询当前出口 IP</span></span>
+          <button id="diagConnBtn" type="button" data-i18n="check">检查</button>
         </div>
         <div id="diagConnResult" class="diagResult muted"></div>
         <div class="diagRow">
-          <span class="rowText"><span>Ping 测试</span><span class="rowSub">测试当前节点延迟</span></span>
-          <button id="diagPingBtn" type="button">测试</button>
+          <span class="rowText"><span data-i18n="dnsLeak">DNS 泄露检测</span><span class="rowSub" data-i18n="dnsLeakSub">检测解析服务器是否与出口一致，泄露时给出判定</span></span>
+          <button id="dnsLeakBtn" type="button" data-i18n="dnsLeakBtn">开始检测</button>
         </div>
-        <div id="diagPingResult" class="diagResult muted"></div>
+        <div id="dnsLeakResult" class="diagResult muted" style="white-space:pre-line"></div>
         <div class="diagRow">
-          <span class="rowText"><span>DNS 泄露检测</span><span class="rowSub">静态检查：连接后打开 dnsleaktest.com 查看解析服务器是否与出口一致，本页不自动检测</span></span>
-          <span class="tagUnwired">静态检查</span>
+          <span class="rowText"><span data-i18n="routeTest">路由测试</span><span class="rowSub" data-i18n="routeTestSub">输入域名或 IP（可选进程名），查看命中的规则与出口</span></span>
+          <button id="diagRouteBtn" type="button" data-i18n="test">测试</button>
         </div>
-        <div class="diagRow rowDisabled">
-          <span class="rowText"><span>路由测试</span><span class="rowSub">未接通</span></span>
-          <button id="diagRouteBtn" type="button" disabled>测试（未接通）</button>
+        <div class="row">
+          <input id="routeTestTarget" type="text" placeholder="域名或 IP，如 www.google.com" data-i18n-ph="routeTestTargetPh" />
+          <input id="routeTestProcess" type="text" placeholder="进程名（可选），如 chrome.exe" data-i18n-ph="routeTestProcessPh" />
         </div>
+        <div id="diagRouteResult" class="diagResult muted" style="white-space:pre-line"></div>
       </div>
     </section>
 
     <!-- 运行日志 -->
     <section class="page" id="page-log">
-      <h1 class="pageTitle">运行日志</h1>
+      <h1 class="pageTitle" data-i18n="navLog">运行日志</h1>
       <div class="card formCard">
         <label class="switchRow">
-          <span class="rowText"><span>调试模式</span><span class="rowSub">开启后记录详细日志</span></span>
+          <span class="rowText"><span data-i18n="debugMode">调试模式</span><span class="rowSub" data-i18n="debugModeSub">开启后记录详细日志</span></span>
           <span class="switch"><input type="checkbox" id="runningLog" /><span class="track"></span></span>
         </label>
         <div class="row">
-          <button id="showLog" type="button">查看</button>
-          <button id="clearLog" type="button">清空</button>
-          <input id="logSearch" class="searchInput" type="text" placeholder="搜索日志" />
+          <button id="showLog" type="button" data-i18n="viewLog">查看</button>
+          <button id="clearLog" type="button" data-i18n="clearLog">清空</button>
+          <input id="logSearch" class="searchInput" type="text" placeholder="搜索日志" data-i18n-ph="logSearchPh" />
         </div>
         <pre id="logView" class="logView"></pre>
       </div>
     </section>
 
-    <!-- 流量统计 -->
-    <section class="page" id="page-traffic">
-      <h1 class="pageTitle">流量统计</h1>
-      <div class="statGrid statGrid3">
-        <div class="card statCard">
-          <div class="muted">今日上传</div>
-          <div id="tsUp" class="statValue">0 B</div>
-        </div>
-        <div class="card statCard">
-          <div class="muted">今日下载</div>
-          <div id="tsDown" class="statValue">0 B</div>
-        </div>
-        <div class="card statCard">
-          <div class="muted">今日总计</div>
-          <div id="tsTotal" class="statValue">0 B</div>
-        </div>
-      </div>
-      <div class="row">
-        <button id="clearTrafficBtn" type="button" disabled>清除统计（未接通）</button>
-      </div>
-    </section>
-
     <!-- 备份与恢复 -->
     <section class="page" id="page-backup">
-      <h1 class="pageTitle">备份与恢复</h1>
+      <h1 class="pageTitle" data-i18n="navBackup">备份与恢复</h1>
       <div class="card formCard">
-        <h2>导出备份</h2>
-        <p class="hint">只含节点与订阅，设置 / 规则 / 主题不受影响。</p>
+        <h2 data-i18n="exportBackup">导出备份</h2>
+        <p class="hint" data-i18n="exportBackupHint">只含节点与订阅，设置 / 规则 / 主题不受影响。</p>
         <div class="row">
-          <button id="exportBackup" class="primaryBtn" type="button">导出备份</button>
+          <button id="exportBackup" class="primaryBtn" type="button" data-i18n="exportBackup">导出备份</button>
         </div>
       </div>
       <div class="card formCard">
-        <h2>导入备份</h2>
-        <p class="hint">粘贴备份内容恢复节点与订阅。</p>
-        <textarea id="backupText" rows="4" placeholder="恢复备份时把备份内容粘贴到这里"></textarea>
+        <h2 data-i18n="importBackup">导入备份</h2>
+        <p class="hint" data-i18n="importBackupHint">粘贴备份内容恢复节点与订阅。</p>
+        <textarea id="backupText" rows="4" placeholder="恢复备份时把备份内容粘贴到这里" data-i18n-ph="backupTextPh"></textarea>
         <div class="row">
-          <button id="importBackupBtn" type="button">导入备份</button>
+          <button id="importBackupBtn" type="button" data-i18n="importBackup">导入备份</button>
         </div>
       </div>
     </section>
 
     <!-- 关于应用 -->
     <section class="page" id="page-about">
-      <h1 class="pageTitle">关于应用</h1>
+      <h1 class="pageTitle" data-i18n="navAbout">关于应用</h1>
       <div class="card formCard">
-        <div class="infoRow"><span>应用版本</span><span class="muted">0.1.0</span></div>
-        <div class="infoRow"><span>内核版本</span><span class="muted">sing-box 1.15.0-beta.4</span></div>
-        <div class="infoRow"><span>说明</span><span class="muted">基于 Sing-box 内核构建</span></div>
-        <div class="infoRow"><span>地址</span><span class="muted">MuBox-Win</span></div>
-        <div class="infoRow rowDisabled"><span>检查更新</span><button id="checkUpdateBtn" class="smallBtn" type="button" disabled>检查更新（未接通）</button></div>
+        <div class="infoRow"><span data-i18n="appVersion">应用版本</span><span class="muted">0.2.0</span></div>
+        <div class="infoRow"><span data-i18n="kernelVersion">内核版本</span><span class="muted">sing-box 1.15.0-beta.4</span></div>
+        <div class="infoRow"><span data-i18n="aboutDescLabel">说明</span><span class="muted" data-i18n="aboutDesc">基于 Sing-box 内核构建</span></div>
+        <div class="infoRow"><span data-i18n="aboutAddrLabel">地址</span><span class="muted">MuBox-Win</span></div>
+        <div class="infoRow"><span data-i18n="checkUpdate">检查更新</span><button id="checkUpdateBtn" class="smallBtn" type="button" data-i18n="checkUpdate">检查更新</button></div>
+        <div id="checkUpdateResult" class="diagResult muted" style="white-space:pre-line"></div>
         <label class="switchRow">
-          <span class="rowText"><span>自动检查更新</span><span class="rowSub">仅保存设置，检查更新未接通</span></span>
+          <span class="rowText"><span data-i18n="autoCheckUpdate">自动检查更新</span><span class="rowSub" data-i18n="autoCheckUpdateSub">启动时自动检查新版本，有更新时提示</span></span>
           <span class="switch"><input type="checkbox" id="autoCheckUpdate" checked /><span class="track"></span></span>
         </label>
       </div>

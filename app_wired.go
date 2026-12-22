@@ -1,0 +1,255 @@
+package main
+
+// Wired-up diagnostic/settings methods (接通轮 B): backup-DNS health
+// switching, update check, route test, DNS leak test, traffic
+// clearing and delay persistence. Pure/network logic lives in
+// internal/diag so it is unit-testable without Wails.
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"mubox-win/internal/diag"
+	"mubox-win/internal/processlist"
+	"mubox-win/internal/settings"
+)
+
+// appVersion mirrors wails.json productVersion (0.2.0). Keep the
+// two in sync on release.
+const appVersion = "0.2.0"
+
+const updateAPIURL = "https://api.github.com/repos/smallmu1022-pixel/MuBox-Win/releases/latest"
+
+// backupDNSProbeTimeout bounds each direct DoH probe before connect.
+const backupDNSProbeTimeout = 2500 * time.Millisecond
+
+// effectiveRemoteDNSLocked resolves the remote DoH for this
+// connection. With backup DNS enabled it validates the backup
+// address, probes the primary directly (HTTPS POST, example.com),
+// and switches to the backup only when the primary probe fails and
+// the backup probe succeeds; both failing is an explicit error and
+// the caller must not connect. The switch is logged and surfaced in
+// the connect message via a.dnsNote.
+func (a *App) effectiveRemoteDNSLocked() (string, error) {
+	a.dnsNote = ""
+	effective, switched, warning, err := diag.ResolveEffectiveRemoteDNSWithWarning(
+		a.settings.RemoteDNS, a.settings.BackupDNS, a.settings.BackupDNSEnabled,
+		func(serverURL string) error {
+			_, _, perr := diag.ProbeDoH(nil, serverURL, backupDNSProbeTimeout)
+			return perr
+		})
+	if err != nil {
+		a.logLocked("backup dns check failed: " + err.Error())
+		return "", err
+	}
+	if warning != "" {
+		a.dnsNote = warning
+		a.logLocked(warning)
+	}
+	if switched {
+		a.dnsNote = "备用 DNS 已切换（主远程 DNS 直连探测失败，备用探测成功，仍经代理解析）"
+		a.logLocked("备用 DNS 已切换: " + a.settings.RemoteDNS +
+			" -> " + effective +
+			"（主 DoH 直连探测失败，可能是直连被墙而经代理可用；备用仍经代理）")
+	}
+	return effective, nil
+}
+
+// subTimeoutSec returns the configured subscription download
+// timeout in seconds (settings.SubUpdateTimeoutSec).
+func (a *App) subTimeoutSec() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.settings.SubUpdateTimeoutSec <= 0 {
+		return 20
+	}
+	return a.settings.SubUpdateTimeoutSec
+}
+
+// CheckUpdate queries GitHub for the latest MuBox-Win release.
+// 404 (no formal release yet) is reported as such; failures are
+// reported verbatim, never as "already latest".
+func (a *App) CheckUpdate() diag.UpdateResult {
+	return diag.CheckUpdate(nil, updateAPIURL, appVersion)
+}
+
+// RouteTest deduces where target (domain/IP) from process would go
+// under the current settings. See diag.RouteTest for the rule order
+// and its stated limits (no DNS resolution, .cn suffix deduction).
+func (a *App) RouteTest(target, process string) diag.RouteResult {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	in := diag.RouteInput{
+		Mode:                   a.settings.Mode,
+		DefaultRule:            a.settings.DefaultRule,
+		BypassLAN:              a.settings.BypassLAN,
+		DirectProcesses:        a.settings.DirectProcesses,
+		ExcludeSystemProcesses: a.settings.ExcludeSystemProcesses,
+		SystemProcesses:        processlist.SystemProcesses(),
+		GeositeCNEnabled:       geositeCNEnabled(a.settings),
+	}
+	for _, e := range a.settings.ProcessExits {
+		in.ProcessExits = append(in.ProcessExits,
+			diag.ProcessExitRef{Process: e.Process, NodeName: e.NodeName})
+	}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		in.ExitNodeName = a.nodes[a.selected].Name
+	}
+	return diag.RouteTest(in, target, process)
+}
+
+// geositeCNEnabled mirrors configgen.DefaultRuleSets: nil map means
+// all on; the legacy "cn" key covers geosite-cn when the specific
+// key is absent.
+func geositeCNEnabled(s settings.Settings) bool {
+	if s.RuleSets == nil {
+		return true
+	}
+	if v, ok := s.RuleSets["geosite-cn"]; ok {
+		return v
+	}
+	return s.RuleSets["cn"]
+}
+
+// DNSLeakTest really queries: the system resolver (TXT
+// whoami.akamai.net, reporting the resolver egress), and DoH
+// example.com A against the remote/local settings values plus the
+// backup when enabled. Every check reports answers, latency or its
+// verbatim error; the verdict compares the system resolver egress
+// with the exit IP when connected.
+func (a *App) DNSLeakTest() diag.DNSLeakResult {
+	a.mu.Lock()
+	connected := a.engine.Running()
+	remoteDNS := a.settings.RemoteDNS
+	localDNS := a.settings.LocalDNS
+	backupEnabled := a.settings.BackupDNSEnabled
+	backupDNS := a.settings.BackupDNS
+	a.mu.Unlock()
+
+	exitIP := ""
+	if connected {
+		if ip := a.ExitIP(); !strings.HasPrefix(ip, "查询失败") {
+			exitIP = ip
+		}
+	}
+
+	type job struct {
+		name, server string
+		run          func() ([]string, int64, error)
+	}
+	jobs := []job{
+		{"系统解析器", "whoami.akamai.net TXT", func() ([]string, int64, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			start := time.Now()
+			answers, err := net.DefaultResolver.LookupTXT(ctx, "whoami.akamai.net")
+			return answers, time.Since(start).Milliseconds(), err
+		}},
+		{"远程 DNS", remoteDNS, func() ([]string, int64, error) {
+			return diag.ProbeDoH(nil, remoteDNS, 4*time.Second)
+		}},
+		{"本地 DNS", localDNS, func() ([]string, int64, error) {
+			return diag.ProbeDoH(nil, localDNS, 4*time.Second)
+		}},
+	}
+	if backupEnabled {
+		jobs = append(jobs, job{"备用 DNS", backupDNS, func() ([]string, int64, error) {
+			return diag.ProbeDoH(nil, backupDNS, 4*time.Second)
+		}})
+	}
+
+	checks := make([]diag.DNSCheck, len(jobs))
+	var wg sync.WaitGroup
+	for i, j := range jobs {
+		wg.Add(1)
+		go func(i int, j job) {
+			defer wg.Done()
+			answers, latency, err := j.run()
+			check := diag.DNSCheck{
+				Name: j.name, Server: j.server,
+				Answers: []string{}, LatencyMs: latency,
+			}
+			if err != nil {
+				check.Error = err.Error()
+			} else {
+				check.Answers = answers
+			}
+			checks[i] = check
+		}(i, j)
+	}
+	wg.Wait()
+
+	return diag.DNSLeakResult{
+		Connected: connected,
+		ExitIP:    exitIP,
+		Checks:    checks,
+		Verdict:   diag.LeakVerdict(connected, exitIP, checks[0].Answers, checks[0].Error),
+	}
+}
+
+// ClearTraffic zeroes today's traffic counters and persists the
+// cleared state, so a restart does not resurrect them.
+func (a *App) ClearTraffic() Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.traffic.Clear()
+	a.saveTrafficLocked()
+	return a.statusLocked("今日流量统计已清零")
+}
+
+// ---------- delay persistence (delays.json) ----------
+
+// saveDelaysLocked persists measured delays so they survive a
+// restart. Caller holds a.mu.
+func (a *App) saveDelaysLocked() {
+	path, err := configFilePath("delays.json")
+	if err != nil {
+		return
+	}
+	if data, err := json.Marshal(a.delays); err == nil {
+		writeFile600(path, data)
+	}
+}
+
+// clearDelaysFileLocked removes delays.json (清空延迟 must not
+// resurrect on restart). If removal fails it overwrites with an
+// empty map instead. Caller holds a.mu.
+func (a *App) clearDelaysFileLocked() {
+	path, err := configFilePath("delays.json")
+	if err != nil {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		writeFile600(path, []byte("{}"))
+	}
+}
+
+// loadDelays restores persisted delays at startup. A missing file
+// (never measured, or cleared) leaves delays empty.
+func (a *App) loadDelays() {
+	path, err := configFilePath("delays.json")
+	if err != nil {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var stored map[string]int
+	if json.Unmarshal(data, &stored) != nil {
+		return
+	}
+	if a.delays == nil {
+		a.delays = map[string]int{}
+	}
+	for id, ms := range stored {
+		if ms != 0 { // 0 means untested; never persist/restore it
+			a.delays[id] = ms
+		}
+	}
+}

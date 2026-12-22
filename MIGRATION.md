@@ -47,3 +47,16 @@ verification. Phase 1+2 ship as one combined preview.
       traffic/expiry from subscription-userinfo), NSIS installer
       MuBox-Setup.exe (main package) + portable MuBox.exe, close-to-tray
       (X hides to tray, connection stays; tray quit exits and restores)
+- [~] Wiring round (Liu: connect all Win-useful unwired items):
+      app language zh/en, ICMP echo routing (network=icmp direct),
+      GitHub mirror for rule-set downloads (origin/jsdelivr/custom),
+      subscription update timeout, backup DNS health switch (invalid
+      address errors; both probes failing warns and keeps primary via
+      proxy, never blocks), DNS strategy, exclude system processes
+      (direct, both modes), route test, DNS leak auto-detection
+      (system resolver TXT + DoH checks), clear traffic/delays/log
+      (delays persisted, clear survives restart), check update +
+      auto-check on startup, editable delay-test URL. Deleted as
+      useless/duplicate on Windows: admin-permission info row,
+      connection-info page, traffic page (clear moved to home card),
+      diagnostics Ping (one-tap delay test covers it).

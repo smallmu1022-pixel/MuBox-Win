@@ -46,6 +46,9 @@ type TagRef struct {
 // Client talks to one clash_api controller, e.g. http://127.0.0.1:19090.
 type Client struct {
 	BaseURL string
+	// TestURL is the probe target handed to clash_api (延迟测试地址).
+	// Empty means the package default TestURL constant.
+	TestURL string
 	// TimeoutMsOverride overrides the 5000ms probe timeout when >0
 	// (路由设置 延迟超时时间).
 	TimeoutMsOverride int
@@ -69,6 +72,17 @@ func (c *Client) timeoutMs() int {
 	return TimeoutMs
 }
 
+// testURL resolves the probe target: the client's TestURL field
+// when set, otherwise the package default constant.
+func (c *Client) testURL() string {
+	if c != nil {
+		if u := strings.TrimSpace(c.TestURL); u != "" {
+			return u
+		}
+	}
+	return TestURL
+}
+
 func (c *Client) baseURL() string {
 	if c == nil {
 		return ""
@@ -86,9 +100,14 @@ func (c *Client) TestOne(ctx context.Context, tag string) (int, error) {
 	if c.baseURL() == "" {
 		return -1, fmt.Errorf("延迟测试 clash_api 地址为空")
 	}
+	probe := c.testURL()
+	if u, err := url.Parse(probe); err != nil || u.Host == "" ||
+		(!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
+		return -1, fmt.Errorf("延迟测试地址无效: %s", probe)
+	}
 	endpoint := c.baseURL() + "/proxies/" + url.PathEscape(tag) +
 		"/delay?timeout=" + fmt.Sprint(c.timeoutMs()) +
-		"&url=" + url.QueryEscape(TestURL)
+		"&url=" + url.QueryEscape(probe)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return -1, err

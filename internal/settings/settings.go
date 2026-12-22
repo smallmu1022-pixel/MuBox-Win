@@ -6,6 +6,7 @@ package settings
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -15,6 +16,27 @@ import (
 const (
 	ModeGlobal = "global"
 	ModeSmart  = "smart"
+)
+
+// Defaults for the wiring-round settings. Default() and Normalize()
+// share these so a fresh install and an upgraded settings file agree.
+// Boolean defaults (BackupDNSEnabled=true, ICMPEcho=false,
+// ExcludeSystemProcesses=false) cannot be distinguished from an
+// explicit false in an old file, so the app layer fills missing
+// booleans from Default() when loading; Normalize never forces them.
+const (
+	DefaultLanguage         = "zh-CN"
+	DefaultGitHubMirror     = "https://raw.githubusercontent.com/"
+	DefaultSubUpdateTimeout = 20 // seconds, valid 1..120
+	DefaultBackupDNS        = "https://8.8.8.8/dns-query"
+	DefaultDNSStrategy      = "prefer_ipv4"
+	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
+	LanguageZhCN            = "zh-CN"
+	LanguageEnUS            = "en-US"
+	DNSStrategyPreferIPv4   = "prefer_ipv4"
+	DNSStrategyPreferIPv6   = "prefer_ipv6"
+	DNSStrategyIPv4Only     = "ipv4_only"
+	DNSStrategyIPv6Only     = "ipv6_only"
 )
 
 // ProcessExit pins one process to a named exit node (smart mode only).
@@ -50,6 +72,16 @@ type Settings struct {
 	RuleSetAutoUpdate     bool   `json:"ruleSetAutoUpdate"`
 	RuleSetUpdateInterval int    `json:"ruleSetUpdateInterval"` // minutes
 	AutoCheckUpdate       bool   `json:"autoCheckUpdate"`
+	// Wiring-round settings (language/ICMP/mirror/backup DNS/...).
+	Language               string `json:"language"` // zh-CN|en-US
+	ICMPEcho               bool   `json:"icmpEcho"`
+	GitHubMirror           string `json:"githubMirror"` // mirror prefix, default raw.githubusercontent.com
+	SubUpdateTimeoutSec    int    `json:"subUpdateTimeoutSec"`
+	BackupDNSEnabled       bool   `json:"backupDnsEnabled"` // Android default on
+	BackupDNS              string `json:"backupDns"`
+	DNSStrategy            string `json:"dnsStrategy"` // prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
+	ExcludeSystemProcesses bool   `json:"excludeSystemProcesses"`
+	DelayTestURL           string `json:"delayTestUrl"`
 }
 
 // Default mirrors Android defaults: global mode, QUIC blocked, all five
@@ -69,6 +101,11 @@ func Default() Settings {
 		RemoteDNS: "https://1.1.1.1/dns-query",
 		DNSCache:  true, RuleSetAutoUpdate: true,
 		RuleSetUpdateInterval: 1440, AutoCheckUpdate: true,
+		Language: DefaultLanguage, ICMPEcho: false,
+		GitHubMirror: DefaultGitHubMirror, SubUpdateTimeoutSec: DefaultSubUpdateTimeout,
+		BackupDNSEnabled: true, BackupDNS: DefaultBackupDNS,
+		DNSStrategy: DefaultDNSStrategy, ExcludeSystemProcesses: false,
+		DelayTestURL: DefaultDelayTestURL,
 	}
 }
 
@@ -111,6 +148,37 @@ func (s *Settings) Normalize() {
 	if s.RuleSetUpdateInterval < 15 {
 		s.RuleSetUpdateInterval = 1440
 	}
+	// Wiring-round fields. Booleans are left alone here: an old file
+	// missing backupDnsEnabled reads as false, indistinguishable
+	// from an explicit off, so the app layer fills missing booleans
+	// from Default() at load time instead of Normalize forcing them.
+	s.Language = strings.TrimSpace(s.Language)
+	if s.Language != LanguageZhCN && s.Language != LanguageEnUS {
+		s.Language = DefaultLanguage
+	}
+	s.GitHubMirror = normalizeMirror(s.GitHubMirror)
+	if s.SubUpdateTimeoutSec <= 0 {
+		s.SubUpdateTimeoutSec = DefaultSubUpdateTimeout
+	} else if s.SubUpdateTimeoutSec > 120 {
+		s.SubUpdateTimeoutSec = 120
+	}
+	// An invalid non-empty backup DNS is kept, not silently reset:
+	// configgen.Generate rejects it explicitly when enabled, so the
+	// user sees their typo instead of a silent 8.8.8.8 substitution.
+	s.BackupDNS = strings.TrimSpace(s.BackupDNS)
+	if s.BackupDNS == "" {
+		s.BackupDNS = DefaultBackupDNS
+	}
+	s.DNSStrategy = strings.ToLower(strings.TrimSpace(s.DNSStrategy))
+	switch s.DNSStrategy {
+	case DNSStrategyPreferIPv4, DNSStrategyPreferIPv6, DNSStrategyIPv4Only, DNSStrategyIPv6Only:
+	default:
+		s.DNSStrategy = DefaultDNSStrategy
+	}
+	s.DelayTestURL = strings.TrimSpace(s.DelayTestURL)
+	if !validHTTPURL(s.DelayTestURL) {
+		s.DelayTestURL = DefaultDelayTestURL
+	}
 	s.DirectProcesses = normalizeProcesses(s.DirectProcesses)
 	seen := map[string]bool{}
 	exits := s.ProcessExits[:0]
@@ -135,6 +203,35 @@ func (s *Settings) Normalize() {
 		fronts = append(fronts, f)
 	}
 	s.ChainFronts = fronts
+}
+
+// normalizeMirror canonicalises a GitHub mirror prefix: empty or
+// host-less values fall back to the origin, a missing scheme gets
+// https://, and the prefix always ends with "/" so it can replace
+// "https://raw.githubusercontent.com/" directly.
+func normalizeMirror(m string) string {
+	m = strings.TrimSpace(m)
+	if m == "" {
+		return DefaultGitHubMirror
+	}
+	if !strings.Contains(m, "://") {
+		m = "https://" + m
+	}
+	u, err := url.Parse(m)
+	if err != nil || u.Host == "" ||
+		(!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
+		return DefaultGitHubMirror
+	}
+	if !strings.HasSuffix(m, "/") {
+		m += "/"
+	}
+	return m
+}
+
+func validHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" &&
+		(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http"))
 }
 
 func normalizeProcess(p string) string {

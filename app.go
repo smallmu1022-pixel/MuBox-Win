@@ -78,6 +78,7 @@ type App struct {
 	settings    settings.Settings
 	activeMode  string
 	activeChain []string
+	dnsNote     string // backup-DNS switch note for the connect message
 	traffic     *traffic.Tracker
 	fronts      *frontcache.Cache
 	stopPoll    chan struct{}
@@ -97,6 +98,14 @@ func (a *App) startup(ctx context.Context) {
 	a.loadState()
 	a.restoreWindowState(ctx)
 	go a.runTray()
+	if a.settings.AutoCheckUpdate {
+		go func() {
+			res := a.CheckUpdate()
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "update-check", res)
+			}
+		}()
+	}
 	if a.settings.AutoConnect && a.selected >= 0 {
 		go func() { _ = a.Connect() }()
 	}
@@ -323,6 +332,10 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if a.settings.RuleSetAutoUpdate && a.settings.RuleSetUpdateInterval >= 15 {
 		interval = fmt.Sprintf("%dm", a.settings.RuleSetUpdateInterval)
 	}
+	effectiveRemoteDNS, err := a.effectiveRemoteDNSLocked()
+	if err != nil {
+		return nil, nil, err
+	}
 	cfg, err := configgen.Generate(exit, configgen.Options{
 		MixedPort:       a.settings.ProxyPort,
 		MixedListen:     mixedListen,
@@ -342,6 +355,16 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		ServerIP:        serverIP,
 		ClashAPI:        true,
 		LogLevel:        logLevel,
+		// 接通轮 settings, passed through verbatim (A 路 configgen
+		// owns their config semantics).
+		ICMPEcho:               a.settings.ICMPEcho,
+		GitHubMirror:           a.settings.GitHubMirror,
+		BackupDNSEnabled:       a.settings.BackupDNSEnabled,
+		BackupDNS:              a.settings.BackupDNS,
+		DNSStrategy:            a.settings.DNSStrategy,
+		ExcludeSystemProcesses: a.settings.ExcludeSystemProcesses,
+		DelayTestURL:           a.settings.DelayTestURL,
+		EffectiveRemoteDNS:     effectiveRemoteDNS,
 	})
 	return cfg, frontNames, err
 }
@@ -377,7 +400,11 @@ func (a *App) connectLocked() Status {
 		modeName = "智能分流"
 	}
 	a.logLocked("connected mode=" + a.activeMode)
-	return a.statusLocked("已连接（" + modeName + " TUN）")
+	msg := "已连接（" + modeName + " TUN）"
+	if a.dnsNote != "" {
+		msg += "；" + a.dnsNote
+	}
+	return a.statusLocked(msg)
 }
 
 // Disconnect stops the kernel and restores system routing.
@@ -968,6 +995,9 @@ func (a *App) loadState() {
 				if _, ok := raw["autoCheckUpdate"]; !ok {
 					s.AutoCheckUpdate = d.AutoCheckUpdate
 				}
+				if _, ok := raw["backupDnsEnabled"]; !ok {
+					s.BackupDNSEnabled = true
+				}
 				s.Normalize()
 				a.settings = s
 			}
@@ -978,6 +1008,7 @@ func (a *App) loadState() {
 			_ = a.traffic.Unmarshal(data)
 		}
 	}
+	a.loadDelays()
 }
 
 // ---------- window size/position persistence ----------

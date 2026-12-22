@@ -1,0 +1,113 @@
+package settings
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestWiringDefaults(t *testing.T) {
+	d := Default()
+	if d.Language != "zh-CN" || d.ICMPEcho ||
+		d.GitHubMirror != "https://raw.githubusercontent.com/" ||
+		d.SubUpdateTimeoutSec != 20 ||
+		!d.BackupDNSEnabled || d.BackupDNS != "https://8.8.8.8/dns-query" ||
+		d.DNSStrategy != "prefer_ipv4" || d.ExcludeSystemProcesses ||
+		d.DelayTestURL != "https://www.gstatic.com/generate_204" {
+		t.Fatalf("wiring defaults wrong: %+v", d)
+	}
+}
+
+func TestWiringJSONFieldNames(t *testing.T) {
+	raw, err := json.Marshal(Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		`"language"`, `"icmpEcho"`, `"githubMirror"`, `"subUpdateTimeoutSec"`,
+		`"backupDnsEnabled"`, `"backupDns"`, `"dnsStrategy"`,
+		`"excludeSystemProcesses"`, `"delayTestUrl"`,
+	} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("settings JSON missing %s: %s", key, raw)
+		}
+	}
+	// Round-trip through the exact contract names.
+	var s Settings
+	err = json.Unmarshal([]byte(`{"language":"en-US","icmpEcho":true,`+
+		`"githubMirror":"https://cdn.jsdelivr.net/gh/","subUpdateTimeoutSec":45,`+
+		`"backupDnsEnabled":false,"backupDns":"https://9.9.9.9/dns-query",`+
+		`"dnsStrategy":"ipv6_only","excludeSystemProcesses":true,`+
+		`"delayTestUrl":"https://example.com/generate_204"}`), &s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Normalize()
+	if s.Language != "en-US" || !s.ICMPEcho ||
+		s.GitHubMirror != "https://cdn.jsdelivr.net/gh/" ||
+		s.SubUpdateTimeoutSec != 45 || s.BackupDNSEnabled ||
+		s.BackupDNS != "https://9.9.9.9/dns-query" ||
+		s.DNSStrategy != "ipv6_only" || !s.ExcludeSystemProcesses ||
+		s.DelayTestURL != "https://example.com/generate_204" {
+		t.Fatalf("round-trip wrong: %+v", s)
+	}
+}
+
+func TestWiringNormalizeFillsAndValidates(t *testing.T) {
+	// Old file: all wiring fields missing/zero.
+	var s Settings
+	s.Normalize()
+	if s.Language != "zh-CN" ||
+		s.GitHubMirror != "https://raw.githubusercontent.com/" ||
+		s.SubUpdateTimeoutSec != 20 ||
+		s.BackupDNS != "https://8.8.8.8/dns-query" ||
+		s.DNSStrategy != "prefer_ipv4" ||
+		s.DelayTestURL != "https://www.gstatic.com/generate_204" {
+		t.Fatalf("normalize must fill defaults: %+v", s)
+	}
+	// Booleans are NOT forced by Normalize (app layer fills missing
+	// booleans from Default; explicit false must survive).
+	if s.BackupDNSEnabled {
+		t.Fatal("Normalize must not force backupDnsEnabled on")
+	}
+
+	bad := Settings{
+		Language: "fr-FR", GitHubMirror: "  ",
+		SubUpdateTimeoutSec: 999, DNSStrategy: "ipv5",
+		DelayTestURL: "not a url",
+	}
+	bad.Normalize()
+	if bad.Language != "zh-CN" || bad.SubUpdateTimeoutSec != 120 ||
+		bad.DNSStrategy != "prefer_ipv4" ||
+		bad.DelayTestURL != "https://www.gstatic.com/generate_204" ||
+		bad.GitHubMirror != "https://raw.githubusercontent.com/" {
+		t.Fatalf("invalid values must normalise: %+v", bad)
+	}
+
+	neg := Settings{SubUpdateTimeoutSec: -5, DNSStrategy: " Prefer_IPv6 "}
+	neg.Normalize()
+	if neg.SubUpdateTimeoutSec != 20 || neg.DNSStrategy != "prefer_ipv6" {
+		t.Fatalf("negative timeout / strategy case wrong: %+v", neg)
+	}
+
+	// Mirror canonicalisation: scheme added, trailing slash added;
+	// host-less mirror falls back to origin.
+	m := Settings{GitHubMirror: "cdn.jsdelivr.net/gh"}
+	m.Normalize()
+	if m.GitHubMirror != "https://cdn.jsdelivr.net/gh/" {
+		t.Fatalf("mirror canonicalisation wrong: %q", m.GitHubMirror)
+	}
+	m = Settings{GitHubMirror: "https://"}
+	m.Normalize()
+	if m.GitHubMirror != "https://raw.githubusercontent.com/" {
+		t.Fatalf("host-less mirror must fall back: %q", m.GitHubMirror)
+	}
+
+	// Invalid non-empty backup DNS survives Normalize so configgen
+	// can reject it explicitly instead of silently substituting.
+	b := Settings{BackupDNS: "8.8.8.8"}
+	b.Normalize()
+	if b.BackupDNS != "8.8.8.8" {
+		t.Fatalf("invalid backup DNS must be kept for explicit error, got %q", b.BackupDNS)
+	}
+}

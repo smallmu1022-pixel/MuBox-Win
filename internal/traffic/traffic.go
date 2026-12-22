@@ -27,7 +27,13 @@ func New() *Tracker { return &Tracker{now: time.Now} }
 // NewWithClock is for tests.
 func NewWithClock(now func() time.Time) *Tracker { return &Tracker{now: now} }
 
-func (t *Tracker) today() string { return t.now().Format("2006-01-02") }
+func (t *Tracker) today() string {
+	now := t.now
+	if now == nil { // zero-value Tracker: fall back to the real clock
+		now = time.Now
+	}
+	return now().Format("2006-01-02")
+}
 
 // rollover clears counters when the local day changed.
 func (t *Tracker) rollover() {
@@ -55,6 +61,17 @@ func (t *Tracker) Observe(totalUp, totalDown int64) {
 		t.Download += totalDown - t.lastDown
 	}
 	t.lastUp, t.lastDown = totalUp, totalDown
+}
+
+// Clear zeroes today's counters (手动清除今日流量). The baseline is
+// dropped (hasLast=false), so the next Observe only re-baselines at
+// the current cumulative kernel totals instead of adding all
+// pre-clear traffic back in.
+func (t *Tracker) Clear() {
+	t.Day = t.today()
+	t.Upload, t.Download = 0, 0
+	t.lastUp, t.lastDown = 0, 0
+	t.hasLast = false
 }
 
 // Today returns today's upload/download bytes, clearing first if the

@@ -16,9 +16,12 @@ package configgen
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"mubox-win/internal/node"
+	"mubox-win/internal/processlist"
 )
 
 // RuleSet is one remote rule set definition.
@@ -49,6 +52,49 @@ func DefaultRuleSets(enabled map[string]bool) []RuleSet {
 		}
 	}
 	return out
+}
+
+// rawGitHubPrefix is the origin prefix of every default rule-set URL.
+const rawGitHubPrefix = "https://raw.githubusercontent.com/"
+
+// DefaultDelayTestURL is the urltest/delay probe target used when
+// Options.DelayTestURL is empty.
+const DefaultDelayTestURL = "https://www.gstatic.com/generate_204"
+
+// MirrorRuleSetURL rewrites a raw.githubusercontent.com rule-set URL
+// through a GitHub mirror prefix, Android semantics:
+//   - empty mirror or the origin prefix: URL unchanged;
+//   - a jsDelivr mirror (prefix mentions jsdelivr):
+//     https://raw.githubusercontent.com/{user}/{repo}/{branch}/{path}
+//     becomes https://cdn.jsdelivr.net/gh/{user}/{repo}@{branch}/{path};
+//   - any other mirror prefix replaces the origin prefix verbatim
+//     (a missing trailing slash is added).
+//
+// Non-raw URLs and raw URLs too short to split into
+// user/repo/branch/path are returned unchanged — never mangled.
+func MirrorRuleSetURL(rawURL, mirror string) string {
+	mirror = strings.TrimSpace(mirror)
+	if mirror == "" || mirror == rawGitHubPrefix ||
+		mirror == strings.TrimSuffix(rawGitHubPrefix, "/") {
+		return rawURL
+	}
+	if !strings.HasPrefix(rawURL, rawGitHubPrefix) {
+		return rawURL
+	}
+	rest := strings.TrimPrefix(rawURL, rawGitHubPrefix)
+	if strings.Contains(strings.ToLower(mirror), "jsdelivr") {
+		parts := strings.SplitN(rest, "/", 4)
+		if len(parts) < 4 || parts[0] == "" || parts[1] == "" ||
+			parts[2] == "" || parts[3] == "" {
+			return rawURL
+		}
+		return "https://cdn.jsdelivr.net/gh/" + parts[0] + "/" + parts[1] +
+			"@" + parts[2] + "/" + parts[3]
+	}
+	if !strings.HasSuffix(mirror, "/") {
+		mirror += "/"
+	}
+	return mirror + rest
 }
 
 // ProcessExit pins one process name to an exit node.
@@ -86,6 +132,31 @@ type Options struct {
 	RemoteDNS       string // DoH URL via proxy
 	DNSCache        *bool  // nil = true
 	RuleSetInterval string // default 24h
+	// ICMPEcho routes ICMP direct (允许 ICMP); off = no ICMP rule,
+	// so ping follows the final outbound / default rule.
+	ICMPEcho bool
+	// GitHubMirror is the rule-set download mirror prefix; empty or
+	// the raw.githubusercontent.com origin leaves URLs unchanged.
+	GitHubMirror string
+	// BackupDNSEnabled declares a backup-dns DoH server (detour
+	// proxy). BackupDNS must then be a valid https DoH URL.
+	BackupDNSEnabled bool
+	BackupDNS        string
+	// DNSStrategy: prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only;
+	// empty = prefer_ipv4. Applies to dns.strategy and the route
+	// default_domain_resolver alike.
+	DNSStrategy string
+	// ExcludeSystemProcesses routes Windows system processes direct
+	// in both smart and global mode, ahead of user process rules.
+	ExcludeSystemProcesses bool
+	// DelayTestURL is the front urltest probe URL; empty = gstatic
+	// generate_204.
+	DelayTestURL string
+	// EffectiveRemoteDNS, when non-empty, replaces RemoteDNS as the
+	// remote-dns server address. The app health check sets it to
+	// the backup DNS when the primary remote DNS is failing; the
+	// switch decision lives in the app layer, not here.
+	EffectiveRemoteDNS string
 }
 
 func outboundFor(n *node.Node, tag string, opts Options) map[string]any {
@@ -130,6 +201,33 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	if opts.LogLevel == "" {
 		opts.LogLevel = "warn"
 	}
+	strategy := strings.ToLower(strings.TrimSpace(opts.DNSStrategy))
+	if strategy == "" {
+		strategy = "prefer_ipv4"
+	}
+	switch strategy {
+	case "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only":
+	default:
+		return nil, fmt.Errorf("DNS 策略无效: %s（应为 prefer_ipv4/prefer_ipv6/ipv4_only/ipv6_only）", opts.DNSStrategy)
+	}
+	// Backup / effective remote DNS are validated strictly: a typo
+	// must surface here, not as a silently substituted resolver.
+	var backupServer map[string]any
+	if opts.BackupDNSEnabled {
+		srv, err := dohServer("backup-dns", opts.BackupDNS, "proxy")
+		if err != nil {
+			return nil, fmt.Errorf("备用 DNS 地址无效: %s（须为 https DoH 地址，如 https://8.8.8.8/dns-query）", strings.TrimSpace(opts.BackupDNS))
+		}
+		backupServer = srv
+	}
+	var effectiveRemote map[string]any
+	if strings.TrimSpace(opts.EffectiveRemoteDNS) != "" {
+		srv, err := dohServer("remote-dns", opts.EffectiveRemoteDNS, "proxy")
+		if err != nil {
+			return nil, fmt.Errorf("有效远程 DNS 地址无效: %s（须为 https DoH 地址）", strings.TrimSpace(opts.EffectiveRemoteDNS))
+		}
+		effectiveRemote = srv
+	}
 
 	// Outbounds: exit (detour via front urltest when chained), fronts,
 	// specified exits, direct.
@@ -147,7 +245,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			"type":                        "urltest",
 			"tag":                         "front",
 			"outbounds":                   frontTags,
-			"url":                         "https://www.gstatic.com/generate_204",
+			"url":                         delayTestURL(opts.DelayTestURL),
 			"interval":                    "5m",
 			"tolerance":                   50,
 			"interrupt_exist_connections": false,
@@ -185,16 +283,32 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 
 	// Route rules. Order: DNS hijack first (leak prevention), sniff,
-	// DoT reject, QUIC block, then smart-only process/rule-set rules,
-	// private direct, final proxy.
+	// ICMP direct (when allowed), DoT reject, QUIC block, system
+	// processes direct (when excluded), then smart-only user
+	// process/rule-set rules, private direct, final proxy.
 	rules := []map[string]any{
 		{"inbound": []string{"tun-in"}, "port": 53, "action": "hijack-dns"},
 		{"inbound": []string{"tun-in", "mixed-in"}, "action": "sniff", "timeout": "35ms", "sniffer": []string{"tls", "http", "quic"}},
 		{"protocol": "dns", "action": "hijack-dns"},
-		{"port": 853, "action": "reject"},
 	}
+	if opts.ICMPEcho {
+		// Android semantics: ICMP goes direct; without this rule it
+		// follows the final outbound (proxy, or reject when the
+		// smart default rule blocks).
+		rules = append(rules, map[string]any{
+			"network": []string{"icmp"}, "outbound": "direct",
+		})
+	}
+	rules = append(rules, map[string]any{"port": 853, "action": "reject"})
 	if opts.BlockQUIC {
 		rules = append(rules, map[string]any{"protocol": "quic", "action": "reject"})
+	}
+	if opts.ExcludeSystemProcesses {
+		// Both modes, ahead of user process rules: system processes
+		// never enter the proxy, even in global mode.
+		rules = append(rules, map[string]any{
+			"process_name": processlist.SystemProcesses(), "outbound": "direct",
+		})
 	}
 	var ruleSetDefs []map[string]any
 	if opts.Smart {
@@ -212,7 +326,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		for _, rs := range opts.RuleSets {
 			ruleSetDefs = append(ruleSetDefs, map[string]any{
 				"type": "remote", "tag": rs.Tag, "format": "binary",
-				"url": rs.URL, "download_detour": "proxy",
+				"url": MirrorRuleSetURL(rs.URL, opts.GitHubMirror), "download_detour": "proxy",
 				"update_interval": ruleSetInterval(opts),
 			})
 			rule := map[string]any{"rule_set": []string{rs.Tag}}
@@ -243,13 +357,28 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 	localHost, localPath := dohParts(opts.LocalDNS, "223.5.5.5")
 	remoteHost, remotePath := dohParts(opts.RemoteDNS, "1.1.1.1")
+	remoteServer := map[string]any{
+		"type": "https", "tag": "remote-dns", "server": remoteHost, "path": remotePath,
+		"detour": "proxy", "connect_timeout": "10s",
+	}
+	if effectiveRemote != nil {
+		// App health check switched remote DNS to the backup: the
+		// remote-dns tag/final stay, only its address changes.
+		remoteServer = effectiveRemote
+	}
+	dnsServers := []map[string]any{
+		{"type": "https", "tag": "dns-bootstrap", "server": localHost, "path": localPath},
+		remoteServer,
+	}
+	if backupServer != nil {
+		dnsServers = append(dnsServers, backupServer)
+	}
+	dnsServers = append(dnsServers, map[string]any{
+		"type": "https", "tag": "direct-dns", "server": localHost, "path": localPath,
+	})
 	dns := map[string]any{
-		"servers": []map[string]any{
-			{"type": "https", "tag": "dns-bootstrap", "server": localHost, "path": localPath},
-			{"type": "https", "tag": "remote-dns", "server": remoteHost, "path": remotePath, "detour": "proxy", "connect_timeout": "10s"},
-			{"type": "https", "tag": "direct-dns", "server": localHost, "path": localPath},
-		},
-		"final": "remote-dns", "strategy": "prefer_ipv4",
+		"servers": dnsServers,
+		"final":   "remote-dns", "strategy": strategy,
 		"disable_cache": opts.DNSCache != nil && !*opts.DNSCache, "timeout": "10s",
 	}
 	if len(dnsRules) > 0 {
@@ -266,8 +395,13 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 	route := map[string]any{
 		"rules": rules, "final": finalOut,
-		"auto_detect_interface":   true,
-		"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": "ipv4_only"},
+		"auto_detect_interface": true,
+		// The resolver follows the same strategy as dns.strategy:
+		// pinning it to ipv4_only would silently contradict an
+		// ipv6_only/prefer_ipv6 setting for node-server domains
+		// (and break v6-only node servers), while prefer_ipv4
+		// still tries IPv4 first exactly as before.
+		"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": strategy},
 	}
 	if len(ruleSetDefs) > 0 {
 		route["rule_set"] = ruleSetDefs
@@ -309,6 +443,25 @@ const DelayMixedPort = 19091
 // stays off and the cache file is disabled so the test core leaves
 // no state behind. Returns the config and the tags in node order.
 func GenerateDelayTest(nodes []*node.Node, clashPort int) ([]byte, []string, error) {
+	return GenerateDelayTestWithURL(nodes, clashPort, "")
+}
+
+// GenerateDelayTestWithURL is GenerateDelayTest with the user's
+// delay-test URL (延迟测试地址). The probe URL itself never enters
+// this config — clash_api receives it per request as the delay
+// endpoint's url parameter (delay.Client.TestURL) — so the config
+// bytes are identical for any valid URL. The parameter exists so
+// the app passes its configured URL through one call site and an
+// invalid URL fails here explicitly instead of timing out every
+// node. Empty means DefaultDelayTestURL.
+func GenerateDelayTestWithURL(nodes []*node.Node, clashPort int, testURL string) ([]byte, []string, error) {
+	if u := strings.TrimSpace(testURL); u != "" {
+		parsed, err := url.Parse(u)
+		if err != nil || parsed.Host == "" ||
+			(!strings.EqualFold(parsed.Scheme, "https") && !strings.EqualFold(parsed.Scheme, "http")) {
+			return nil, nil, fmt.Errorf("延迟测试地址无效: %s", u)
+		}
+	}
 	if len(nodes) == 0 {
 		return nil, nil, fmt.Errorf("延迟测试没有节点")
 	}
@@ -403,6 +556,43 @@ func ruleSetInterval(opts Options) string {
 		return opts.RuleSetInterval
 	}
 	return "24h"
+}
+
+func delayTestURL(raw string) string {
+	if u := strings.TrimSpace(raw); u != "" {
+		return u
+	}
+	return DefaultDelayTestURL
+}
+
+// dohServer builds a sing-box https DNS server object from a DoH
+// URL, strictly: scheme must be https and a host must be present.
+// Used for backup/effective DNS where a silent fallback would hide
+// a misconfiguration; local/remote keep the lenient dohParts path.
+func dohServer(tag, rawURL, detour string) (map[string]any, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
+		return nil, fmt.Errorf("invalid DoH URL: %q", rawURL)
+	}
+	path := u.Path
+	if path == "" {
+		path = "/dns-query"
+	}
+	srv := map[string]any{
+		"type": "https", "tag": tag, "server": u.Hostname(), "path": path,
+		"connect_timeout": "10s",
+	}
+	if detour != "" {
+		srv["detour"] = detour
+	}
+	if p := u.Port(); p != "" {
+		port, err := strconv.Atoi(p)
+		if err != nil || port < 1 || port > 65535 {
+			return nil, fmt.Errorf("invalid DoH port: %q", rawURL)
+		}
+		srv["server_port"] = port
+	}
+	return srv, nil
 }
 
 // dohParts splits a DoH URL into host and path for sing-box DNS

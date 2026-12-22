@@ -10,7 +10,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
 	"mubox-win/internal/delay"
+	"mubox-win/internal/diag"
 	"mubox-win/internal/group"
 	"mubox-win/internal/node"
 )
@@ -111,35 +111,20 @@ type fetchedSub struct {
 	info    group.UserInfo
 }
 
-func fetchSubscription(rawURL string) (*fetchedSub, error) {
-	rawURL = strings.TrimSpace(rawURL)
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("订阅地址必须以 http:// 或 https:// 开头")
-	}
-	client := &http.Client{Timeout: 20 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+// fetchSubscription downloads and parses one subscription with the
+// configured timeout (settings.SubUpdateTimeoutSec, seconds); a
+// timeout error names the seconds that fired.
+func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
+	// Panels key traffic/expiry headers and node format off the UA.
+	body, header, err := diag.FetchSubscriptionBody(rawURL,
+		time.Duration(timeoutSec)*time.Second, "MuBox-Win/0.2")
 	if err != nil {
 		return nil, err
-	}
-	// Panels key traffic/expiry headers and node format off the UA.
-	req.Header.Set("User-Agent", "MuBox-Win/0.2")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("订阅下载失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("订阅下载失败: HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return nil, fmt.Errorf("订阅读取失败: %w", err)
 	}
 	res := node.ParseImport(string(body))
 	return &fetchedSub{
 		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
-		info: group.ParseUserInfo(resp.Header.Get("subscription-userinfo")),
+		info: group.ParseUserInfo(header.Get("subscription-userinfo")),
 	}, nil
 }
 
@@ -147,7 +132,7 @@ func fetchSubscription(rawURL string) (*fetchedSub, error) {
 // with the same URL) and imports its nodes into that group only.
 func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := fetchSubscription(rawURL)
+	fetched, err := fetchSubscription(rawURL, a.subTimeoutSec())
 	if err != nil {
 		return ImportSummary{Errors: []string{err.Error()}}
 	}
@@ -203,7 +188,7 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	if !ok || g.Kind != group.KindSubscription {
 		return ImportSummary{Errors: []string{"订阅分组不存在"}}
 	}
-	fetched, err := fetchSubscription(g.URL)
+	fetched, err := fetchSubscription(g.URL, a.subTimeoutSec())
 	if err != nil {
 		return ImportSummary{Errors: []string{err.Error()}}
 	}
@@ -506,7 +491,10 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	if !engine.BuiltIn() {
 		return failAll("此构建未包含 sing-box 内核，无法测速")
 	}
-	cfg, tags, err := configgen.GenerateDelayTest(nodes, delayClashPort)
+	a.mu.Lock()
+	delayTestURL := a.settings.DelayTestURL
+	a.mu.Unlock()
+	cfg, tags, err := configgen.GenerateDelayTestWithURL(nodes, delayClashPort, delayTestURL)
 	if err != nil {
 		return failAll(err.Error())
 	}
@@ -523,6 +511,7 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	client := &delay.Client{
 		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", delayClashPort),
 		TimeoutMsOverride: timeoutMs,
+		TestURL:           delayTestURL,
 	}
 	ready := false
 	deadline := time.Now().Add(5 * time.Second)
@@ -579,13 +568,16 @@ func (a *App) recordDelays(results []delay.Result) {
 	for _, r := range results {
 		a.delays[r.ID] = r.DelayMs
 	}
+	a.saveDelaysLocked()
 }
 
-// ClearDelays forgets all measured delays （清空延迟）.
+// ClearDelays forgets all measured delays （清空延迟） and deletes
+// the persisted delays.json so a restart does not resurrect them.
 func (a *App) ClearDelays() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.delays = map[string]int{}
+	a.clearDelaysFileLocked()
 	return a.statusLocked("延迟已清空")
 }
 
