@@ -87,6 +87,11 @@ VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即运行 MuBox"
 
+; Directory page: the user may freely choose any drive/folder
+; (C:, D:, E:, F:, ...). The default is C:\Program Files\MuBox and an
+; upgrade pre-fills the previous install directory (see .onInit).
+!define MUI_DIRECTORYPAGE_TEXT_TOP "选择 MuBox 的安装文件夹。可以自由选择任意盘符和文件夹（例如 C、D、E、F 盘），不局限于 C 盘。"
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "安装文件夹（可点“浏览”选择任意盘符）"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -105,6 +110,16 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext all
+  ; Remember the previous install directory on upgrade, whichever drive
+  ; it is on. Read manually under the 64-bit registry view: the
+  ; InstallDirRegKey lookup runs before .onInit in the installer's
+  ; default (32-bit) view and would miss the value written below with
+  ; SetRegView 64. A fresh install keeps the $PROGRAMFILES64\MuBox
+  ; default; the directory page lets the user change it to any drive.
+  ReadRegStr $0 HKLM "Software\MuBox" "InstallDir"
+  ${If} $0 != ""
+    StrCpy $INSTDIR $0
+  ${EndIf}
 FunctionEnd
 
 Section "MuBox" SecMain
