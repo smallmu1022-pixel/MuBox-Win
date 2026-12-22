@@ -48,11 +48,87 @@ type Group struct {
 	// DNSPreResolve mirrors Android per-profile dnsPreResolve
 	// (default on; nil = on for groups saved before this field).
 	DNSPreResolve *bool `json:"dnsPreResolve,omitempty"`
+	// DNSPreResolveServer: cloudflare|google|alidns (Android
+	// subscription-options dialog radio; empty = cloudflare).
+	DNSPreResolveServer string `json:"dnsPreResolveServer,omitempty"`
+	// DNSOverride: write pre-resolved node IPs into the generated
+	// config server field (nil = off, Android default).
+	DNSOverride *bool `json:"dnsOverride,omitempty"`
+}
+
+// Pre-resolve DNS server choices (Android dialog radio options).
+const (
+	PreResolveCloudflare = "cloudflare"
+	PreResolveGoogle     = "google"
+	PreResolveAliDNS     = "alidns"
+)
+
+// NormalizePreResolveServer maps any stored/entered value to a
+// known choice; unknown/empty becomes the Cloudflare default.
+func NormalizePreResolveServer(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case PreResolveGoogle, "8.8.8.8":
+		return PreResolveGoogle
+	case PreResolveAliDNS, "ali", "223.5.5.5":
+		return PreResolveAliDNS
+	default:
+		return PreResolveCloudflare
+	}
+}
+
+// PreResolveServerChoice is the effective radio selection.
+func (g Group) PreResolveServerChoice() string {
+	return NormalizePreResolveServer(g.DNSPreResolveServer)
+}
+
+// PreResolveServerIP is the DoH resolver IP for the choice.
+func (g Group) PreResolveServerIP() string {
+	switch g.PreResolveServerChoice() {
+	case PreResolveGoogle:
+		return "8.8.8.8"
+	case PreResolveAliDNS:
+		return "223.5.5.5"
+	default:
+		return "1.1.1.1"
+	}
+}
+
+// PreResolveServerLabel is the dialog/log label, e.g.
+// "阿里 DNS (223.5.5.5)" — the log line proves which server ran.
+func (g Group) PreResolveServerLabel() string {
+	switch g.PreResolveServerChoice() {
+	case PreResolveGoogle:
+		return "Google (8.8.8.8)"
+	case PreResolveAliDNS:
+		return "阿里 DNS (223.5.5.5)"
+	default:
+		return "Cloudflare (1.1.1.1)"
+	}
+}
+
+// DNSOverrideEnabled reports the effective DNS 覆写 toggle.
+func (g Group) DNSOverrideEnabled() bool {
+	return g.DNSOverride != nil && *g.DNSOverride
+}
+
+// SetDNSOverride records an explicit DNS 覆写 choice.
+func (g *Group) SetDNSOverride(enabled bool) {
+	v := enabled
+	g.DNSOverride = &v
 }
 
 // PreResolveEnabled reports the effective DNS pre-resolve toggle.
 func (g Group) PreResolveEnabled() bool {
 	return g.DNSPreResolve == nil || *g.DNSPreResolve
+}
+
+// SetPreResolveEnabled records an explicit DNS pre-resolve choice
+// (e.g. the checkbox shown before saving an imported subscription),
+// so an unchecked choice persists as false instead of falling back
+// to the default-on nil state.
+func (g *Group) SetPreResolveEnabled(enabled bool) {
+	v := enabled
+	g.DNSPreResolve = &v
 }
 
 // ManualGroup returns the built-in group holding hand-imported nodes.

@@ -84,6 +84,7 @@ type App struct {
 	fronts      *frontcache.Cache
 	stopPoll    chan struct{}
 	quitting    bool
+	pendingImp  *pendingImport // fetched import awaiting save confirmation
 }
 
 func NewApp() *App {
@@ -316,20 +317,39 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 			exits = append(exits, configgen.ProcessExit{Process: r.Process, Node: r.Node})
 		}
 	}
-	// Pre-resolve front/exit domains (race + cache + stale fallback).
+	// Pre-resolve front/exit domains via each node's subscription
+	// options: resolution uses the chosen DoH server, and the IP is
+	// written into the generated config only when that subscription
+	// has DNS 覆写 on (otherwise the domain + bootstrap resolver
+	// stay, exactly as the Android dialog promises).
 	serverIP := map[string]string{}
 	var frontNames []string
-	for _, f := range fronts {
-		frontNames = append(frontNames, f.Name)
-		if ip, _, err := a.fronts.Resolve(f.Server); err == nil {
-			serverIP[f.Name] = ip
+	resolveNode := func(n *node.Node) {
+		preResolve, serverIPAddr, override := true, "1.1.1.1", false
+		if g, ok := a.groupByIDLocked(n.GroupID); ok {
+			preResolve, serverIPAddr, override = g.PreResolveEnabled(), g.PreResolveServerIP(), g.DNSOverrideEnabled()
+		}
+		if !preResolve && !override {
+			return
+		}
+		if ip, _, err := a.fronts.ResolveVia(serverIPAddr, n.Server); err == nil && override {
+			serverIP[n.Name] = ip
 		}
 	}
-	hitExit := a.fronts.Cached(exit.Server)
-	if ip, _, err := a.fronts.Resolve(exit.Server); err == nil {
-		serverIP[exit.Name] = ip
+	for _, f := range fronts {
+		frontNames = append(frontNames, f.Name)
+		resolveNode(f)
 	}
-	a.logLocked(fmt.Sprintf("dns_preresolve connect exit=%s cache_hit=%v fronts=%d", exit.Name, hitExit, len(fronts)))
+	hitExit := a.fronts.Cached(exit.Server)
+	resolveNode(exit)
+	for _, e := range exits {
+		resolveNode(e.Node)
+	}
+	exitOverride := false
+	if g, ok := a.groupByIDLocked(exit.GroupID); ok {
+		exitOverride = g.DNSOverrideEnabled()
+	}
+	a.logLocked(fmt.Sprintf("dns_preresolve connect exit=%s cache_hit=%v dns_override=%v fronts=%d", exit.Name, hitExit, exitOverride, len(fronts)))
 	logLevel := "warn"
 	if a.settings.RunningLog {
 		logLevel = "info"

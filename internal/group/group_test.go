@@ -109,3 +109,55 @@ func TestGroupJSONCamelCase(t *testing.T) {
 		}
 	}
 }
+
+// The pre-save DNS 预解析 checkbox choice must persist exactly:
+// unchecked stays off after a save/load round-trip (not default-on),
+// checked stays on, and legacy groups without the field default on.
+func TestPreResolveChoicePersists(t *testing.T) {
+	if !(Group{}).PreResolveEnabled() {
+		t.Fatal("legacy group without field must default DNS pre-resolve on")
+	}
+	for _, want := range []bool{true, false} {
+		g := Group{ID: "g-1", Kind: KindSubscription}
+		g.SetPreResolveEnabled(want)
+		raw, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back Group
+		if err := json.Unmarshal(raw, &back); err != nil {
+			t.Fatal(err)
+		}
+		if back.PreResolveEnabled() != want {
+			t.Fatalf("choice %v did not persist: %s", want, raw)
+		}
+	}
+}
+
+func TestPreResolveServerChoiceAndOverride(t *testing.T) {
+	g := Group{}
+	if g.PreResolveServerChoice() != PreResolveCloudflare || g.PreResolveServerIP() != "1.1.1.1" {
+		t.Fatal("default pre-resolve server must be Cloudflare 1.1.1.1")
+	}
+	if g.DNSOverrideEnabled() {
+		t.Fatal("DNS override must default off")
+	}
+	g.DNSPreResolveServer = "alidns"
+	if g.PreResolveServerIP() != "223.5.5.5" || g.PreResolveServerLabel() != "阿里 DNS (223.5.5.5)" {
+		t.Fatalf("alidns mapping wrong: %s %s", g.PreResolveServerIP(), g.PreResolveServerLabel())
+	}
+	g.DNSPreResolveServer = "8.8.8.8"
+	if g.PreResolveServerChoice() != PreResolveGoogle {
+		t.Fatal("8.8.8.8 must normalize to google")
+	}
+	g.DNSPreResolveServer = "bogus"
+	if g.PreResolveServerChoice() != PreResolveCloudflare {
+		t.Fatal("unknown server must fall back to cloudflare")
+	}
+	g.SetDNSOverride(true)
+	raw, _ := json.Marshal(g)
+	var back Group
+	if err := json.Unmarshal(raw, &back); err != nil || !back.DNSOverrideEnabled() {
+		t.Fatalf("dns override choice must persist: %s", raw)
+	}
+}

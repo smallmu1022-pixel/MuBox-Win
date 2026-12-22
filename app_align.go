@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mubox-win/internal/configgen"
+	"mubox-win/internal/group"
 	"mubox-win/internal/node"
 	"mubox-win/internal/settings"
 	"mubox-win/internal/winreg"
@@ -160,8 +161,7 @@ func (a *App) SetGroupDNSPreResolve(id string, enabled bool) Status {
 	a.mu.Lock()
 	for i := range a.groups {
 		if a.groups[i].ID == id {
-			v := enabled
-			a.groups[i].DNSPreResolve = &v
+			a.groups[i].SetPreResolveEnabled(enabled)
 			a.saveNodesLocked()
 			name := a.groups[i].Name
 			msg := "订阅「" + name + "」已关闭 DNS 预解析"
@@ -181,17 +181,56 @@ func (a *App) SetGroupDNSPreResolve(id string, enabled bool) Status {
 	return st
 }
 
+// SetGroupOptions saves the Android subscription-options dialog
+// state for one group: 自动更新 / DNS 预解析+服务器三选一 / DNS 覆写.
+// Confirming with pre-resolve on re-runs it via the chosen server.
+func (a *App) SetGroupOptions(id string, autoUpdate, dnsPreResolve bool, dnsServer string, dnsOverride bool) Status {
+	a.mu.Lock()
+	for i := range a.groups {
+		if a.groups[i].ID == id {
+			g := &a.groups[i]
+			g.AutoUpdate = autoUpdate
+			if g.UpdateIntervalMin < 15 {
+				g.UpdateIntervalMin = 1440
+			}
+			g.SetPreResolveEnabled(dnsPreResolve)
+			g.DNSPreResolveServer = group.NormalizePreResolveServer(dnsServer)
+			g.SetDNSOverride(dnsOverride)
+			a.saveNodesLocked()
+			msg := fmt.Sprintf("订阅「%s」选项已保存：自动更新%s，DNS 预解析%s（%s），DNS 覆写%s",
+				g.Name, onOff(autoUpdate), onOff(dnsPreResolve), g.PreResolveServerLabel(), onOff(dnsOverride))
+			st := a.statusLocked(msg)
+			a.mu.Unlock()
+			if dnsPreResolve {
+				go a.preResolveGroup(id)
+			}
+			return st
+		}
+	}
+	st := a.statusLocked("订阅分组不存在")
+	a.mu.Unlock()
+	return st
+}
+
+func onOff(v bool) string {
+	if v {
+		return "开"
+	}
+	return "关"
+}
+
 // preResolveGroup pre-resolves every node domain in one group into
 // the frontcache (best-effort background, never blocks import), and
 // logs the hit count so the running log can prove it ran.
 func (a *App) preResolveGroup(id string) {
 	a.mu.Lock()
 	var hosts []string
-	name := ""
+	name, serverIP, serverLabel := "", "1.1.1.1", "Cloudflare (1.1.1.1)"
 	enabled := false
 	for _, g := range a.groups {
 		if g.ID == id {
 			name, enabled = g.Name, g.PreResolveEnabled()
+			serverIP, serverLabel = g.PreResolveServerIP(), g.PreResolveServerLabel()
 		}
 	}
 	if enabled {
@@ -205,8 +244,8 @@ func (a *App) preResolveGroup(id string) {
 	if !enabled || len(hosts) == 0 {
 		return
 	}
-	ok, total := a.fronts.PreResolve(hosts)
+	ok, total := a.fronts.PreResolveVia(serverIP, hosts)
 	a.mu.Lock()
-	a.logLocked(fmt.Sprintf("dns_preresolve group=%s ok=%d/%d", name, ok, total))
+	a.logLocked(fmt.Sprintf("dns_preresolve group=%s server=%s ok=%d/%d", name, serverLabel, ok, total))
 	a.mu.Unlock()
 }

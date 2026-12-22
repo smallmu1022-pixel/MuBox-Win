@@ -29,18 +29,20 @@ import (
 
 // GroupView is the credential-free group card shown in 配置管理.
 type GroupView struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Kind              string `json:"kind"`
-	URL               string `json:"url"`
-	Enabled           bool   `json:"enabled"`
-	NodeCount         int    `json:"nodeCount"`
-	UpdatedAt         int64  `json:"updatedAt"`
-	TrafficText       string `json:"trafficText"`
-	ExpireText        string `json:"expireText"`
-	AutoUpdate        bool   `json:"autoUpdate"`
-	UpdateIntervalMin int    `json:"updateIntervalMin"`
-	DNSPreResolve     bool   `json:"dnsPreResolve"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Kind                string `json:"kind"`
+	URL                 string `json:"url"`
+	Enabled             bool   `json:"enabled"`
+	NodeCount           int    `json:"nodeCount"`
+	UpdatedAt           int64  `json:"updatedAt"`
+	TrafficText         string `json:"trafficText"`
+	ExpireText          string `json:"expireText"`
+	AutoUpdate          bool   `json:"autoUpdate"`
+	UpdateIntervalMin   int    `json:"updateIntervalMin"`
+	DNSPreResolve       bool   `json:"dnsPreResolve"`
+	DNSPreResolveServer string `json:"dnsPreResolveServer"`
+	DNSOverride         bool   `json:"dnsOverride"`
 }
 
 func (a *App) ensureManualLocked() {
@@ -103,6 +105,7 @@ func (a *App) ListGroups() []GroupView {
 			Enabled: g.Enabled, NodeCount: count, UpdatedAt: g.UpdatedAt,
 			TrafficText: g.TrafficText(), ExpireText: g.ExpireText(),
 			AutoUpdate: g.AutoUpdate, UpdateIntervalMin: g.UpdateIntervalMin, DNSPreResolve: g.PreResolveEnabled(),
+			DNSPreResolveServer: g.PreResolveServerChoice(), DNSOverride: g.DNSOverrideEnabled(),
 		})
 	}
 	return out
@@ -142,8 +145,150 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 	}, nil
 }
 
+// pendingImport is a fetched subscription (or clipboard node links)
+// held in memory until the user confirms saving it. Nothing is
+// persisted while it is pending, so the DNS 预解析 checkbox shown
+// before saving is a real pre-save choice.
+type pendingImport struct {
+	token   string
+	kind    string // "subscription" | "text"
+	name    string
+	rawURL  string
+	text    string
+	fetched *fetchedSub
+}
+
+// ImportPreview is what the confirm-before-save dialog shows.
+type ImportPreview struct {
+	Token               string   `json:"token"`
+	Kind                string   `json:"kind"`
+	Name                string   `json:"name"`
+	NodeCount           int      `json:"nodeCount"`
+	Skipped             int      `json:"skipped"`
+	Errors              []string `json:"errors"`
+	Existing            bool     `json:"existing"`
+	DNSPreResolve       bool     `json:"dnsPreResolve"` // checkbox initial state
+	AutoUpdate          bool     `json:"autoUpdate"`
+	DNSPreResolveServer string   `json:"dnsPreResolveServer"`
+	DNSOverride         bool     `json:"dnsOverride"`
+}
+
+// subscriptionOptions is the Android subscription-options dialog
+// state: 自动更新 / DNS 预解析+服务器 / DNS 覆写.
+type subscriptionOptions struct {
+	autoUpdate  bool
+	preResolve  bool
+	server      string
+	dnsOverride bool
+}
+
+// subscriptionDisplayName applies the naming priority: user-typed,
+// then recognised airport name, then existing group, then host.
+func subscriptionDisplayName(name string, fetched *fetchedSub, existing, rawURL string) string {
+	switch {
+	case strings.TrimSpace(name) != "":
+		return strings.TrimSpace(name)
+	case fetched != nil && fetched.name != "":
+		return fetched.name
+	case existing != "":
+		return existing
+	default:
+		if u, err := url.Parse(rawURL); err == nil {
+			return u.Host
+		}
+		return rawURL
+	}
+}
+
+// PreviewSubscription fetches a subscription without saving it, so
+// the UI can show the confirm dialog (with the DNS 预解析 checkbox,
+// default checked; an existing group keeps its saved choice).
+func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
+	rawURL = strings.TrimSpace(rawURL)
+	fetched, err := fetchSubscription(rawURL, a.subTimeoutSec())
+	if err != nil {
+		return ImportPreview{Errors: []string{err.Error()}}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	existingName, existing := "", false
+	opts := subscriptionOptions{preResolve: true, server: group.PreResolveCloudflare}
+	for _, g := range a.groups {
+		if g.Kind == group.KindSubscription && g.URL == rawURL {
+			existingName, existing = g.Name, true
+			opts = subscriptionOptions{g.AutoUpdate, g.PreResolveEnabled(), g.PreResolveServerChoice(), g.DNSOverrideEnabled()}
+			break
+		}
+	}
+	display := subscriptionDisplayName(name, fetched, existingName, rawURL)
+	token := group.NewID()
+	a.pendingImp = &pendingImport{token: token, kind: "subscription", name: name, rawURL: rawURL, fetched: fetched}
+	return ImportPreview{
+		Token: token, Kind: "subscription", Name: display,
+		NodeCount: len(fetched.nodes), Skipped: fetched.skipped,
+		Errors: fetched.errors, Existing: existing, DNSPreResolve: opts.preResolve,
+		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
+	}
+}
+
+// ConfirmImportPreview saves a previewed import with the user's
+// DNS 预解析 choice: checked saves the per-subscription toggle on
+// and pre-resolves all node domains in the background; unchecked
+// saves it off (the 配置管理 group menu reflects the same state).
+func (a *App) ConfirmImportPreview(token string, autoUpdate, dnsPreResolve bool, dnsServer string, dnsOverride bool) ImportSummary {
+	opts := subscriptionOptions{autoUpdate, dnsPreResolve, group.NormalizePreResolveServer(dnsServer), dnsOverride}
+	a.mu.Lock()
+	pending := a.pendingImp
+	if pending == nil || pending.token != token {
+		a.mu.Unlock()
+		return ImportSummary{Errors: []string{"导入预览已失效，请重新导入"}}
+	}
+	a.pendingImp = nil
+	if pending.kind == "text" {
+		// Clipboard node links land in 自建节点; the checkbox choice
+		// is stored on that group and honoured immediately.
+		a.ensureManualLocked()
+		for i := range a.groups {
+			if a.groups[i].ID == group.ManualGroupID {
+				a.groups[i].SetPreResolveEnabled(opts.preResolve)
+				a.groups[i].DNSPreResolveServer = opts.server
+				a.groups[i].SetDNSOverride(opts.dnsOverride)
+			}
+		}
+		a.mu.Unlock()
+		sum := a.importText(pending.text, "")
+		if sum.Added > 0 {
+			sum.Message = fmt.Sprintf("剪贴板导入完成：成功 %d 个节点", sum.Added)
+			if sum.Skipped > 0 {
+				sum.Message += fmt.Sprintf("，跳过 %d 个（重复/信息节点）", sum.Skipped)
+			}
+			if opts.preResolve {
+				go a.preResolveGroup(group.ManualGroupID)
+			}
+		} else {
+			sum.Message = "剪贴板导入失败：没有可导入的节点"
+		}
+		return sum
+	}
+	sum := a.saveSubscriptionLocked(pending.name, pending.rawURL, pending.fetched, &opts)
+	a.mu.Unlock()
+	return sum
+}
+
+// CancelImportPreview drops a previewed import without saving.
+func (a *App) CancelImportPreview(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pendingImp != nil && a.pendingImp.token == token {
+		a.pendingImp = nil
+	}
+}
+
 // AddSubscription creates a subscription group (or updates the group
 // with the same URL) and imports its nodes into that group only.
+// Legacy direct-save entry: a new group defaults DNS 预解析 on, an
+// existing group keeps its saved choice.
 func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 	rawURL = strings.TrimSpace(rawURL)
 	fetched, err := fetchSubscription(rawURL, a.subTimeoutSec())
@@ -152,6 +297,14 @@ func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.saveSubscriptionLocked(name, rawURL, fetched, nil)
+}
+
+// saveSubscriptionLocked persists a fetched subscription. A non-nil
+// opts is the explicit pre-save options-dialog choice and is
+// stored on the group; nil preserves the existing/default state.
+// Caller holds a.mu.
+func (a *App) saveSubscriptionLocked(name, rawURL string, fetched *fetchedSub, opts *subscriptionOptions) ImportSummary {
 	a.ensureManualLocked()
 	var g *group.Group
 	for i := range a.groups {
@@ -170,26 +323,31 @@ func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 		g = &a.groups[len(a.groups)-1]
 		created = true
 	}
-	// Naming priority: the name the user typed, then the airport
-	// name recognised from the response headers, then the existing
-	// group name; ProfileName already falls back to the host, so
-	// the group is never left unnamed.
-	switch {
-	case strings.TrimSpace(name) != "":
-		g.Name = strings.TrimSpace(name)
-	case fetched.name != "":
-		g.Name = fetched.name
-	case g.Name == "":
-		if u, uerr := url.Parse(rawURL); uerr == nil {
-			g.Name = u.Host
+	g.Name = subscriptionDisplayName(name, fetched, g.Name, rawURL)
+	if opts != nil {
+		g.AutoUpdate = opts.autoUpdate
+		if g.UpdateIntervalMin < 15 {
+			g.UpdateIntervalMin = 1440
 		}
+		g.SetPreResolveEnabled(opts.preResolve)
+		g.DNSPreResolveServer = group.NormalizePreResolveServer(opts.server)
+		g.SetDNSOverride(opts.dnsOverride)
 	}
 	msg := a.replaceGroupNodesLocked(g, fetched)
 	a.saveNodesLocked()
-	go a.preResolveGroup(g.ID) // DNS 预解析：后台 best-effort，不阻塞导入
+	if g.PreResolveEnabled() {
+		go a.preResolveGroup(g.ID) // DNS 预解析：后台 best-effort，不阻塞导入
+	}
 	verb := "订阅「" + g.Name + "」已更新"
 	if created {
 		verb = "订阅「" + g.Name + "」已添加"
+	}
+	if opts != nil {
+		if opts.preResolve {
+			verb += "，DNS 预解析已开启（" + g.PreResolveServerLabel() + "）"
+		} else {
+			verb += "，DNS 预解析已关闭"
+		}
 	}
 	if msg != "" {
 		verb += "；" + msg

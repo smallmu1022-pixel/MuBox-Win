@@ -1014,3 +1014,5 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 .groupCapsuleDot { width: 8px; height: 8px; border-radius: 50%; background: rgba(160,170,180,.55); flex: 0 0 auto; }
 .groupCapsule.active .groupCapsuleDot { background: #2ee06f; box-shadow: 0 0 8px rgba(46,224,111,.9); }
 .groupCapsuleCount { font-size: 11px; opacity: .75; background: rgba(127,140,160,.22); border-radius: 999px; padding: 1px 7px; }
+
+.radioRow { display: flex; align-items: center; gap: 10px; padding: 8px 2px; cursor: pointer; }

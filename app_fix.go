@@ -282,6 +282,61 @@ func (a *App) AddSocksNode(name, server string, port int, username, password str
 	return ImportSummary{Added: 1, Total: len(a.nodes), Message: msg}
 }
 
+// PreviewClipboardImport reads the clipboard and previews the
+// import without saving: a single http(s) URL previews as a
+// subscription, anything else as node links into 自建节点. The UI
+// shows the confirm dialog (DNS 预解析 checkbox, default checked)
+// and only ConfirmImportPreview persists anything.
+func (a *App) PreviewClipboardImport() ImportPreview {
+	if a.ctx == nil {
+		return ImportPreview{Errors: []string{"剪贴板不可用（应用未就绪）"}}
+	}
+	text, err := runtime.ClipboardGetText(a.ctx)
+	if err != nil {
+		return ImportPreview{Errors: []string{"读取剪贴板失败: " + err.Error()}}
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ImportPreview{Errors: []string{"剪贴板为空，请先复制节点链接或订阅地址"}}
+	}
+	var lines []string
+	for _, line := range strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r'
+	}) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 1 && isHTTPURL(lines[0]) {
+		return a.PreviewSubscription("", lines[0])
+	}
+	res := node.ParseImport(text)
+	if len(res.Nodes) == 0 {
+		msg := "剪贴板导入失败：没有可导入的节点"
+		if len(res.Errors) > 0 {
+			msg += "：" + strings.Join(res.Errors, "；")
+		}
+		return ImportPreview{Errors: []string{msg}}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	opts := subscriptionOptions{preResolve: true, server: group.PreResolveCloudflare}
+	for _, g := range a.groups {
+		if g.ID == group.ManualGroupID {
+			opts = subscriptionOptions{g.AutoUpdate, g.PreResolveEnabled(), g.PreResolveServerChoice(), g.DNSOverrideEnabled()}
+		}
+	}
+	token := group.NewID()
+	a.pendingImp = &pendingImport{token: token, kind: "text", name: "自建节点", text: text}
+	return ImportPreview{
+		Token: token, Kind: "text", Name: "自建节点",
+		NodeCount: len(res.Nodes), Skipped: res.Skipped,
+		Errors: res.Errors, DNSPreResolve: opts.preResolve,
+		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
+	}
+}
+
 // ImportFromClipboard imports whatever is on the clipboard: a
 // single http(s) URL is treated as a subscription (airport name
 // recognised from its headers), anything else as node links / a

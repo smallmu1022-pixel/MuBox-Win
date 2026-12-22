@@ -158,6 +158,14 @@ const I18N = {
     addAria: "添加", addSocks: "手动添加 SOCKS", clipboardImport: "剪贴板导入",
     clipboardImporting: "正在从剪贴板导入…", clipboardUnsupported: "此构建不支持剪贴板导入。",
     clipboardNoResult: "剪贴板里没有可导入的节点链接。",
+    confirmSaveImport: "确认保存", dnsPreResolve: "DNS 预解析",
+    dnsPreResolveSub: "将节点域名预解析为 IP，绕过 DNS 污染",
+    autoUpdate: "自动更新", dnsServer: "DNS 服务器", aliDns: "阿里 DNS",
+    dnsOverride: "DNS 覆写", dnsOverrideSub: "将预解析的 IP 覆写进配置",
+    confirmBtn: "确定", subOptions: "订阅选项",
+    importPreviewInfo: "「{name}」共 {n} 个节点，确认后保存。",
+    importPreviewExisting: "「{name}」已存在，将更新为 {n} 个节点，确认后保存。",
+    importPreviewUnsupported: "此构建不支持导入确认。",
     editNodeTitle: "编辑自建节点", serverConfig: "服务器配置", nodeDetailTitle: "节点详情（只读）",
     detailBtn: "详情", secServer: "服务器设置", secTransport: "传输配置", secTls: "TLS 设置",
     fConfigName: "配置名称", fServer: "服务器地址", fPort: "服务器端口", fUuid: "UUID",
@@ -322,6 +330,14 @@ const I18N = {
     clipboardImporting: "Importing from clipboard…",
     clipboardUnsupported: "This build does not support clipboard import.",
     clipboardNoResult: "No importable node links found on the clipboard.",
+    confirmSaveImport: "Confirm Save", dnsPreResolve: "DNS Pre-resolve",
+    dnsPreResolveSub: "Pre-resolve node domains to IPs, bypassing DNS pollution",
+    autoUpdate: "Auto Update", dnsServer: "DNS Server", aliDns: "AliDNS",
+    dnsOverride: "DNS Override", dnsOverrideSub: "Write pre-resolved IPs into the config",
+    confirmBtn: "Confirm", subOptions: "Subscription Options",
+    importPreviewInfo: "\"{name}\" has {n} nodes. Confirm to save.",
+    importPreviewExisting: "\"{name}\" already exists and will update to {n} nodes. Confirm to save.",
+    importPreviewUnsupported: "This build does not support import confirmation.",
     editNodeTitle: "Edit My Node", serverConfig: "Server Configuration", nodeDetailTitle: "Node Detail (read-only)",
     detailBtn: "Detail", secServer: "Server Settings", secTransport: "Transport", secTls: "TLS Settings",
     fConfigName: "Config Name", fServer: "Server Address", fPort: "Server Port", fUuid: "UUID",
@@ -1077,6 +1093,65 @@ function fmtUpdatedAt(v) {
     " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
 }
 
+/* 订阅选项控件（编辑页内嵌，与选项弹窗/导入确认同状态） */
+function buildOptionsControls(g) {
+  const wrap = document.createElement("div");
+  const mkSwitch = (labelKey, subKey, checked) => {
+    const row = document.createElement("label");
+    row.className = "switchRow";
+    const text = document.createElement("span");
+    text.className = "rowText";
+    const main = document.createElement("span");
+    main.textContent = t(labelKey);
+    text.appendChild(main);
+    if (subKey) {
+      const sub = document.createElement("span");
+      sub.className = "rowSub";
+      sub.textContent = t(subKey);
+      text.appendChild(sub);
+    }
+    const sw = document.createElement("span");
+    sw.className = "switch";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = !!checked;
+    const track = document.createElement("span");
+    track.className = "track";
+    sw.append(input, track);
+    row.append(text, sw);
+    wrap.appendChild(row);
+    return input;
+  };
+  const autoUpdate = mkSwitch("autoUpdate", null, g.autoUpdate);
+  const dnsPreResolve = mkSwitch("dnsPreResolve", "dnsPreResolveSub", g.dnsPreResolve !== false);
+  const serverLabel = document.createElement("div");
+  serverLabel.textContent = t("dnsServer");
+  wrap.appendChild(serverLabel);
+  const radios = [];
+  [["cloudflare", "Cloudflare (1.1.1.1)"], ["google", "Google (8.8.8.8)"],
+   ["alidns", t("aliDns") + " (223.5.5.5)"]].forEach(([value, label]) => {
+    const row = document.createElement("label");
+    row.className = "radioRow";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "editDnsServer-" + g.id;
+    input.value = value;
+    input.checked = (g.dnsPreResolveServer || "cloudflare") === value;
+    radios.push(input);
+    row.append(input, document.createTextNode(" " + label));
+    wrap.appendChild(row);
+  });
+  const dnsOverride = mkSwitch("dnsOverride", "dnsOverrideSub", g.dnsOverride);
+  return {
+    el: wrap,
+    read: () => ({
+      autoUpdate: autoUpdate.checked,
+      dnsPreResolve: dnsPreResolve.checked,
+      server: (radios.find((r) => r.checked) || {}).value || "cloudflare",
+      dnsOverride: dnsOverride.checked,
+    }),
+  };
+}
 function renderGroups() {
   const wrap = $("groupList");
   wrap.textContent = "";
@@ -1141,9 +1216,15 @@ function renderGroups() {
     saveBtn.type = "button";
     saveBtn.className = "primaryBtn";
     saveBtn.textContent = t("save");
+    const editOptions = buildOptionsControls(g);
     saveBtn.onclick = () => run(async () => {
       if (!hasMethod("EditSubscription")) { setMessage(t("editSubUnsupported")); return; }
       showResult(await App().EditSubscription(g.id, editName.value.trim(), editUrl.value.trim()));
+      if (hasMethod("SetGroupOptions")) {
+        const o = editOptions.read();
+        renderStatus(await App().SetGroupOptions(
+          g.id, o.autoUpdate, o.dnsPreResolve, o.server, o.dnsOverride));
+      }
       await refresh();
     });
     const cancelBtn = document.createElement("button");
@@ -1151,7 +1232,7 @@ function renderGroups() {
     cancelBtn.textContent = t("cancel");
     cancelBtn.onclick = () => { editForm.hidden = true; };
     editRow.append(editName, editUrl, saveBtn, cancelBtn);
-    editForm.appendChild(editRow);
+    editForm.append(editRow, editOptions.el);
     main.appendChild(editForm);
 
     const menuBtn = document.createElement("button");
@@ -1191,16 +1272,7 @@ function renderGroups() {
         await refresh();
       });
       addMenuItem(t("menuEdit"), async () => { editForm.hidden = false; editName.focus(); });
-      addMenuItem(g.dnsPreResolve === false ? "开启 DNS 预解析" : "关闭 DNS 预解析", async () => {
-        if (!hasMethod("SetGroupDNSPreResolve")) { setMessage("当前版本不支持 DNS 预解析开关"); return; }
-        renderStatus(await App().SetGroupDNSPreResolve(g.id, g.dnsPreResolve === false));
-        await refresh();
-      });
-      addMenuItem(g.autoUpdate ? "关闭自动更新" : "开启自动更新（每24小时）", async () => {
-        if (!hasMethod("SetGroupAutoUpdate")) { setMessage("当前版本不支持订阅自动更新"); return; }
-        renderStatus(await App().SetGroupAutoUpdate(g.id, !g.autoUpdate, g.updateIntervalMin || 1440));
-        await refresh();
-      });
+      addMenuItem(t("subOptions"), async () => { openGroupOptions(g); });
       addMenuItem(t("menuDelete"), async () => {
         if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
         if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
@@ -1223,12 +1295,14 @@ $("addSubBtn").onclick = () => run(async () => {
   const name = $("subName").value.trim();
   const url = $("subUrl").value.trim();
   if (!url) { setMessage(t("fillSubUrl")); return; }
-  if (!hasMethod("AddSubscription")) { setMessage(t("addSubUnsupported")); return; }
+  if (!hasMethod("PreviewSubscription")) { setMessage(t("addSubUnsupported")); return; }
   setMessage(t("fetchingSub"));
-  showResult(await App().AddSubscription(name, url));
-  $("subName").value = "";
-  $("subUrl").value = "";
-  await refresh();
+  const preview = await App().PreviewSubscription(name, url);
+  if (!preview || !preview.token) {
+    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
+    return;
+  }
+  openImportPreview(preview, () => { $("subName").value = ""; $("subUrl").value = ""; });
 });
 $("importBtn").onclick = () => run(async () => {
   const text = $("importText").value.trim();
@@ -2147,7 +2221,8 @@ $("socksOverlay").addEventListener("click", (ev) => {
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  if (!$("socksOverlay").hidden) closeSocksDialog(false);
+  if (!$("importPreviewOverlay").hidden) closeImportPreview(true);
+  else if (!$("socksOverlay").hidden) closeSocksDialog(false);
   else closeMenus();
 });
 $("socksSaveBtn").onclick = async () => {
@@ -2194,15 +2269,105 @@ $("socksSaveBtn").onclick = async () => {
     saveBtn.textContent = t("save");
   }
 };
-async function importFromClipboard() {
-  if (!hasMethod("ImportFromClipboard")) { setMessage(t("clipboardUnsupported")); return; }
-  setMessage(t("clipboardImporting"));
-  const res = await App().ImportFromClipboard();
+/* 订阅选项弹窗（安卓对齐）：导入保存前确认与分组选项共用，
+   自动更新 / DNS 预解析+服务器三选一 / DNS 覆写，状态同源 */
+let importPreviewToken = "";
+let importPreviewDone = null;
+let groupOptionsId = "";
+function setOptionsDialog(autoUpdate, dnsPreResolve, server, dnsOverride) {
+  $("optAutoUpdate").checked = !!autoUpdate;
+  $("importPreviewDns").checked = dnsPreResolve !== false;
+  $("optDnsOverride").checked = !!dnsOverride;
+  document.querySelectorAll('input[name="optDnsServer"]').forEach((r) => {
+    r.checked = r.value === (server || "cloudflare");
+  });
+}
+function readOptionsDialog() {
+  const radio = document.querySelector('input[name="optDnsServer"]:checked');
+  return {
+    autoUpdate: $("optAutoUpdate").checked,
+    dnsPreResolve: $("importPreviewDns").checked,
+    server: radio ? radio.value : "cloudflare",
+    dnsOverride: $("optDnsOverride").checked,
+  };
+}
+function openImportPreview(preview, onSaved) {
+  groupOptionsId = "";
+  importPreviewToken = preview.token || "";
+  importPreviewDone = onSaved || null;
+  $("importPreviewTitle").textContent = t("confirmSaveImport");
+  $("optAutoUpdateRow").hidden = preview.kind === "text";
+  $("importPreviewInfo").textContent = t(
+    preview.existing ? "importPreviewExisting" : "importPreviewInfo",
+    { name: preview.name || "", n: preview.nodeCount || 0 });
+  setOptionsDialog(preview.autoUpdate, preview.dnsPreResolve,
+    preview.dnsPreResolveServer, preview.dnsOverride);
+  $("importPreviewError").textContent =
+    (preview.errors && preview.errors.length) ? preview.errors.join("；") : "";
+  $("importPreviewOverlay").hidden = false;
+  $("importPreviewSaveBtn").focus();
+}
+function openGroupOptions(g) {
+  importPreviewToken = "";
+  importPreviewDone = null;
+  groupOptionsId = g.id;
+  $("importPreviewTitle").textContent = t("subOptions");
+  $("optAutoUpdateRow").hidden = false;
+  $("importPreviewInfo").textContent = g.name || "";
+  setOptionsDialog(g.autoUpdate, g.dnsPreResolve, g.dnsPreResolveServer, g.dnsOverride);
+  $("importPreviewError").textContent = "";
+  $("importPreviewOverlay").hidden = false;
+  $("importPreviewSaveBtn").focus();
+}
+function closeImportPreview(cancelBackend) {
+  const token = importPreviewToken;
+  importPreviewToken = "";
+  importPreviewDone = null;
+  groupOptionsId = "";
+  $("importPreviewOverlay").hidden = true;
+  if (cancelBackend && token && hasMethod("CancelImportPreview")) {
+    App().CancelImportPreview(token);
+  }
+}
+$("importPreviewCancelBtn").onclick = () => closeImportPreview(true);
+$("importPreviewOverlay").addEventListener("click", (ev) => {
+  if (ev.target === $("importPreviewOverlay")) closeImportPreview(true);
+});
+$("importPreviewSaveBtn").onclick = () => run(async () => {
+  const opts = readOptionsDialog();
+  if (groupOptionsId) {
+    if (!hasMethod("SetGroupOptions")) { setMessage(t("importPreviewUnsupported")); return; }
+    const id = groupOptionsId;
+    closeImportPreview(false);
+    renderStatus(await App().SetGroupOptions(
+      id, opts.autoUpdate, opts.dnsPreResolve, opts.server, opts.dnsOverride));
+    await refresh();
+    return;
+  }
+  if (!importPreviewToken || !hasMethod("ConfirmImportPreview")) {
+    setMessage(t("importPreviewUnsupported"));
+    return;
+  }
+  const token = importPreviewToken;
+  const done = importPreviewDone;
+  closeImportPreview(false);
+  const res = await App().ConfirmImportPreview(
+    token, opts.autoUpdate, opts.dnsPreResolve, opts.server, opts.dnsOverride);
+  if (done) done();
   await refresh();
-  const hasInfo = res && (res.message || typeof res.added === "number" ||
-    (res.errors && res.errors.length));
-  if (hasInfo) showResult(res);
-  else setMessage(t("clipboardNoResult"));
+  if (res) showResult(res);
+});
+async function importFromClipboard() {
+  if (!hasMethod("PreviewClipboardImport")) { setMessage(t("clipboardUnsupported")); return; }
+  setMessage(t("clipboardImporting"));
+  const preview = await App().PreviewClipboardImport();
+  if (!preview || !preview.token) {
+    const errors = (preview && preview.errors) || [];
+    if (errors.length) showResult({ added: 0, skipped: 0, errors, message: "" });
+    else setMessage(t("clipboardNoResult"));
+    return;
+  }
+  openImportPreview(preview, null);
 }
 function handleAddAction(action) {
   if (action === "sub") {

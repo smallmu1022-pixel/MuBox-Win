@@ -83,3 +83,30 @@ func TestPreResolveAndCached(t *testing.T) {
 		t.Fatal("Cached must hit pre-resolved and miss unknown")
 	}
 }
+
+// Choosing 阿里 DNS must query only 223.5.5.5's lookup, never the
+// Cloudflare one — the discriminating proof for the radio choice.
+func TestPreResolveViaUsesChosenServerOnly(t *testing.T) {
+	called := map[string]int{}
+	mk := func(server, ip string) LookupFunc {
+		return func(ctx context.Context, host string) ([]net.IP, error) {
+			called[server]++
+			return []net.IP{net.ParseIP(ip)}, nil
+		}
+	}
+	c := NewWithServerLookups(time.Now, map[string]LookupFunc{
+		"1.1.1.1":   mk("1.1.1.1", "203.0.113.1"),
+		"223.5.5.5": mk("223.5.5.5", "203.0.113.5"),
+	})
+	ok, total := c.PreResolveVia("223.5.5.5", []string{"a.example.com", "b.example.com"})
+	if ok != 2 || total != 2 {
+		t.Fatalf("ok=%d total=%d", ok, total)
+	}
+	if called["223.5.5.5"] != 2 || called["1.1.1.1"] != 0 {
+		t.Fatalf("chosen server not honoured: %v", called)
+	}
+	ip, _, err := c.ResolveVia("223.5.5.5", "a.example.com")
+	if err != nil || ip != "203.0.113.5" || !c.Cached("a.example.com") {
+		t.Fatalf("cached via result wrong: %s %v", ip, err)
+	}
+}

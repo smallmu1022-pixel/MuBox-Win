@@ -37,6 +37,7 @@ type Cache struct {
 	mu       sync.Mutex
 	entries  map[string]entry
 	lookups  []LookupFunc
+	doh      map[string]LookupFunc // per-server DoH, keyed by resolver IP
 	now      func() time.Time
 	lastWarm time.Time
 }
@@ -61,6 +62,83 @@ func New() *Cache {
 // NewWithLookups is for tests.
 func NewWithLookups(now func() time.Time, lookups ...LookupFunc) *Cache {
 	return &Cache{entries: map[string]entry{}, now: now, lookups: lookups}
+}
+
+// NewWithServerLookups is for tests of per-server pre-resolution.
+func NewWithServerLookups(now func() time.Time, doh map[string]LookupFunc) *Cache {
+	return &Cache{entries: map[string]entry{}, now: now, doh: doh}
+}
+
+// ResolveVia resolves host using only the chosen DoH server
+// (Cloudflare/Google/阿里 radio choice) — no system-resolver race,
+// so the result provably came from that server. Cached per server.
+func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
+	if parsed := net.ParseIP(host); parsed != nil {
+		return host, false, nil
+	}
+	key := host + "@" + serverIP
+	c.mu.Lock()
+	e, ok := c.entries[key]
+	fn := c.doh[serverIP]
+	c.mu.Unlock()
+	if ok && c.now().Sub(e.at) < TTL && len(e.ips) > 0 {
+		return e.ips[0].String(), false, nil
+	}
+	if fn == nil {
+		fn = dohLookup(serverIP)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), RaceTimeout)
+	defer cancel()
+	ips, err := fn(ctx, host)
+	if err == nil && len(ips) > 0 {
+		c.mu.Lock()
+		c.entries[key] = entry{ips: ips, at: c.now()}
+		// Also seed the plain host entry so connect-time Cached()
+		// sees the pre-resolution hit.
+		c.entries[host] = entry{ips: ips, at: c.now()}
+		c.mu.Unlock()
+		return ips[0].String(), false, nil
+	}
+	if ok && len(e.ips) > 0 && c.now().Sub(e.at) <= FallbackMax {
+		return e.ips[0].String(), true, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("解析 %s 失败（DoH %s）: %w", host, serverIP, err)
+	}
+	return "", false, fmt.Errorf("解析 %s 无结果（DoH %s）", host, serverIP)
+}
+
+// PreResolveVia is PreResolve pinned to one DoH server.
+func (c *Cache) PreResolveVia(serverIP string, hosts []string) (int, int) {
+	seen := map[string]bool{}
+	var domains []string
+	for _, h := range hosts {
+		h = strings.TrimSpace(h)
+		if h == "" || seen[h] || net.ParseIP(h) != nil {
+			continue
+		}
+		seen[h] = true
+		domains = append(domains, h)
+	}
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for _, h := range domains {
+		wg.Add(1)
+		go func(host string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if _, _, err := c.ResolveVia(serverIP, host); err == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}(h)
+	}
+	wg.Wait()
+	return ok, len(domains)
 }
 
 // Resolve returns a cached IP inside TTL, otherwise races lookups
