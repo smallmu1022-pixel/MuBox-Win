@@ -193,3 +193,24 @@ func TestResolveViaNegativeCache(t *testing.T) {
 		t.Fatal("negative entry must not count as cached IP")
 	}
 }
+
+// Warmup seeds the plain-host entry; ResolveVia must honour it or
+// every node switch pays the full DoH race again (Liu: 切换卡顿).
+func TestResolveViaUsesWarmupSeed(t *testing.T) {
+	now := time.Date(2026, 12, 23, 21, 27, 0, 0, time.Local)
+	var calls atomic.Int32
+	c := NewWithServerLookups(func() time.Time { return now }, map[string]LookupFunc{
+		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, error) {
+			calls.Add(1)
+			return nil, errors.New("context deadline exceeded")
+		},
+	})
+	c.entries["jp.example.com"] = entry{ips: []net.IP{net.ParseIP("203.0.113.7")}, at: now}
+	ip, _, err := c.ResolveVia("1.1.1.1", "jp.example.com")
+	if err != nil || ip != "203.0.113.7" {
+		t.Fatalf("warmup seed must be used, ip=%q err=%v", ip, err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("seeded resolve must not race DoH, calls=%d", calls.Load())
+	}
+}

@@ -7,6 +7,8 @@ let groups = [];
 let settings = null;
 let status = null;
 let connecting = false;
+let switchInFlight = false;
+let pendingSwitchNode = null;
 let testing = false;
 let lastStatusMessage = "";
 let lastExitIp = "";
@@ -1101,6 +1103,7 @@ function renderNodes() {
       const isManual = !grpOfNode || grpOfNode.kind !== "subscription";
       const li = document.createElement("li");
       li.className = "nodeRow" + (n.selected ? " selected" : "") + (n.disabled ? " disabled" : "");
+      if (n.id) li.dataset.nodeId = n.id;
       const nameEl = document.createElement("span");
       nameEl.className = "nName";
       nameEl.textContent = displayNodeName(n.name, n.country);
@@ -1153,16 +1156,52 @@ function renderNodes() {
         }
       };
 
-      li.onclick = () => run(async () => {
+      li.onclick = () => {
         if (n.disabled) { setMessage(t("groupDisabledMsg")); return; }
-        const st = hasMethod("SelectNodeByID")
-          ? await App().SelectNodeByID(n.id)
-          : await App().SelectNode(n.index);
+        // Optimistic highlight at once: a connected switch restarts
+        // the core (seconds), and waiting for it before showing the
+        // click is the 卡顿 Liu feels. Only classes move — no full
+        // list rebuild. Rapid clicks coalesce to the latest node.
         nodes.forEach((x) => { x.selected = (x === n); });
-        renderStatus(st);
-        renderNodes();
-        if (st && st.message) setMessage(st.message);
-      });
+        document.querySelectorAll(".nodeRow").forEach((row) => {
+          const on = row.dataset.nodeId === n.id;
+          row.classList.toggle("selected", on);
+          const mark = row.querySelector(".curMark");
+          if (on && !mark) {
+            const cur = document.createElement("span");
+            cur.className = "curMark";
+            cur.textContent = t("currentMark").trim();
+            row.appendChild(cur);
+          } else if (!on && mark) mark.remove();
+        });
+        if (switchInFlight) { pendingSwitchNode = n; return; }
+        switchInFlight = true;
+        connecting = true;
+        if (status) renderStatus({ ...status, nodeName: n.name, selectedId: n.id, selectedGroup: n.groupName || n.source || "" });
+        run(async () => {
+          let target = n;
+          try {
+            for (;;) {
+              const st = hasMethod("SelectNodeByID")
+                ? await App().SelectNodeByID(target.id)
+                : await App().SelectNode(target.index);
+              renderStatus(st);
+              if (st && st.message) setMessage(st.message);
+              if (!pendingSwitchNode || pendingSwitchNode === target) break;
+              target = pendingSwitchNode;
+              pendingSwitchNode = null;
+            }
+          } catch (e) {
+            await refresh().catch(() => null); // revert optimistic UI
+            throw e;
+          } finally {
+            switchInFlight = false;
+            pendingSwitchNode = null;
+            connecting = false;
+            renderStatus(await App().GetStatus().catch(() => status || {}));
+          }
+        });
+      };
 
       ul.appendChild(li);
     }
@@ -2730,19 +2769,35 @@ async function loadAppInfo() {
   set("aboutKernel", pick(info, "kernelVersion", "KernelVersion"));
 }
 async function refresh() {
-  await loadAppInfo();
-  nodes = (await App().ListNodes()) || [];
-  groups = hasMethod("ListGroups") ? ((await App().ListGroups()) || []) : [];
-  settings = normalizeSettings(await App().GetSettings());
-  if ((settings.autoDirectVersion || 0) < 2 && hasMethod("AutoSelectDomesticProcesses")) {
-    await App().AutoSelectDomesticProcesses().catch(() => null);
-    settings = normalizeSettings(await App().GetSettings());
-  }
+  // Parallel first paint (Liu: 启动慢): the old serial chain —
+  // app info, nodes, groups, settings, installed-software scan,
+  // rule sets, status — blocked the UI on every bridge round-trip
+  // in turn. Core data renders as soon as it lands; app info,
+  // rule-set times and the one-time domestic scan finish behind it.
+  loadAppInfo().catch(() => null);
+  const [nodeList, groupList, rawSettings, st] = await Promise.all([
+    App().ListNodes().catch(() => []),
+    hasMethod("ListGroups") ? App().ListGroups().catch(() => []) : Promise.resolve([]),
+    App().GetSettings(),
+    App().GetStatus().catch(() => status || {}),
+  ]);
+  nodes = nodeList || [];
+  groups = groupList || [];
+  settings = normalizeSettings(rawSettings);
   syncSettingsUI();
-  await loadRuleSets(false);
-  renderStatus(await App().GetStatus().catch(() => status || {}));
+  renderStatus(st);
   renderNodes();
   renderProcessRules();
+  loadRuleSets(false).catch(() => null);
+  if ((settings.autoDirectVersion || 0) < 2 && hasMethod("AutoSelectDomesticProcesses")) {
+    App().AutoSelectDomesticProcesses()
+      .then(async () => {
+        settings = normalizeSettings(await App().GetSettings());
+        syncSettingsUI();
+        renderProcessRules();
+      })
+      .catch(() => null);
+  }
   if (typeof renderRemaining === "function") renderRemaining().catch(() => null);
 }
 

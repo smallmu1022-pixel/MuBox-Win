@@ -94,6 +94,11 @@ type App struct {
 	exitOnce         sync.Once      // real-exit watchdog, armed once
 	pendingImp       *pendingImport // fetched import awaiting save confirmation
 	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
+	saveMu           sync.Mutex     // orders async nodes.json writes
+	saveGen          uint64
+	saveWritten      uint64
+	frontNameCache   string // clash_api current-front cache (status poll)
+	frontNameAt      time.Time
 }
 
 func NewApp() *App {
@@ -112,7 +117,9 @@ func (a *App) startup(ctx context.Context) {
 	go a.runTray()
 	go a.autoUpdateLoop()
 	go a.healthLoop()
-	_ = a.applyAutoStartLocked()
+	// Autostart sync shells out to schtasks even when off (query +
+	// delete): never block first paint on it (Liu: 启动慢).
+	go func() { a.mu.Lock(); _ = a.applyAutoStartLocked(); a.mu.Unlock() }()
 	// Scheduled-task logon launch (--autostart): resident in tray,
 	// never auto-connect, even if 自动连接 is on (Liu: 开机自启不连接).
 	autoStartLaunch := launchedByAutoStart()
@@ -309,8 +316,7 @@ func (a *App) SelectNode(index int) Status {
 		a.selected = index
 		a.saveNodesLocked()
 		if a.engine.Running() {
-			_ = a.disconnectLocked()
-			return a.connectLocked()
+			return a.restartLocked()
 		}
 	}
 	return a.statusLocked("")
@@ -610,6 +616,28 @@ func (a *App) connectLocked() Status {
 		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
+	return a.startLocked(cfg, frontNames, connectStart)
+}
+
+// restartLocked switches the running core to the current selection:
+// the new config (incl. DNS pre-resolution) is built BEFORE the old
+// core stops, so pre-resolution can still ride the live proxy
+// instead of paying the full direct-DoH timeout after TUN teardown
+// on every node click (Liu: 节点切换卡顿), and a config error
+// leaves the old connection alive instead of disconnect-then-fail.
+func (a *App) restartLocked() Status {
+	connectStart := time.Now()
+	cfg, frontNames, err := a.buildConfigLocked()
+	a.logLocked(fmt.Sprintf("connect timing config_ms=%d", time.Since(connectStart).Milliseconds()))
+	if err != nil {
+		a.logErrorLocked("connect config error: " + err.Error())
+		return a.statusLocked(err.Error())
+	}
+	_ = a.disconnectLocked()
+	return a.startLocked(cfg, frontNames, connectStart)
+}
+
+func (a *App) startLocked(cfg []byte, frontNames []string, connectStart time.Time) Status {
 	if err := a.engine.Start(cfg); err != nil {
 		tray.SetConnected(false)
 		a.logErrorLocked("connect error: " + err.Error())
@@ -637,6 +665,7 @@ func (a *App) connectLocked() Status {
 		winreg.FlushDNSCache()
 	}
 	tray.SetConnected(true)
+	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
@@ -710,6 +739,7 @@ func (a *App) disconnectLocked() Status {
 		return a.statusLocked("断开时出错: " + err.Error())
 	}
 	tray.SetConnected(false)
+	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = ""
 	a.activeChain = nil
 	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}
@@ -724,7 +754,9 @@ func (a *App) disconnectLocked() Status {
 func (a *App) Reconnect() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_ = a.disconnectLocked()
+	if a.engine.Running() {
+		return a.restartLocked()
+	}
 	return a.connectLocked()
 }
 
@@ -746,6 +778,9 @@ func (a *App) GetStatus() Status {
 		if n, err := settings.FindNode(a.nodes, name); err == nil {
 			hosts = append(hosts, n.Server)
 		}
+	}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		hosts = append(hosts, a.nodes[a.selected].Server)
 	}
 	a.mu.Unlock()
 	if len(hosts) > 0 {
@@ -801,6 +836,13 @@ func (a *App) statusLocked(message string) Status {
 // currentFront asks clash_api which front the urltest group picked.
 // Failure returns "" and the UI shows the front list instead.
 func (a *App) currentFront() string {
+	// statusLocked runs under a.mu on every 2s poll; two clash_api
+	// HTTP calls (800ms timeout each) there stall node clicks
+	// waiting for the lock. Cache 3s; connect/disconnect invalidate.
+	if time.Since(a.frontNameAt) < 3*time.Second {
+		return a.frontNameCache
+	}
+	defer func() { a.frontNameAt = time.Now() }()
 	// Nested selector: a pinned front-* wins; "front" means the
 	// urltest group is in charge, so ask it. Single-front chains
 	// have neither group and fall through to "".
@@ -812,8 +854,10 @@ func (a *App) currentFront() string {
 	var idx int
 	if _, err := fmt.Sscanf(now, "front-%d", &idx); err == nil &&
 		idx >= 0 && idx < len(a.activeChain) {
-		return a.activeChain[idx]
+		a.frontNameCache = a.activeChain[idx]
+		return a.frontNameCache
 	}
+	a.frontNameCache = ""
 	return ""
 }
 
@@ -1246,7 +1290,21 @@ func (a *App) saveNodesLocked() {
 		})
 	}
 	if data, err := json.Marshal(st); err == nil {
-		writeFile600(path, data)
+		// Write off the lock: every node click persists selection,
+		// and a synchronous file write under a.mu stalls the switch.
+		// Generation ordering keeps a slow older write from
+		// reverting a newer selection.
+		a.saveGen++
+		gen := a.saveGen
+		go func() {
+			a.saveMu.Lock()
+			defer a.saveMu.Unlock()
+			if gen < a.saveWritten {
+				return
+			}
+			a.saveWritten = gen
+			writeFile600(path, data)
+		}()
 	}
 }
 

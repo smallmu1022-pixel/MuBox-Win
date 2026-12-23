@@ -683,8 +683,7 @@ func (a *App) SelectNodeByID(id string) Status {
 	a.selected = idx
 	a.saveNodesLocked()
 	if a.engine.Running() {
-		_ = a.disconnectLocked()
-		return a.connectLocked()
+		return a.restartLocked()
 	}
 	return a.statusLocked("已选择 " + a.nodes[idx].Name)
 }

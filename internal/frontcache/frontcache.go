@@ -90,6 +90,15 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	if ok && c.now().Sub(e.at) < TTL && len(e.ips) > 0 {
 		return e.ips[0].String(), false, nil
 	}
+	// Warmup (Resolve) seeds the plain-host entry only; honour a
+	// fresh one here or the warmup never helps the connect path
+	// and every node switch pays the full DoH race again.
+	c.mu.Lock()
+	plain, pok := c.entries[host]
+	c.mu.Unlock()
+	if pok && c.now().Sub(plain.at) < TTL && len(plain.ips) > 0 {
+		return plain.ips[0].String(), false, nil
+	}
 	if ok && len(e.ips) == 0 && c.now().Sub(e.at) < NegativeTTL {
 		return "", false, fmt.Errorf("解析 %s 失败（DoH %s，负缓存 %s 内不重试）", host, serverIP, NegativeTTL)
 	}
