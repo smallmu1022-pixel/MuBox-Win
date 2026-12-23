@@ -3,7 +3,10 @@ package frontcache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -70,9 +73,12 @@ func TestDNSQueryRoundTripParse(t *testing.T) {
 }
 
 func TestPreResolveAndCached(t *testing.T) {
-	calls := 0
+	// PreResolve resolves concurrently: the counter must be atomic,
+	// a plain calls++ races (and the map below fatals with
+	// "concurrent map writes" — CI #56).
+	var calls atomic.Int32
 	c := NewWithLookups(time.Now, func(ctx context.Context, host string) ([]net.IP, error) {
-		calls++
+		calls.Add(1)
 		return []net.IP{net.ParseIP("203.0.113.9")}, nil
 	})
 	ok, total := c.PreResolve([]string{"a.example.com", "b.example.com", "a.example.com", "198.51.100.1", ""})
@@ -87,10 +93,15 @@ func TestPreResolveAndCached(t *testing.T) {
 // Choosing 阿里 DNS must query only 223.5.5.5's lookup, never the
 // Cloudflare one — the discriminating proof for the radio choice.
 func TestPreResolveViaUsesChosenServerOnly(t *testing.T) {
+	// PreResolveVia runs lookups concurrently (sem 8): guard the
+	// counter map or it fatals with "concurrent map writes".
+	var mu sync.Mutex
 	called := map[string]int{}
 	mk := func(server, ip string) LookupFunc {
 		return func(ctx context.Context, host string) ([]net.IP, error) {
+			mu.Lock()
 			called[server]++
+			mu.Unlock()
 			return []net.IP{net.ParseIP(ip)}, nil
 		}
 	}
@@ -108,5 +119,43 @@ func TestPreResolveViaUsesChosenServerOnly(t *testing.T) {
 	ip, _, err := c.ResolveVia("223.5.5.5", "a.example.com")
 	if err != nil || ip != "203.0.113.5" || !c.Cached("a.example.com") {
 		t.Fatalf("cached via result wrong: %s %v", ip, err)
+	}
+}
+
+// Concurrent Resolve/ResolveVia/Cached/PreResolve over many hosts
+// must never race or fatal on the entries map (CI #56 regression).
+func TestConcurrentCacheAccess(t *testing.T) {
+	lookup := func(ctx context.Context, host string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("203.0.113.9")}, nil
+	}
+	c := NewWithServerLookups(time.Now, map[string]LookupFunc{"223.5.5.5": lookup})
+	c.lookups = []LookupFunc{lookup}
+	var hosts []string
+	for i := 0; i < 32; i++ {
+		hosts = append(hosts, fmt.Sprintf("h%d.example.com", i))
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, h := range hosts {
+				_, _, _ = c.Resolve(h)
+				_, _, _ = c.ResolveVia("223.5.5.5", h)
+				_ = c.Cached(h)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c.PreResolve(hosts)
+		c.PreResolveVia("223.5.5.5", hosts)
+	}()
+	wg.Wait()
+	for _, h := range hosts {
+		if !c.Cached(h) {
+			t.Fatalf("host %s must be cached after concurrent resolves", h)
+		}
 	}
 }
