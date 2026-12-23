@@ -674,13 +674,12 @@ function renderStatus(st) {
   const capsuleCountry = normalizeCountry(selNode && selNode.country);
   if (capsuleCountry) {
     capsuleFlag.hidden = false;
-    capsuleFlag.dataset.country = capsuleCountry;
-    capsuleFlag.textContent = capsuleCountry;
-    capsuleFlag.title = capsuleCountry;
+    paintFlagIcon(capsuleFlag, capsuleCountry);
   } else {
     capsuleFlag.hidden = true;
     delete capsuleFlag.dataset.country;
     capsuleFlag.textContent = "";
+    capsuleFlag.classList.remove("flagSvg");
     capsuleFlag.removeAttribute("title");
   }
   const chain = $("chainLine");
@@ -896,14 +895,124 @@ function displayNodeName(name, country) {
 function protocolText(protocol) {
   return typeof protocol === "string" ? protocol.trim().toUpperCase() : "";
 }
+/* 内嵌 SVG 矢量国旗（viewBox 24x16，离线、无外链、缩放不糊）；
+   覆盖机场常用国家/地区，未覆盖的回退 CSS 渐变旗/两字母。 */
+function flagStar(cx, cy, r, fill) {
+  let pts = "";
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 ? r * 0.42 : r;
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    pts += (cx + rad * Math.cos(a)).toFixed(2) + "," + (cy + rad * Math.sin(a)).toFixed(2) + " ";
+  }
+  return '<polygon points="' + pts.trim() + '" fill="' + fill + '"/>';
+}
+function flagH(colors) { const h = 16 / colors.length; return colors.map((c, i) => '<rect y="' + (i * h).toFixed(2) + '" width="24" height="' + (h + 0.05).toFixed(2) + '" fill="' + c + '"/>').join(""); }
+function flagV(colors) { const w = 24 / colors.length; return colors.map((c, i) => '<rect x="' + (i * w).toFixed(2) + '" width="' + (w + 0.05).toFixed(2) + '" height="16" fill="' + c + '"/>').join(""); }
+function flagCross(bg, fg, inner) {
+  return '<rect width="24" height="16" fill="' + bg + '"/><rect x="6" width="4.4" height="16" fill="' + fg + '"/><rect y="5.8" width="24" height="4.4" fill="' + fg + '"/>' +
+    (inner ? '<rect x="7" width="2.4" height="16" fill="' + inner + '"/><rect y="6.8" width="24" height="2.4" fill="' + inner + '"/>' : "");
+}
+const FLAG_SVG = {
+  JP: '<rect width="24" height="16" fill="#fff"/><circle cx="12" cy="8" r="3.6" fill="#bc002d"/>',
+  HK: '<rect width="24" height="16" fill="#de2910"/>' + [0,1,2,3,4].map(i=>'<ellipse cx="'+(12+3.4*Math.sin(i*1.2566)).toFixed(2)+'" cy="'+(8-3.4*Math.cos(i*1.2566)).toFixed(2)+'" rx="1.5" ry="2.6" fill="#fff" transform="rotate('+(i*72)+' '+(12+3.4*Math.sin(i*1.2566)).toFixed(2)+' '+(8-3.4*Math.cos(i*1.2566)).toFixed(2)+')"/>').join(""),
+  CN: '<rect width="24" height="16" fill="#de2910"/>' + flagStar(5,4.5,2.6,"#ffde00") + flagStar(9.5,2.2,0.9,"#ffde00") + flagStar(11,4.2,0.9,"#ffde00") + flagStar(11,6.8,0.9,"#ffde00") + flagStar(9.5,8.8,0.9,"#ffde00"),
+  TW: '<rect width="24" height="16" fill="#fe0000"/><rect width="12" height="8" fill="#000095"/><circle cx="6" cy="4" r="2.2" fill="#fff"/><circle cx="6" cy="4" r="1.15" fill="#000095"/>',
+  SG: flagH(["#ef3340","#fff"]) + '<circle cx="4.6" cy="4" r="2.5" fill="#fff"/><circle cx="5.7" cy="4" r="2.1" fill="#ef3340"/>' + flagStar(8.6,2.2,0.75,"#fff") + flagStar(10.2,3.4,0.75,"#fff") + flagStar(9.4,5.4,0.75,"#fff") + flagStar(7.4,5.4,0.75,"#fff") + flagStar(6.8,3.4,0.75,"#fff"),
+  KR: '<rect width="24" height="16" fill="#fff"/><path d="M8.4 8a3.6 3.6 0 0 1 7.2 0 1.8 1.8 0 0 1-3.6 0 1.8 1.8 0 0 0-3.6 0z" fill="#cd2e3a"/><path d="M15.6 8a3.6 3.6 0 0 1-7.2 0 1.8 1.8 0 0 1 3.6 0 1.8 1.8 0 0 0 3.6 0z" fill="#0047a0"/>',
+  US: Array.from({length:7},(_,i)=>'<rect y="'+(i*16/7).toFixed(2)+'" width="24" height="2.34" fill="'+(i%2?"#fff":"#b22234")+'"/>').join("") + '<rect width="10.5" height="8.6" fill="#3c3b6e"/>' + [0,1,2,3].map(r=>[0,1,2,3,4].map(c=>flagStar(1.3+c*2,1.3+r*2,0.55,"#fff")).join("")).join(""),
+  GB: '<rect width="24" height="16" fill="#012169"/><path d="M0 0l24 16M24 0L0 16" stroke="#fff" stroke-width="3.2"/><path d="M0 0l24 16M24 0L0 16" stroke="#c8102e" stroke-width="1.1"/><rect x="9.6" width="4.8" height="16" fill="#fff"/><rect y="5.6" width="24" height="4.8" fill="#fff"/><rect x="10.6" width="2.8" height="16" fill="#c8102e"/><rect y="6.6" width="24" height="2.8" fill="#c8102e"/>',
+  DE: flagH(["#000","#dd0000","#ffcc00"]), FR: flagV(["#0055a4","#fff","#ef4135"]),
+  NL: flagH(["#ae1c28","#fff","#21468b"]), LU: flagH(["#ef3340","#fff","#00a2e1"]),
+  CA: '<rect width="24" height="16" fill="#fff"/><rect width="6" height="16" fill="#d80621"/><rect x="18" width="6" height="16" fill="#d80621"/><path d="M12 3l1 2.2 2-.8-1 2.1 2.2.6-2.4 1.6.7 2.3-2.5-1.2L9.5 12l.7-2.3L7.8 8.1 10 7.5 9 5.4l2 .8z" fill="#d80621"/>',
+  AU: '<rect width="24" height="16" fill="#00247d"/>' + flagStar(6,11.5,1.8,"#fff") + flagStar(18,3.5,1.1,"#fff") + flagStar(18,12,1.1,"#fff") + flagStar(15.6,7.6,1,"#fff") + flagStar(20.4,7.6,1,"#fff") + flagStar(19.2,9.6,0.7,"#fff") + '<path d="M0 0l10 6.5M10 0L0 6.5" stroke="#fff" stroke-width="1.4"/><rect x="4" width="2" height="6.5" fill="#fff"/><rect y="2.2" width="10" height="2" fill="#fff"/><rect x="4.45" width="1.1" height="6.5" fill="#c8102e"/><rect y="2.65" width="10" height="1.1" fill="#c8102e"/>',
+  NZ: '<rect width="24" height="16" fill="#00247d"/>' + flagStar(18,3.5,1.2,"#cc142b") + flagStar(18,12,1.2,"#cc142b") + flagStar(15.8,7.6,1.1,"#cc142b") + flagStar(20.2,7.6,1.1,"#cc142b") + '<path d="M0 0l10 6.5M10 0L0 6.5" stroke="#fff" stroke-width="1.4"/><rect x="4" width="2" height="6.5" fill="#fff"/><rect y="2.2" width="10" height="2" fill="#fff"/><rect x="4.45" width="1.1" height="6.5" fill="#c8102e"/><rect y="2.65" width="10" height="1.1" fill="#c8102e"/>',
+  IN: flagH(["#ff9933","#fff","#138808"]) + '<circle cx="12" cy="8" r="1.9" fill="none" stroke="#000080" stroke-width="0.7"/><circle cx="12" cy="8" r="0.45" fill="#000080"/>',
+  TH: '<rect width="24" height="16" fill="#a51931"/><rect y="2.7" width="24" height="10.6" fill="#f4f5f8"/><rect y="5.3" width="24" height="5.4" fill="#2d2a4a"/>',
+  VN: '<rect width="24" height="16" fill="#da251d"/>' + flagStar(12,8,3.6,"#ffde00"),
+  MY: Array.from({length:7},(_,i)=>'<rect y="'+(i*16/7).toFixed(2)+'" width="24" height="2.34" fill="'+(i%2?"#fff":"#cc0001")+'"/>').join("") + '<rect width="12" height="8.6" fill="#010066"/><circle cx="4.4" cy="4.3" r="2.4" fill="#fc0"/><circle cx="5.5" cy="4.3" r="2" fill="#010066"/>' + flagStar(9,4.3,1.7,"#fc0"),
+  PH: flagH(["#0038a8","#ce1126"]) + '<path d="M0 0l10 8L0 16z" fill="#fff"/>' + flagStar(3.4,8,1.3,"#fcd116"),
+  RU: flagH(["#fff","#0039a6","#d52b1e"]), SI: flagH(["#fff","#005da4","#ed1c24"]), SK: flagH(["#fff","#0b4ea2","#ee1c25"]),
+  TR: '<rect width="24" height="16" fill="#e30a17"/><circle cx="9.5" cy="8" r="4" fill="#fff"/><circle cx="10.5" cy="8" r="3.2" fill="#e30a17"/>' + flagStar(16.5,8,1.9,"#fff"),
+  IT: flagV(["#009246","#fff","#ce2b37"]), MX: flagV(["#006847","#fff","#ce1126"]),
+  ES: '<rect width="24" height="16" fill="#aa151b"/><rect y="4" width="24" height="8" fill="#f1bf00"/>',
+  CH: '<rect width="24" height="16" fill="#da291c"/><rect x="10" y="3" width="4" height="10" fill="#fff"/><rect x="7" y="6" width="10" height="4" fill="#fff"/>',
+  SE: flagCross("#006aa7","#fecc00"), DK: flagCross("#c8102e","#fff"), FI: flagCross("#fff","#002f6c"),
+  NO: flagCross("#ba0c2f","#fff","#00205b"), IS: flagCross("#02529c","#fff","#dc1e35"),
+  PL: flagH(["#fff","#dc143c"]), ID: flagH(["#e70011","#fff"]), MC: flagH(["#ce1126","#fff"]),
+  BR: '<rect width="24" height="16" fill="#009739"/><path d="M12 1.6L22 8 12 14.4 2 8z" fill="#ffdf00"/><circle cx="12" cy="8" r="3.1" fill="#002776"/><path d="M9.2 6.8a9 9 0 0 0 5.8 2.2" stroke="#fff" stroke-width="0.8" fill="none"/>',
+  AE: flagH(["#00732f","#fff","#000"]) + '<path d="M0 0h6.5L4 8l2.5 8H0z" fill="#ff0000"/>',
+  MO: '<rect width="24" height="16" fill="#00785f"/><circle cx="12" cy="8.6" r="3.4" fill="none" stroke="#fff" stroke-width="0.9"/>' + flagStar(12,4.6,1,"#ffde00"),
+  IE: flagV(["#169b62","#fff","#ff883e"]), AT: flagH(["#ed2939","#fff","#ed2939"]),
+  PT: '<rect width="24" height="16" fill="#da291c"/><rect width="9.6" height="16" fill="#046a38"/><circle cx="9.6" cy="8" r="2.7" fill="#ffe900"/><circle cx="9.6" cy="8" r="1.5" fill="#da291c"/>',
+  GR: Array.from({length:5},(_,i)=>'<rect y="'+(i*3.2).toFixed(1)+'" width="24" height="1.65" fill="#0d5eaf"/>').join("") + '<rect width="24" height="16" fill="none"/><rect width="8.9" height="8.9" fill="#0d5eaf"/><rect x="3.55" width="1.8" height="8.9" fill="#fff"/><rect y="3.55" width="8.9" height="1.8" fill="#fff"/>',
+  UA: flagH(["#005bbb","#ffd500"]),
+  ZA: '<rect width="24" height="16" fill="#e03c31"/><rect y="10.7" width="24" height="5.3" fill="#001489"/><path d="M0 0l9 8L0 16z" fill="#007749"/><path d="M0 2.2L6.4 8 0 13.8z" fill="#ffb81c"/><path d="M0 3.6L4.6 8 0 12.4z" fill="#000"/><rect y="6.4" width="24" height="3.2" fill="#007749"/>',
+  AR: flagH(["#74acdf","#fff","#74acdf"]) + '<circle cx="12" cy="8" r="1.5" fill="#f6b40e"/>',
+  CL: flagH(["#fff","#d52b1e"]) + '<rect width="8" height="8" fill="#0039a6"/>' + flagStar(4,4,1.7,"#fff"),
+  IL: '<rect width="24" height="16" fill="#fff"/><rect y="2.4" width="24" height="2.2" fill="#0038b8"/><rect y="11.4" width="24" height="2.2" fill="#0038b8"/><path d="M12 5.4l2.3 4H9.7zM12 10.6L9.7 6.6h4.6z" fill="none" stroke="#0038b8" stroke-width="0.65"/>',
+  PK: '<rect width="24" height="16" fill="#01411c"/><rect width="6" height="16" fill="#fff"/><circle cx="14.5" cy="8" r="3.6" fill="#fff"/><circle cx="15.7" cy="7.2" r="3" fill="#01411c"/>' + flagStar(18.6,5,1.1,"#fff"),
+  KZ: '<rect width="24" height="16" fill="#00afca"/><rect width="4" height="16" fill="#fec50c"/><circle cx="13.5" cy="8" r="3" fill="#fec50c"/>',
+  MN: flagV(["#c4272f","#0066b3","#c4272f"]) + '<circle cx="4" cy="8" r="1.7" fill="#f9cf02"/>',
+  KH: '<rect width="24" height="16" fill="#032ea1"/><rect y="4" width="24" height="8" fill="#e00025"/><path d="M8 11V7.5h2V6h4v1.5h2V11z" fill="#fff"/>',
+  MM: flagH(["#fecb00","#34b233","#ea2839"]) + flagStar(12,8,3,"#fff"),
+  BD: '<rect width="24" height="16" fill="#006a4e"/><circle cx="11" cy="8" r="4.4" fill="#f42a41"/>',
+  QA: '<rect width="24" height="16" fill="#8a1538"/><path d="M0 0h7l2 1.8-2 1.8 2 1.8-2 1.8 2 1.8-2 1.8 2 1.8-2 1.8 2 1.8-2 1.8H0z" fill="#fff"/>',
+  EG: flagH(["#ce1126","#fff","#000"]), IQ: flagH(["#ce1126","#fff","#000"]), YE: flagH(["#ce1126","#fff","#000"]),
+  NG: flagV(["#008751","#fff","#008751"]),
+  KE: '<rect width="24" height="16" fill="#000"/><rect y="5" width="24" height="6" fill="#bb0000"/><rect y="11.8" width="24" height="4.2" fill="#006600"/><rect y="4.4" width="24" height="0.7" fill="#fff"/><rect y="11" width="24" height="0.7" fill="#fff"/><ellipse cx="12" cy="8" rx="2.2" ry="4.6" fill="#bb0000" stroke="#fff" stroke-width="0.7"/>',
+  MA: '<rect width="24" height="16" fill="#c1272d"/>' + flagStar(12,8,2.6,"none").replace('fill="none"','fill="none" stroke="#006233" stroke-width="0.8"'),
+  DZ: flagV(["#006233","#fff"]) + '<circle cx="12" cy="8" r="3" fill="#d21034"/><circle cx="12.8" cy="8" r="2.4" fill="#fff"/>' + flagStar(12.6,8,1.1,"#d21034"),
+  PE: flagV(["#d91023","#fff","#d91023"]), CO: '<rect width="24" height="16" fill="#fcd116"/><rect y="8" width="24" height="4" fill="#003893"/><rect y="12" width="24" height="4" fill="#ce1126"/>',
+  VE: flagH(["#fcd116","#00247d","#cf142b"]),
+  CU: Array.from({length:5},(_,i)=>'<rect y="'+(i*3.2).toFixed(1)+'" width="24" height="1.65" fill="#002a8f"/>').join("") + '<path d="M0 0l10 8L0 16z" fill="#cf142b"/>' + flagStar(3.4,8,1.4,"#fff"),
+  CZ: flagH(["#fff","#d7141a"]) + '<path d="M0 0l10 8L0 16z" fill="#11457e"/>',
+  HU: flagH(["#ce2939","#fff","#477050"]), BE: flagV(["#000","#fdda24","#ef3340"]),
+  RO: flagV(["#002b7f","#fcd116","#ce1126"]), BG: flagH(["#fff","#00966e","#d62612"]),
+  HR: flagH(["#e8112d","#fff","#001489"]), RS: flagH(["#c6363c","#0c4076","#fff"]),
+  LT: flagH(["#fdb913","#006a44","#c1272d"]), LV: '<rect width="24" height="16" fill="#9e3039"/><rect y="6.4" width="24" height="3.2" fill="#fff"/>',
+  EE: flagH(["#0072ce","#000","#fff"]), BY: '<rect width="24" height="16" fill="#d22730"/><rect y="10.7" width="24" height="5.3" fill="#007c30"/><rect width="3.4" height="16" fill="#fff"/>',
+  AM: flagH(["#d90012","#0033a0","#f2a800"]), AZ: flagH(["#00b5e2","#ef3340","#509e2f"]),
+  GE: '<rect width="24" height="16" fill="#fff"/><rect x="10.4" width="3.2" height="16" fill="#ff0000"/><rect y="6.4" width="24" height="3.2" fill="#ff0000"/>',
+  UZ: '<rect width="24" height="16" fill="#1eb53a"/><rect width="24" height="10.2" fill="#fff"/><rect width="24" height="5.1" fill="#0099b5"/><circle cx="4.6" cy="2.6" r="1.5" fill="#fff"/><circle cx="5.3" cy="2.6" r="1.25" fill="#0099b5"/>',
+  SA: '<rect width="24" height="16" fill="#165d31"/><rect x="5" y="5.4" width="14" height="1.6" fill="#fff"/><rect x="6" y="10" width="12" height="0.9" fill="#fff"/>',
+  KW: flagH(["#007a3d","#fff","#ce1126"]) + '<path d="M0 0h7L4 8l3 8H0z" fill="#000"/>',
+  OM: flagH(["#ef3340","#fff","#009639"]) + '<rect width="6" height="16" fill="#ef3340"/>',
+  BH: '<rect width="24" height="16" fill="#ce1126"/><path d="M0 0h6l2.5 2L6 4l2.5 2L6 8l2.5 2L6 12l2.5 2L6 16H0z" fill="#fff"/>',
+  JO: flagH(["#000","#fff","#007a3d"]) + '<path d="M0 0l9 8L0 16z" fill="#ce1126"/>' + flagStar(3,8,1,"#fff"),
+  LB: '<rect width="24" height="16" fill="#fff"/><rect width="24" height="4" fill="#ed1c24"/><rect y="12" width="24" height="4" fill="#ed1c24"/><path d="M12 4.5l3.4 5H8.6z" fill="#00a651"/>',
+  NP: '<rect width="24" height="16" fill="#fff"/><path d="M4 1h13L8 7h9L4 15z" fill="#dc143c" stroke="#003893" stroke-width="1"/>',
+  LK: '<rect width="24" height="16" fill="#8d153a"/><rect width="5.5" height="16" fill="#00534e"/><rect x="5.5" width="2.7" height="16" fill="#eb7400"/><rect x="8.2" width="0.8" height="16" fill="#ffbe29"/>' + flagStar(16.5,8,2.4,"#ffbe29"),
+  BN: '<rect width="24" height="16" fill="#f7e017"/><path d="M0 13L24 3v4L0 16z" fill="#000"/><path d="M0 11L24 1v2.4L0 13.4z" fill="#fff"/>',
+  LA: '<rect width="24" height="16" fill="#ce1126"/><rect y="4" width="24" height="8" fill="#002868"/><circle cx="12" cy="8" r="2.6" fill="#fff"/>',
+  AF: flagV(["#000","#d32011","#007a36"]), IR: flagH(["#239f40","#fff","#da0000"]),
+  PS: flagH(["#000","#fff","#007a3d"]) + '<path d="M0 0l9 8L0 16z" fill="#ee1c25"/>',
+  MT: flagV(["#fff","#cf142b"]), CY: '<rect width="24" height="16" fill="#fff"/><circle cx="12" cy="7.4" r="3.2" fill="#d57800"/><path d="M8 12.6h8" stroke="#4e5b31" stroke-width="1"/>',
+  AD: flagV(["#10069f","#fedd00","#d50032"]), MD: flagV(["#003da5","#ffd100","#c60c30"]),
+  AL: '<rect width="24" height="16" fill="#e41e20"/><path d="M12 3l4 4-2.6.6L16 11l-4-1.8L8 11l2.6-3.4L8 7z" fill="#000"/>',
+  MK: '<rect width="24" height="16" fill="#d20000"/><circle cx="12" cy="8" r="2.2" fill="#ffe600"/><path d="M12 0v16M0 8h24M2 1l20 14M22 1L2 15" stroke="#ffe600" stroke-width="1.5"/>',
+  ME: '<rect width="24" height="16" fill="#c40308"/><rect x="0.8" y="0.8" width="22.4" height="14.4" fill="none" stroke="#d3ae3b" stroke-width="1.2"/><circle cx="12" cy="8" r="2.8" fill="#d3ae3b"/>',
+  BA: '<rect width="24" height="16" fill="#002395"/><path d="M8 0h8L8 16z" fill="#fecb00"/>' + flagStar(5,2.6,1,"#fff") + flagStar(6.4,6,1,"#fff") + flagStar(7.8,9.4,1,"#fff") + flagStar(9.2,12.8,1,"#fff"),
+  XK: '<rect width="24" height="16" fill="#244aa5"/><path d="M7 6h10l-2 5H9z" fill="#d0a650"/>' + [0,1,2,3,4,5].map(i=>flagStar(6.5+i*2.2,3.2,0.8,"#fff")).join(""),
+  IS2: flagCross("#02529c","#fff","#dc1e35")
+};
+function flagSvg(code) {
+  const inner = FLAG_SVG[code];
+  if (!inner) return "";
+  return '<svg viewBox="0 0 24 16" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + inner + "</svg>";
+}
+function paintFlagIcon(el, code) {
+  el.dataset.country = code;
+  el.title = code;
+  const svg = flagSvg(code);
+  if (svg) { el.innerHTML = svg; el.classList.add("flagSvg"); }
+  else { el.textContent = code; el.classList.remove("flagSvg"); }
+}
 function createFlagIcon(country) {
   const code = normalizeCountry(country);
   if (!code) return null;
   const el = document.createElement("span");
   el.className = "flagIcon";
-  el.dataset.country = code;
-  el.textContent = code;
-  el.title = code;
+  paintFlagIcon(el, code);
   el.setAttribute("aria-hidden", "true");
   return el;
 }
