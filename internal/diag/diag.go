@@ -338,6 +338,8 @@ type UpdateResult struct {
 	HasUpdate      bool   `json:"hasUpdate"`
 	Message        string `json:"message"`
 	ReleaseURL     string `json:"releaseUrl"`
+	Notes          string `json:"notes"`
+	DownloadURL    string `json:"downloadUrl"`
 }
 
 // CompareVersions compares two semver-ish versions ("v1.2.3",
@@ -478,6 +480,11 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 	var payload struct {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
+		Body    string `json:"body"`
+		Assets  []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
 		res.Message = "检查更新失败: 响应解析失败: " + err.Error()
@@ -490,6 +497,12 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 	}
 	res.LatestVersion = latest
 	res.ReleaseURL = payload.HTMLURL
+	res.Notes = strings.TrimSpace(payload.Body)
+	for _, a := range payload.Assets {
+		if a.Name == "MuBox-Slim-Setup.exe" {
+			res.DownloadURL = a.URL
+		}
+	}
 	if HasUpdate(current, latest) {
 		res.HasUpdate = true
 		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
@@ -497,6 +510,80 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
 	}
 	return res
+}
+
+// CheckUpdateWithFallback follows the Android MuBox-Slim flow:
+// the latest release's version.json asset first, anonymous GitHub
+// API as fallback. version.json shape:
+// {"version":"1.0.0","notes":"...","downloadUrl":"...","releaseUrl":"..."}
+func CheckUpdateWithFallback(client *http.Client, versionJSONURL, apiURL, current string) UpdateResult {
+	if res, ok := checkVersionJSON(client, versionJSONURL, current); ok {
+		return res
+	}
+	return CheckUpdate(client, apiURL, current)
+}
+
+func checkVersionJSON(client *http.Client, versionJSONURL, current string) (UpdateResult, bool) {
+	res := UpdateResult{CurrentVersion: current}
+	if versionJSONURL == "" {
+		return res, false
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	req, err := http.NewRequest(http.MethodGet, versionJSONURL, nil)
+	if err != nil {
+		return res, false
+	}
+	req.Header.Set("User-Agent", "MuBox-Win/"+current)
+	resp, err := client.Do(req)
+	if err != nil {
+		return res, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return res, false
+	}
+	var payload struct {
+		Version     string `json:"version"`
+		TagName     string `json:"tag_name"`
+		Notes       string `json:"notes"`
+		Body        string `json:"body"`
+		DownloadURL string `json:"downloadUrl"`
+		URL         string `json:"url"`
+		ReleaseURL  string `json:"releaseUrl"`
+		HTMLURL     string `json:"html_url"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return res, false
+	}
+	latest := strings.TrimPrefix(strings.TrimSpace(payload.Version), "v")
+	if latest == "" {
+		latest = strings.TrimPrefix(strings.TrimSpace(payload.TagName), "v")
+	}
+	if latest == "" {
+		return res, false
+	}
+	res.LatestVersion = latest
+	res.Notes = strings.TrimSpace(payload.Notes)
+	if res.Notes == "" {
+		res.Notes = strings.TrimSpace(payload.Body)
+	}
+	res.DownloadURL = payload.DownloadURL
+	if res.DownloadURL == "" {
+		res.DownloadURL = payload.URL
+	}
+	res.ReleaseURL = payload.ReleaseURL
+	if res.ReleaseURL == "" {
+		res.ReleaseURL = payload.HTMLURL
+	}
+	if HasUpdate(current, latest) {
+		res.HasUpdate = true
+		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
+	} else {
+		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
+	}
+	return res, true
 }
 
 // ---------- route test deduction ----------

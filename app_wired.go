@@ -25,6 +25,10 @@ func (a *App) GetAppInfo() appinfo.Info { return appinfo.Get() }
 
 const updateAPIURL = "https://api.github.com/repos/smallmu1022-pixel/MuBox-Win/releases/latest"
 
+// version.json asset of the latest release, checked first like
+// Android MuBox-Slim; anonymous API is the fallback.
+const updateVersionJSONURL = "https://github.com/smallmu1022-pixel/MuBox-Win/releases/latest/download/version.json"
+
 // backupDNSProbeTimeout bounds each direct DoH probe before connect.
 // 500ms is plenty for a direct DoH answer; when direct is
 // blocked the probe only decides primary-vs-backup for the
@@ -96,7 +100,7 @@ func (a *App) subTimeoutSec() int {
 // 404 (no formal release yet) is reported as such; failures are
 // reported verbatim, never as "already latest".
 func (a *App) CheckUpdate() diag.UpdateResult {
-	return diag.CheckUpdate(nil, updateAPIURL, appinfo.Version)
+	return diag.CheckUpdateWithFallback(nil, updateVersionJSONURL, updateAPIURL, appinfo.Version)
 }
 
 // RouteTest deduces where target (domain/IP) from process would go

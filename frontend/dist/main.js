@@ -155,7 +155,7 @@ const I18N = {
     updateAvailable: "有新版本 {latest}（当前 {current}）",
     updateLatest: "已是最新版本 {current}。",
     updateCurrentVer: "当前版本", updateLatestVer: "最新版本", updateReleasePage: "发布页",
-    updateUnsupported: "此构建不支持检查更新。",
+    updateUnsupported: "此构建不支持检查更新。", updateDownload: "下载安装包", updateLater: "稍后", updateTitle: "发现新版本",
     opFailed: "操作失败：{err}",
     addedFiltered: "新增 {added} 个，过滤 {skipped} 个，共 {total} 个。",
     errorsPrefix: "错误：{errors}", cannotEmpty: "不能为空，已恢复原值。",
@@ -322,7 +322,7 @@ const I18N = {
     updateAvailable: "New version {latest} available (current {current})",
     updateLatest: "Already on the latest version {current}.",
     updateCurrentVer: "Current version", updateLatestVer: "Latest version", updateReleasePage: "Release page",
-    updateUnsupported: "This build does not support checking for updates.",
+    updateUnsupported: "This build does not support checking for updates.", updateDownload: "Download installer", updateLater: "Later", updateTitle: "New version available",
     opFailed: "Operation failed: {err}",
     addedFiltered: "Added {added}, filtered {skipped}, {total} total.",
     errorsPrefix: "Errors: {errors}", cannotEmpty: "Cannot be empty; restored the previous value.",
@@ -1495,7 +1495,8 @@ try {
       }
     });
     window.runtime.EventsOn("update-check", (ev) => {
-      if (ev) showUpdateResult(ev);
+      // 启动自动检查：有新版才弹窗，无新版不打扰（安卓流程）。
+      if (ev && pick(ev, "hasUpdate") === true) showUpdatePopup(ev);
     });
     // Backend tray hide/show: stop/start polling deterministically
     // instead of trusting document.hidden in WebView2.
@@ -2089,6 +2090,51 @@ $("dnsLeakBtn").onclick = () => run(async () => {
     $("dnsLeakBtn").disabled = false;
   }
 });
+function showUpdatePopup(res) {
+  const latest = pick(res, "latestVersion", "latest");
+  const current = pick(res, "currentVersion", "current");
+  const notes = pick(res, "notes", "body");
+  const downloadUrl = pick(res, "downloadUrl", "downloadURL");
+  const releaseUrl = pick(res, "releaseUrl", "releaseURL", "url");
+  const old = document.getElementById("updatePopupOverlay");
+  if (old) old.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "updatePopupOverlay";
+  overlay.className = "updatePopupOverlay";
+  const card = document.createElement("div");
+  card.className = "updatePopupCard";
+  const title = document.createElement("div");
+  title.className = "updatePopupTitle";
+  title.textContent = t("updateTitle") + " v" + String(latest || "");
+  const sub = document.createElement("div");
+  sub.className = "updatePopupSub";
+  sub.textContent = t("updateAvailable", { latest: "v" + String(latest || ""), current: "v" + String(current || "—") });
+  card.appendChild(title); card.appendChild(sub);
+  if (notes) {
+    const body = document.createElement("div");
+    body.className = "updatePopupNotes";
+    body.textContent = String(notes);
+    card.appendChild(body);
+  }
+  const row = document.createElement("div");
+  row.className = "updatePopupBtns";
+  const later = document.createElement("button");
+  later.type = "button"; later.className = "smallBtn"; later.textContent = t("updateLater");
+  later.onclick = () => overlay.remove();
+  const dl = document.createElement("button");
+  dl.type = "button"; dl.className = "smallBtn primaryBtn"; dl.textContent = t("updateDownload");
+  dl.onclick = () => {
+    const url = downloadUrl || releaseUrl;
+    if (url && window.runtime && typeof window.runtime.BrowserOpenURL === "function") {
+      window.runtime.BrowserOpenURL(String(url));
+    } else if (url) { window.open(String(url), "_blank"); }
+    overlay.remove();
+  };
+  row.appendChild(later); row.appendChild(dl);
+  card.appendChild(row);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+}
 function showUpdateResult(res) {
   const current = pick(res, "currentVersion", "current", "version");
   const latest = pick(res, "latestVersion", "latest", "newVersion");
@@ -2114,7 +2160,9 @@ $("checkUpdateBtn").onclick = () => run(async () => {
   $("checkUpdateBtn").disabled = true;
   $("checkUpdateBtn").textContent = t("checkingUpdate");
   try {
-    showUpdateResult(await App().CheckUpdate());
+    const res = await App().CheckUpdate();
+    showUpdateResult(res);
+    if (res && pick(res, "hasUpdate") === true) showUpdatePopup(res);
   } finally {
     $("checkUpdateBtn").disabled = false;
     $("checkUpdateBtn").textContent = t("checkUpdate");

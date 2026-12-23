@@ -252,6 +252,42 @@ func TestCheckUpdate(t *testing.T) {
 	}
 }
 
+func TestCheckUpdateVersionJSONFirst(t *testing.T) {
+	// version.json wins over API; newer version carries notes+download.
+	vj := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"1.1.0","notes":"新功能","downloadUrl":"https://example.com/MuBox-Slim-Setup.exe","releaseUrl":"https://example.com/r"}`))
+	}))
+	defer vj.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("API must not be queried when version.json succeeds")
+	}))
+	defer api.Close()
+	res := CheckUpdateWithFallback(nil, vj.URL, api.URL, "1.0.0")
+	if !res.HasUpdate || res.LatestVersion != "1.1.0" || res.Notes != "新功能" ||
+		res.DownloadURL != "https://example.com/MuBox-Slim-Setup.exe" {
+		t.Fatalf("version.json result = %+v", res)
+	}
+	// Equal version: no update, no popup.
+	res = CheckUpdateWithFallback(nil, vj.URL, api.URL, "1.1.0")
+	if res.HasUpdate {
+		t.Fatalf("equal version must not claim update: %+v", res)
+	}
+	// version.json missing (404): anonymous API fallback with asset URL.
+	vj404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer vj404.Close()
+	api2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v1.2.0","html_url":"https://example.com/r2","body":"说明","assets":[{"name":"MuBox-Slim-Setup.exe","browser_download_url":"https://example.com/setup.exe"}]}`))
+	}))
+	defer api2.Close()
+	res = CheckUpdateWithFallback(nil, vj404.URL, api2.URL, "1.0.0")
+	if !res.HasUpdate || res.LatestVersion != "1.2.0" || res.Notes != "说明" ||
+		res.DownloadURL != "https://example.com/setup.exe" {
+		t.Fatalf("api fallback result = %+v", res)
+	}
+}
+
 func TestRouteTest(t *testing.T) {
 	smart := RouteInput{
 		Mode: "smart", DefaultRule: "proxy", BypassLAN: true,
