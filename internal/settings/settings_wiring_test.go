@@ -12,7 +12,7 @@ func TestWiringDefaults(t *testing.T) {
 		d.GitHubMirror != "https://raw.githubusercontent.com/" ||
 		d.SubUpdateTimeoutSec != 30 ||
 		!d.BackupDNSEnabled || d.BackupDNS != "https://8.8.8.8/dns-query" ||
-		d.DNSStrategy != "prefer_ipv4" || d.ExcludeSystemProcesses ||
+		d.DNSStrategy != "auto" || d.ExcludeSystemProcesses ||
 		d.DelayTestURL != "https://www.gstatic.com/generate_204" {
 		t.Fatalf("wiring defaults wrong: %+v", d)
 	}
@@ -61,7 +61,7 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 		s.GitHubMirror != "https://raw.githubusercontent.com/" ||
 		s.SubUpdateTimeoutSec != 30 ||
 		s.BackupDNS != "https://8.8.8.8/dns-query" ||
-		s.DNSStrategy != "prefer_ipv4" ||
+		s.DNSStrategy != "auto" ||
 		s.DelayTestURL != "https://www.gstatic.com/generate_204" {
 		t.Fatalf("normalize must fill defaults: %+v", s)
 	}
@@ -78,7 +78,7 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 	}
 	bad.Normalize()
 	if bad.Language != "zh-CN" || bad.SubUpdateTimeoutSec != 120 ||
-		bad.DNSStrategy != "prefer_ipv4" ||
+		bad.DNSStrategy != "auto" ||
 		bad.DelayTestURL != "https://www.gstatic.com/generate_204" ||
 		bad.GitHubMirror != "https://raw.githubusercontent.com/" {
 		t.Fatalf("invalid values must normalise: %+v", bad)
@@ -109,5 +109,23 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 	b.Normalize()
 	if b.BackupDNS != "8.8.8.8" {
 		t.Fatalf("invalid backup DNS must be kept for explicit error, got %q", b.BackupDNS)
+	}
+}
+
+func TestDNSStrategyAuto(t *testing.T) {
+	if StrategyForIPv6(true) != "prefer_ipv6" || StrategyForIPv6(false) != "prefer_ipv4" {
+		t.Fatal("auto strategy mapping wrong")
+	}
+	manual := Settings{DNSStrategy: "ipv4_only"}
+	if manual.EffectiveDNSStrategy() != "ipv4_only" {
+		t.Fatal("manual strategy must pass through")
+	}
+	auto := Settings{DNSStrategy: "auto"}
+	auto.Normalize()
+	if auto.DNSStrategy != "auto" {
+		t.Fatal("auto must survive Normalize")
+	}
+	if e := auto.EffectiveDNSStrategy(); e != "prefer_ipv4" && e != "prefer_ipv6" {
+		t.Fatalf("auto must resolve to a kernel strategy, got %s", e)
 	}
 }

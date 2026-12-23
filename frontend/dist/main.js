@@ -104,7 +104,7 @@ const I18N = {
     backupDns: "备用 DNS 地址", backupDnsSub: "备用 DoH 地址，改动需重连",
     backupDnsPh: "https://8.8.8.8/dns-query",
     dnsStrategy: "解析策略", dnsStrategySub: "域名解析的 IP 版本偏好，改动需重连",
-    strategyPreferIpv4: "优先 IPv4", strategyPreferIpv6: "优先 IPv6",
+    strategyAuto: "自动", strategyPreferIpv4: "优先 IPv4", strategyPreferIpv6: "优先 IPv6",
     strategyIpv4Only: "仅 IPv4", strategyIpv6Only: "仅 IPv6",
     perAppHint: "勾选直连 = 本地 IP；未勾选默认代理；可指定出口。仅智能分流生效，全局代理不生效，改动需重连。",
     perAppGlobalHint: "当前是全局代理模式，下面的进程规则不会生效；切到智能分流并重连后生效。",
@@ -270,7 +270,7 @@ const I18N = {
     backupDns: "Backup DNS", backupDnsSub: "Backup DoH address; reconnect to apply",
     backupDnsPh: "https://8.8.8.8/dns-query",
     dnsStrategy: "Resolution Strategy", dnsStrategySub: "IP version preference for DNS; reconnect to apply",
-    strategyPreferIpv4: "Prefer IPv4", strategyPreferIpv6: "Prefer IPv6",
+    strategyAuto: "Auto", strategyPreferIpv4: "Prefer IPv4", strategyPreferIpv6: "Prefer IPv6",
     strategyIpv4Only: "IPv4 Only", strategyIpv6Only: "IPv6 Only",
     perAppHint: "Checked direct = local IP; unchecked = proxy by default; a specific exit can be pinned. Smart routing only, not global; reconnect to apply.",
     perAppGlobalHint: "Global proxy mode is active, so the process rules below will not apply; switch to smart routing and reconnect.",
@@ -476,8 +476,8 @@ function normalizeSettings(s) {
   s.subUpdateTimeoutSec = Math.min(120, Math.max(1, Math.round(num(s.subUpdateTimeoutSec, 30))));
   s.backupDnsEnabled = bool(s.backupDnsEnabled, true);
   s.backupDns = typeof s.backupDns === "string" ? s.backupDns.trim() : "";
-  s.dnsStrategy = ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].includes(s.dnsStrategy)
-    ? s.dnsStrategy : "prefer_ipv4";
+  s.dnsStrategy = ["auto", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].includes(s.dnsStrategy)
+    ? s.dnsStrategy : "auto";
   s.excludeSystemProcesses = bool(s.excludeSystemProcesses, false);
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";

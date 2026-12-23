@@ -516,7 +516,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		GitHubMirror:           a.settings.GitHubMirror,
 		BackupDNSEnabled:       a.settings.BackupDNSEnabled,
 		BackupDNS:              a.settings.BackupDNS,
-		DNSStrategy:            a.settings.DNSStrategy,
+		DNSStrategy:            a.settings.EffectiveDNSStrategy(),
 		ExcludeSystemProcesses: a.settings.ExcludeSystemProcesses,
 		DelayTestURL:           a.settings.DelayTestURL,
 		EffectiveRemoteDNS:     effectiveRemoteDNS,

@@ -29,10 +29,11 @@ const (
 	DefaultGitHubMirror     = "https://raw.githubusercontent.com/"
 	DefaultSubUpdateTimeout = 30 // seconds, valid 1..120
 	DefaultBackupDNS        = "https://8.8.8.8/dns-query"
-	DefaultDNSStrategy      = "prefer_ipv4"
+	DefaultDNSStrategy      = "auto"
 	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
+	DNSStrategyAuto         = "auto"
 	DNSStrategyPreferIPv4   = "prefer_ipv4"
 	DNSStrategyPreferIPv6   = "prefer_ipv6"
 	DNSStrategyIPv4Only     = "ipv4_only"
@@ -98,7 +99,7 @@ type Settings struct {
 	SubUpdateTimeoutSec    int    `json:"subUpdateTimeoutSec"`
 	BackupDNSEnabled       bool   `json:"backupDnsEnabled"` // Android default on
 	BackupDNS              string `json:"backupDns"`
-	DNSStrategy            string `json:"dnsStrategy"` // prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
+	DNSStrategy            string `json:"dnsStrategy"` // auto|prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
 	ExcludeSystemProcesses bool   `json:"excludeSystemProcesses"`
 	DelayTestURL           string `json:"delayTestUrl"`
 	// Alignment round (Android parity).
@@ -255,7 +256,7 @@ func (s *Settings) Normalize() {
 	}
 	s.DNSStrategy = strings.ToLower(strings.TrimSpace(s.DNSStrategy))
 	switch s.DNSStrategy {
-	case DNSStrategyPreferIPv4, DNSStrategyPreferIPv6, DNSStrategyIPv4Only, DNSStrategyIPv6Only:
+	case DNSStrategyAuto, DNSStrategyPreferIPv4, DNSStrategyPreferIPv6, DNSStrategyIPv4Only, DNSStrategyIPv6Only:
 	default:
 		s.DNSStrategy = DefaultDNSStrategy
 	}
