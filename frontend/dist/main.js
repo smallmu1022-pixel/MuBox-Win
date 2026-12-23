@@ -642,15 +642,19 @@ function renderStatus(st) {
   $("routeModeGlobal").checked = mode === "global";
   $("perAppGlobalHint").hidden = mode !== "global";
 
-  const selNode = nodes.find((n) => n.selected) ||
-    nodes.find((n) => st.selectedId && n.id === st.selectedId) ||
+  // Backend selectedId is authoritative: tray switch / select-fastest /
+  // failover change the selection without touching the local nodes list,
+  // whose stale `selected` flag kept the config capsule on the old group
+  // (Liu: airport node selected, capsule still showed the old group).
+  const selNode = nodes.find((n) => st.selectedId && n.id === st.selectedId) ||
+    nodes.find((n) => n.selected) ||
     nodes.find((n) => st.nodeName && n.name === st.nodeName);
+  if (st.selectedId) nodes.forEach((n) => { n.selected = n.id === st.selectedId; });
   $("nodeCapsuleName").textContent = st.nodeName
     ? displayNodeName(st.nodeName, selNode && selNode.country)
     : t("noNodeSelected");
-  $("configCapsuleName").textContent = selNode
-    ? (selNode.groupName || selNode.source || t("selfBuilt"))
-    : "—";
+  $("configCapsuleName").textContent = st.selectedGroup ||
+    (selNode ? (selNode.groupName || selNode.source || t("selfBuilt")) : "—");
   const capsuleFlag = $("nodeCapsuleFlag");
   const capsuleCountry = normalizeCountry(selNode && selNode.country);
   if (capsuleCountry) {

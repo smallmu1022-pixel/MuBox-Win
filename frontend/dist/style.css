@@ -1413,3 +1413,100 @@ textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 
 /* 底部中间今日流量数值下移加粗（Liu）：中间卡无图标，数值与标题拉开并加粗放大 */
 #bottomTraffic { margin-top: 14px; font-size: 15px; font-weight: 700; color: var(--text); }
+
+/* 7 寸平板固定窗口 1024x600 全界面紧凑优化（Liu）。
+   窗口在 app 代码固定（DisableResize + Min/Max 同为 1024x600），布局按
+   该尺寸定死：侧栏 168px、内容区约 816px、主界面一屏不滚动（猫 148px
+   + 流量卡四行 + 底部三卡，纵向预算约 535/570px），其余页面纵向滚动、
+   横向不溢出（content overflow-x hidden + 输入框 min-width 收小）。
+   覆盖此前 1100x760 定死层与矮窗口媒体查询，仅样式层，不改功能。 */
+.appShell { border-radius: 16px; }
+.titlebar { flex-basis: 30px; padding-left: 12px; }
+.winBtn { width: 32px; height: 23px; }
+.sidebar {
+  width: 168px; flex: 0 0 168px;
+  margin: 2px 0 8px 8px; padding: 9px 8px; border-radius: 14px;
+}
+.nav { gap: 1px; }
+.navItem { padding: 5px 8px; font-size: 12.5px; border-radius: 8px; }
+.navGroup { font-size: 10.5px; padding: 8px 8px 2px; }
+.navRow { padding: 5px 8px; gap: 5px; font-size: 12.5px; }
+.navRow select { width: 72px; padding: 3px 5px; font-size: 12px; }
+.navAbout { margin-top: 8px; }
+.switch { width: 34px; height: 19px; }
+.switch .track::after { width: 13px; height: 13px; }
+.switch input:checked + .track::after { transform: translateX(15px); }
+
+.content { padding: 10px 16px; overflow-x: hidden; }
+.page, .message { max-width: 816px; }
+#page-nodes { max-width: 816px; }
+#page-dashboard { max-width: 680px; }
+.pageTitle { font-size: 17px; margin: 0 0 7px; }
+.pageTitleRow { gap: 8px; margin-bottom: 8px; }
+h2 { font-size: 13.5px; margin: 0 0 6px; }
+.hint { font-size: 11px; margin: 3px 0 7px; }
+.card, .formCard { padding: 11px 13px; margin-bottom: 10px; border-radius: 14px; }
+.row { gap: 7px; margin: 7px 0; }
+button { padding: 5px 11px; font-size: 12.5px; border-radius: 9px; }
+.smallBtn, .backBtn { padding: 3px 9px; font-size: 11.5px; }
+input[type="text"], input[type="password"], input[type="number"], textarea, select {
+  padding: 6px 10px; font-size: 12.5px; border-radius: 9px;
+}
+.infoRow, .switchRow, .editRow, .diagRow { padding: 6px 2px; gap: 10px; font-size: 12.5px; }
+.ruleList li { padding: 6px 4px; gap: 8px; font-size: 12.5px; }
+.fieldRow { margin: 6px 0; gap: 3px; font-size: 12px; }
+.numInput { width: 100px; }
+.textInputWide { flex-basis: 260px; min-width: 140px; }
+.ruleRowBtns select { max-width: 150px; }
+.radioRow { padding: 3px 2px; font-size: 12.5px; }
+.logView { max-height: 150px; }
+.overlay { padding: 12px; }
+.socksDialog { width: min(380px, 94vw); max-height: calc(100vh - 24px); border-radius: 16px; }
+.menu { min-width: 140px; padding: 4px; border-radius: 11px; }
+.menu button { padding: 6px 10px; font-size: 12.5px; }
+.addBtn { width: 32px; height: 32px; font-size: 19px; }
+.addMenu { top: 38px; min-width: 170px; }
+.layoutIconBtn { width: 32px; height: 32px; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+
+/* 主界面一屏：纵向预算约 535px（可用 570px），连接/断开都不滚动 */
+#page-dashboard .homeHead { gap: 16px; }
+#page-dashboard .statusCapsule { padding: 5px 14px; font-size: 13px; }
+#page-dashboard .modeCapsule { gap: 6px; padding: 3px; }
+#page-dashboard .modeCapsule button { padding: 5px 16px; font-size: 12.5px; }
+#page-dashboard .capsuleRow { gap: 16px; margin-top: 9px; }
+#page-dashboard .infoCapsule { padding: 6px 14px; max-width: 48%; }
+#page-dashboard .catWrap { padding: 7px 0 2px; }
+#page-dashboard .catBtn { width: 148px; height: 148px; }
+#page-dashboard .chainSlot { min-height: 16px; margin-bottom: 3px; }
+#page-dashboard .trafficCard { padding: 6px 12px; }
+#page-dashboard .trafficCardRow { padding: 5px 2px; }
+#page-dashboard .homeBottomBar { margin-top: 16px; gap: 8px; }
+#page-dashboard .bottomCell { padding: 9px 6px; border-radius: 13px; }
+#page-dashboard .bottomCellSub { display: block; }
+.bottomRoundIcon { width: 38px; height: 38px; font-size: 16px; }
+.bottomCellTitle { font-size: 12.5px; }
+#bottomTraffic { margin-top: 11px; font-size: 14.5px; }
+#page-dashboard .homeFoot { margin-top: 6px; }
+
+/* 节点页：工具栏/分组/卡片再收一档，四排卡约 197px 不重叠 */
+.toolbar { gap: 6px; }
+.toolbar button, .toolbar select { padding: 5px 9px; font-size: 12.5px; }
+.searchInput { flex: 1 1 150px; min-width: 130px; }
+.groupBlock { margin-bottom: 9px; }
+.groupCapsuleBar { gap: 5px; padding: 2px 2px 5px; }
+.groupCapsule { padding: 5px 10px; gap: 5px; font-size: 12px; }
+.groupInfoLine { margin: 3px 2px 6px; padding: 5px 9px; font-size: 11.5px; }
+#page-nodes .nodeRow { padding: 5px 9px; gap: 6px; }
+#page-nodes .nodeRow .nName { font-size: 13px; }
+#page-nodes .nodeRow .nSub { font-size: 10.5px; }
+#page-nodes.nodeLayout4 .nodeRow { padding: 5px 7px; }
+#page-nodes.nodeLayout4 .nodeRow .nName { font-size: 12px; }
+#page-nodes.nodeLayout4 .nodeRow .nSub { font-size: 10px; }
+#manualEditPanel { padding: 10px 12px; margin-bottom: 10px; }
+#manualEditPanel .candidateList { max-height: 180px; }
+.candidateList { max-height: 190px; }
+.candidateRow { padding: 5px 7px; gap: 7px; font-size: 12.5px; }
+.candidateGroupCapsule { padding: 4px 10px; font-size: 11.5px; }
+.statGrid, .homeBottomBar { gap: 8px; }
+.statGrid3 { margin-bottom: 10px; }

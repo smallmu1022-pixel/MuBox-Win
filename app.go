@@ -42,6 +42,7 @@ type Status struct {
 	TrafficUp     int64    `json:"trafficUp"`
 	TrafficDown   int64    `json:"trafficDown"`
 	SelectedID    string   `json:"selectedId"`
+	SelectedGroup string   `json:"selectedGroup"` // group name of selected node (home config capsule)
 	NodeProtocol  string   `json:"nodeProtocol"`
 	NodeDelayMs   int      `json:"nodeDelayMs"`
 	SpeedUp       int64    `json:"speedUp"`
@@ -629,6 +630,13 @@ func (a *App) statusLocked(message string) Status {
 		sel := a.nodes[a.selected]
 		st.NodeName = sel.Name
 		st.SelectedID = sel.ID()
+		if g, ok := a.groupByIDLocked(sel.GroupID); ok {
+			st.SelectedGroup = g.Name
+		} else if sel.Source != "" {
+			st.SelectedGroup = sel.Source
+		} else {
+			st.SelectedGroup = "自建节点"
+		}
 		st.NodeProtocol = sel.Protocol
 		if sel.Flow != "" {
 			st.NodeProtocol += " · " + sel.Flow
@@ -1186,10 +1194,10 @@ type windowState struct {
 }
 
 // SaveWindowState records only the window position for the next launch.
-// The window size is fixed at the standard 1100x760 (Liu); any size the
+// The window size is fixed at the 7-inch 1024x600 (Liu); any size the
 // frontend reports is ignored so an old window.json cannot resize it.
 func (a *App) SaveWindowState(width, height, x, y int) {
-	width, height = 1100, 760
+	width, height = 1024, 600
 	path, err := configFilePath("window.json")
 	if err != nil {
 		return
@@ -1212,9 +1220,9 @@ func (a *App) restoreWindowState(ctx context.Context) {
 	if json.Unmarshal(data, &ws) != nil {
 		return
 	}
-	// Fixed standard size: force 1100x760 regardless of any size saved by
+	// Fixed 7-inch size: force 1024x600 regardless of any size saved by
 	// older resizable builds; only the position is restored.
-	runtime.WindowSetSize(ctx, 1100, 760)
+	runtime.WindowSetSize(ctx, 1024, 600)
 	if ws.X != 0 || ws.Y != 0 {
 		runtime.WindowSetPosition(ctx, ws.X, ws.Y)
 	}
