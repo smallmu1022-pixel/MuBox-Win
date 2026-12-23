@@ -1613,3 +1613,30 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .menu { max-height: calc(100vh - 24px); overflow-y: auto; max-width: 240px; }
 .menu button { white-space: normal; word-break: break-all; }
 .addMenu { top: 36px; }
+
+/* 服务器配置紧凑（Liu 2026-12-23）：三列字段、前置双列多显、底部只留保存 */
+#manualEditPanel { padding: 10px 12px; }
+#manualEditPanel h2 { font-size: 15px; margin: 0 0 6px; }
+#manualEditPanel .editFields { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 10px; }
+#manualEditPanel .editField { gap: 1px; }
+#manualEditPanel .editField label { font-size: 11px; }
+#manualEditPanel .editField input, #manualEditPanel .editField select {
+  padding: 4px 8px; font-size: 12.5px; min-width: 0; width: 100%; box-sizing: border-box;
+}
+#manualEditPanel .editSectionTitle { font-size: 12px; margin: 7px 0 2px; padding-top: 5px; }
+#manualEditPanel .fieldRow { margin: 4px 0; }
+#manualEditPanel .candidateGroups { gap: 5px; margin: 3px 0; }
+#manualEditPanel .candidateGroupCapsule { padding: 3px 10px; font-size: 12px; }
+#manualEditPanel .candidateList {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px; max-height: 238px; overflow-y: auto; padding: 2px;
+}
+#manualEditPanel .candidateRow { padding: 3px 7px; gap: 6px; min-width: 0; }
+#manualEditPanel .candidateRow .circleCheck { width: 16px; height: 16px; flex: none; }
+#manualEditPanel .candidateRow .cText { min-width: 0; }
+#manualEditPanel .candidateRow .cName {
+  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#manualEditPanel .candidateRow .cSub { font-size: 10.5px; }
+#manualEditPanel .candidateCount { font-size: 11.5px; margin-top: 3px; }
+#manualEditPanel .manualEditActions { justify-content: flex-end; margin-top: 6px; }

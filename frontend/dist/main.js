@@ -532,6 +532,11 @@ function gotoPage(page, isBack) {
     b.classList.toggle("active", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
+  if (page !== "nodes") {
+    // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
+    const mep = $("manualEditPanel");
+    if (mep) mep.hidden = true;
+  }
   closeMenus();
 }
 function goBackPage() {
@@ -2325,11 +2330,6 @@ async function openManualEdit(n) {
     setMessage(t("opFailed", { err: errText(e) }));
   }
 }
-$("manualEditCancel").onclick = () => {
-  $("manualEditPanel").hidden = true;
-  $("manualEditError").textContent = "";
-  editingNodeId = "";
-};
 $("manualEditSave").onclick = async () => {
   const fields = collectEditFields();
   const name = fields.name;
@@ -2353,7 +2353,6 @@ $("manualEditSave").onclick = async () => {
   const frontNames = editingCandidates.filter((c) => c.checked).map((c) => c.name);
   const saveBtn = $("manualEditSave");
   saveBtn.disabled = true;
-  $("manualEditCancel").disabled = true;
   saveBtn.textContent = t("saving");
   try {
     let st;
@@ -2387,7 +2386,6 @@ $("manualEditSave").onclick = async () => {
     setMessage(msg);
   } finally {
     saveBtn.disabled = false;
-    $("manualEditCancel").disabled = false;
     saveBtn.textContent = t("save");
   }
 };
@@ -2551,7 +2549,6 @@ $("importPreviewCancelBtn").onclick = () => closeImportPreview(true);
 $("importPreviewBackBtn").onclick = () => { closeImportPreview(true); goBackPage(); };
 $("addSubBackBtn").onclick = () => { $("addSubOverlay").hidden = true; goBackPage(); };
 $("importBackBtn").onclick = () => { $("importOverlay").hidden = true; goBackPage(); };
-$("manualEditBack").onclick = () => { $("manualEditPanel").hidden = true; goBackPage(); };
 $("nodeDetailBack").onclick = () => { $("nodeDetailPanel").hidden = true; goBackPage(); };
 $("socksBackBtn").onclick = () => { $("socksOverlay").hidden = true; goBackPage(); };
 $("importPreviewOverlay").addEventListener("click", (ev) => {
