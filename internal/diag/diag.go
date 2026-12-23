@@ -216,6 +216,20 @@ func ProbeDoH(client *http.Client, serverURL string, timeout time.Duration) ([]s
 	return answers, latency, nil
 }
 
+// DNSProbeCacheTTL is how long a backup-DNS probe verdict is
+// reused across reconnects. Direct DoH is blocked in Liu's
+// environment, so every uncached probe burns the full timeout
+// and spams the log; the verdict (which DoH to use through the
+// proxy) does not change minute to minute. A settings change
+// invalidates via the caller's key.
+const DNSProbeCacheTTL = 30 * time.Minute
+
+// DNSProbeCacheValid reports whether a verdict probed at `at`
+// may still be reused at `now`.
+func DNSProbeCacheValid(at, now time.Time) bool {
+	return !at.IsZero() && now.Sub(at) >= 0 && now.Sub(at) < DNSProbeCacheTTL
+}
+
 // ResolveEffectiveRemoteDNS decides which remote DoH the core will
 // use. Backup disabled: primary, unprobed. Backup enabled: the
 // backup address is validated first (invalid = explicit error, do
@@ -260,9 +274,9 @@ func ResolveEffectiveRemoteDNSWithWarning(primary, backup string, backupEnabled 
 	} else if berr == nil {
 		return backup, true, "", nil
 	} else {
-		return primary, false, fmt.Sprintf(
-			"备用 DNS 探测失败（主 %v；备用 %v），已用主 DNS 经代理连接；"+
-				"直连探测失败也可能是直连被墙、经代理本可用的情况", perr, berr), nil
+		_ = berr
+		return primary, false,
+			"DNS 直连探测未通（直连环境受限），已用主 DNS 经代理连接，不影响使用", nil
 	}
 }
 

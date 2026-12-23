@@ -26,7 +26,10 @@ func (a *App) GetAppInfo() appinfo.Info { return appinfo.Get() }
 const updateAPIURL = "https://api.github.com/repos/smallmu1022-pixel/MuBox-Win/releases/latest"
 
 // backupDNSProbeTimeout bounds each direct DoH probe before connect.
-const backupDNSProbeTimeout = 1200 * time.Millisecond
+// 500ms is plenty for a direct DoH answer; when direct is
+// blocked the probe only decides primary-vs-backup for the
+// proxied path, so a longer wait just delays every connect.
+const backupDNSProbeTimeout = 500 * time.Millisecond
 
 // effectiveRemoteDNSLocked resolves the remote DoH for this
 // connection. With backup DNS enabled it validates the backup
@@ -37,13 +40,13 @@ const backupDNSProbeTimeout = 1200 * time.Millisecond
 // the connect message via a.dnsNote.
 func (a *App) effectiveRemoteDNSLocked() (string, error) {
 	a.dnsNote = ""
-	// Reconnects within a minute reuse the last probe verdict:
+	// Reconnects within the cache TTL reuse the last probe verdict:
 	// direct DoH blocked means every probe burns the full
 	// 1.2s timeout (Liu log 2026-12-23, config_ms=3702 each
 	// reconnect). Settings change invalidates via the key.
 	probeKey := a.settings.RemoteDNS + "|" + a.settings.BackupDNS
 	if a.settings.BackupDNSEnabled && a.dnsProbeKey == probeKey &&
-		time.Since(a.dnsProbeAt) < time.Minute && a.dnsProbeDNS != "" {
+		diag.DNSProbeCacheValid(a.dnsProbeAt, time.Now()) && a.dnsProbeDNS != "" {
 		if a.dnsProbeSwitched {
 			a.dnsNote = "已切换备用 DNS"
 		}

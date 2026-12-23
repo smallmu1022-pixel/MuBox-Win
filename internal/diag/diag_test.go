@@ -135,9 +135,25 @@ func TestResolveEffectiveRemoteDNS(t *testing.T) {
 	eff, switched, warning, err := ResolveEffectiveRemoteDNSWithWarning(
 		"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query", true, fail)
 	if err != nil || switched || eff != "https://1.1.1.1/dns-query" ||
-		!strings.Contains(warning, "备用 DNS 探测失败") ||
+		!strings.Contains(warning, "DNS 直连探测未通") ||
 		!strings.Contains(warning, "经代理连接") {
 		t.Fatalf("both fail: %q %v warning=%q err=%v", eff, switched, warning, err)
+	}
+}
+
+func TestDNSProbeCacheValid(t *testing.T) {
+	now := time.Now()
+	if DNSProbeCacheValid(time.Time{}, now) {
+		t.Fatal("zero time must not be valid")
+	}
+	if !DNSProbeCacheValid(now.Add(-29*time.Minute), now) {
+		t.Fatal("29m verdict must be reused (no re-probe wait/log spam)")
+	}
+	if DNSProbeCacheValid(now.Add(-31*time.Minute), now) {
+		t.Fatal("31m verdict must expire and re-probe")
+	}
+	if DNSProbeCacheValid(now.Add(time.Minute), now) {
+		t.Fatal("future verdict must not be valid")
 	}
 }
 
