@@ -26,17 +26,85 @@ import (
 	"time"
 )
 
-// NeedsCoreTest reports whether a node must use the through-proxy
-// core URL test instead of TCP ping (Android
-// LatencyRoutePolicy.requiresUrlTestForTcpPing).
-func NeedsCoreTest(protocol, transport string) bool {
-	protocol = strings.ToLower(strings.TrimSpace(protocol))
-	transport = strings.ToLower(strings.TrimSpace(transport))
-	if protocol == "hysteria2" {
-		return true
+// Method is the automatically judged delay-test method for a
+// node (Liu, 2026-12-23: 自动判定协议测速通用 — one auto rule for
+// every protocol, no manual method choice).
+type Method int
+
+const (
+	// MethodTCPPing measures a physical TCP connect (Android AUTO
+	// caliber for TCP-based protocols).
+	MethodTCPPing Method = iota
+	// MethodCoreURL measures the real through-proxy path with the
+	// core URL test.
+	MethodCoreURL
+)
+
+// Traits carries everything the auto judgement looks at. The app
+// layer fills it from the parsed node; delay stays node-agnostic.
+type Traits struct {
+	Protocol    string
+	Transport   string
+	HTTPVersion int      // http outbound version pin (3 = HTTP/3/QUIC)
+	Network     []string // outbound network list, e.g. ["udp"]
+	Chain       bool     // chain exit with checked fronts
+}
+
+// Classify judges the delay method for any of the six protocols:
+//
+//   - hysteria2 (UDP/QUIC): core — TCP connect to a UDP port
+//     always times out.
+//   - QUIC transport (vless/trojan): core, same reason.
+//   - HTTP version 3 (HTTP/3 over QUIC): core.
+//   - UDP-only network list: core — no TCP listener to ping.
+//   - Chain exit: core — pinging the exit directly reports the
+//     direct latency, not the real chained one.
+//   - Unknown protocol: core — a real through-proxy result beats
+//     a fake-fast TCP connect to something unrecognised.
+//   - Everything else (vless/trojan/anytls/socks/http over TCP):
+//     TCP ping, Android AUTO caliber.
+//
+// A TCP-ping failure still gets one core retry in the app layer,
+// so a node whose server does not answer bare TCP connects
+// (UDP-only, port-knocking, anycast) is judged by the real path
+// instead of being written off as timeout.
+func Classify(t Traits) Method {
+	protocol := strings.ToLower(strings.TrimSpace(t.Protocol))
+	transport := strings.ToLower(strings.TrimSpace(t.Transport))
+	if t.Chain {
+		return MethodCoreURL
 	}
-	return (protocol == "vless" || protocol == "trojan") &&
-		transport == "quic"
+	switch protocol {
+	case "hysteria2", "hy2":
+		return MethodCoreURL
+	case "vless", "trojan", "anytls", "socks", "http":
+	default:
+		return MethodCoreURL
+	}
+	if transport == "quic" {
+		return MethodCoreURL
+	}
+	if protocol == "http" && t.HTTPVersion == 3 {
+		return MethodCoreURL
+	}
+	if len(t.Network) > 0 {
+		hasTCP := false
+		for _, item := range t.Network {
+			if strings.EqualFold(strings.TrimSpace(item), "tcp") {
+				hasTCP = true
+			}
+		}
+		if !hasTCP {
+			return MethodCoreURL
+		}
+	}
+	return MethodTCPPing
+}
+
+// NeedsCoreTest is the protocol+transport shorthand for Classify
+// (Android LatencyRoutePolicy.requiresUrlTestForTcpPing).
+func NeedsCoreTest(protocol, transport string) bool {
+	return Classify(Traits{Protocol: protocol, Transport: transport}) == MethodCoreURL
 }
 
 // TcpTarget is one node endpoint for TCP ping. Host may be a

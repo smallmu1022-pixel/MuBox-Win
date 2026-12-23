@@ -911,8 +911,11 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		if _, bad := preErr[i]; bad {
 			continue
 		}
-		needsCore := delay.NeedsCoreTest(n.Protocol, n.Transport) ||
-			len(chainFronts[n.Name]) > 0
+		needsCore := delay.Classify(delay.Traits{
+			Protocol: n.Protocol, Transport: n.Transport,
+			HTTPVersion: n.HTTPVersion, Network: n.Network,
+			Chain: len(chainFronts[n.Name]) > 0,
+		}) == delay.MethodCoreURL
 		if needsCore {
 			coreIdx = append(coreIdx, i)
 		} else {
@@ -980,10 +983,23 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 				Host: host, Port: nodes[i].Port,
 			}
 		}
+		// Hold TCP failures back from progress/UI: each gets one
+		// core URL-test retry below (auto judgement fallback), and
+		// only the final verdict is emitted/counted.
 		tcpResults := delay.TestTcpAll(ctx, targets, concurrency,
-			timeoutMs, func(_, _ int, r delay.Result) { emit(r, true) })
+			timeoutMs, func(_, _ int, r delay.Result) {
+				if r.DelayMs > 0 {
+					emit(r, true)
+				}
+			})
 		for j, i := range tcpIdx {
 			results[i] = tcpResults[j]
+			if tcpResults[j].DelayMs <= 0 &&
+				!strings.Contains(tcpResults[j].Error, "已取消") {
+				coreIdx = append(coreIdx, i)
+			} else if tcpResults[j].DelayMs <= 0 {
+				emit(tcpResults[j], true) // cancelled: final
+			}
 		}
 	}
 
@@ -1004,8 +1020,12 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		}
 		if !core.New().BuiltIn() {
 			for _, i := range coreIdx {
+				msg := "此构建未包含 sing-box 内核，无法测速"
+				if results[i].Error != "" {
+					msg = results[i].Error // TCP verdict stands
+				}
 				r := delay.Result{ID: nodes[i].ID(), Name: nodes[i].Name,
-					DelayMs: -1, Error: "此构建未包含 sing-box 内核，无法测速"}
+					DelayMs: -1, Error: msg}
 				results[i] = r
 				emit(r, true)
 			}
@@ -1015,8 +1035,12 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 				concurrency, func(r delay.Result) { emit(r, true) })
 			if errMsg != "" {
 				for _, i := range coreIdx {
+					msg := errMsg
+					if results[i].Error != "" {
+						msg = results[i].Error + "；内核复测: " + errMsg
+					}
 					r := delay.Result{ID: nodes[i].ID(),
-						Name: nodes[i].Name, DelayMs: -1, Error: errMsg}
+						Name: nodes[i].Name, DelayMs: -1, Error: msg}
 					results[i] = r
 					emit(r, true)
 				}
@@ -1106,7 +1130,7 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	}
 	a.mu.Lock()
 	a.logLocked(fmt.Sprintf(
-		"delay test method: tcp-ping=%d core-url=%d (Android AUTO caliber)",
+		"delay test method: tcp-ping=%d core-url=%d (auto-judged per protocol, TCP failures retried via core)",
 		len(tcpIdx), len(coreIdx)))
 	a.mu.Unlock()
 	a.logDelaySummary(nodes, results)

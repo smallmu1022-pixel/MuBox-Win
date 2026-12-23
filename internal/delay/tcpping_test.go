@@ -159,3 +159,37 @@ func TestTestTcpAllOrderAndProgress(t *testing.T) {
 		t.Fatalf("progress=%v", progress)
 	}
 }
+
+// Auto judgement must cover every protocol/combination with no
+// manual choice (Liu: 自动判定协议测速通用).
+func TestClassifyAllProtocols(t *testing.T) {
+	cases := []struct {
+		traits Traits
+		want   Method
+	}{
+		{Traits{Protocol: "vless", Transport: "tcp"}, MethodTCPPing},
+		{Traits{Protocol: "vless", Transport: "ws"}, MethodTCPPing},
+		{Traits{Protocol: "vless", Transport: "grpc"}, MethodTCPPing},
+		{Traits{Protocol: "vless", Transport: "quic"}, MethodCoreURL},
+		{Traits{Protocol: "trojan", Transport: "tcp"}, MethodTCPPing},
+		{Traits{Protocol: "trojan", Transport: "quic"}, MethodCoreURL},
+		{Traits{Protocol: "hysteria2"}, MethodCoreURL},
+		{Traits{Protocol: "hy2"}, MethodCoreURL},
+		{Traits{Protocol: "anytls"}, MethodTCPPing},
+		{Traits{Protocol: "socks"}, MethodTCPPing},
+		{Traits{Protocol: "socks", Network: []string{"udp"}}, MethodCoreURL},
+		{Traits{Protocol: "socks", Network: []string{"tcp", "udp"}}, MethodTCPPing},
+		{Traits{Protocol: "http"}, MethodTCPPing},
+		{Traits{Protocol: "http", HTTPVersion: 2}, MethodTCPPing},
+		{Traits{Protocol: "http", HTTPVersion: 3}, MethodCoreURL},
+		{Traits{Protocol: "vless", Transport: "tcp", Chain: true}, MethodCoreURL},
+		{Traits{Protocol: "socks", Chain: true}, MethodCoreURL},
+		{Traits{Protocol: "unknown"}, MethodCoreURL},
+		{Traits{Protocol: " VLESS ", Transport: " QUIC "}, MethodCoreURL},
+	}
+	for _, c := range cases {
+		if got := Classify(c.traits); got != c.want {
+			t.Errorf("Classify(%+v)=%v want %v", c.traits, got, c.want)
+		}
+	}
+}
