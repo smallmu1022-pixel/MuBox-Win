@@ -583,32 +583,18 @@ if (typeof systemDarkQuery.addEventListener === "function") {
   systemDarkQuery.addListener(applyTheme);
 }
 
-/* ---------- 自绘标题栏（圆角外壳）：最小化/最大化/关闭进托盘 ---------- */
+/* ---------- 自绘标题栏（圆角外壳）：最小化/关闭进托盘，固定大小无最大化 ---------- */
 (function initWindowControls() {
   const rt = () => window.runtime || {};
-  const syncMaximised = async () => {
-    try {
-      const max = rt().WindowIsMaximised ? await rt().WindowIsMaximised() : false;
-      document.documentElement.classList.toggle("maximised", !!max);
-    } catch (e) { /* 运行时不可用时保持圆角 */ }
-  };
   $("winMinBtn").onclick = () => { if (rt().WindowMinimise) rt().WindowMinimise(); };
-  $("winMaxBtn").onclick = async () => {
-    if (rt().WindowToggleMaximise) rt().WindowToggleMaximise();
-    setTimeout(syncMaximised, 120);
-  };
   // 红叉直达后端 HideToTray：点 X 隐藏进托盘不断连，托盘退出才真退出
   // （不依赖 WindowClose 触发 OnBeforeClose，真机曾直接退出）
   $("winCloseBtn").onclick = async () => {
     try { if (window.go && window.go.main && window.go.main.App) await window.go.main.App.HideToTray(); return; } catch (e) {}
     if (rt().WindowHide) rt().WindowHide();
   };
-  $("titlebar").ondblclick = (ev) => {
-    if (ev.target.closest(".titlebarBtns")) return;
-    $("winMaxBtn").click();
-  };
-  window.addEventListener("resize", syncMaximised);
-  syncMaximised();
+  // 固定标准大小（1100x760）：标题栏双击不最大化、不改变大小
+  $("titlebar").ondblclick = (ev) => { ev.preventDefault(); };
   if (window.MUBOX_CAT_IMAGE) $("catImg").src = window.MUBOX_CAT_IMAGE;
 })();
 (function initFollowSystem() {
@@ -2900,22 +2886,7 @@ setInterval(() => {
     .finally(() => { polling = false; });
 }, 2000);
 
-/* ---------- 窗口缩放记忆：拖动边角改变大小，下次恢复 ---------- */
-let windowSaveTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(windowSaveTimer);
-  windowSaveTimer = setTimeout(() => {
-    if (hasMethod("SaveWindowState")) {
-      App().SaveWindowState(
-        window.outerWidth || window.innerWidth,
-        window.outerHeight || window.innerHeight,
-        window.screenX || 0,
-        window.screenY || 0
-      ).catch(() => {});
-    }
-  }, 400);
-});
-
+/* 固定标准大小：不再监听 resize 保存尺寸；位置由后端 window.json 恢复 */
 
 /* ---------- remaining projects ---------- */
 async function toggleGroupCollapse(id) {

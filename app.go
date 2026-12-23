@@ -1185,15 +1185,11 @@ type windowState struct {
 	Y      int `json:"y"`
 }
 
-// SaveWindowState is called (debounced) by the frontend on resize so
-// the next launch restores the user's window size and position.
+// SaveWindowState records only the window position for the next launch.
+// The window size is fixed at the standard 1100x760 (Liu); any size the
+// frontend reports is ignored so an old window.json cannot resize it.
 func (a *App) SaveWindowState(width, height, x, y int) {
-	if width < 900 {
-		width = 900
-	}
-	if height < 600 {
-		height = 600
-	}
+	width, height = 1100, 760
 	path, err := configFilePath("window.json")
 	if err != nil {
 		return
@@ -1213,10 +1209,12 @@ func (a *App) restoreWindowState(ctx context.Context) {
 		return
 	}
 	var ws windowState
-	if json.Unmarshal(data, &ws) != nil || ws.Width < 900 || ws.Height < 600 {
+	if json.Unmarshal(data, &ws) != nil {
 		return
 	}
-	runtime.WindowSetSize(ctx, ws.Width, ws.Height)
+	// Fixed standard size: force 1100x760 regardless of any size saved by
+	// older resizable builds; only the position is restored.
+	runtime.WindowSetSize(ctx, 1100, 760)
 	if ws.X != 0 || ws.Y != 0 {
 		runtime.WindowSetPosition(ctx, ws.X, ws.Y)
 	}

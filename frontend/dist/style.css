@@ -1334,3 +1334,69 @@ input[type="text"], input[type="password"], input[type="number"], textarea, sele
   .sidebar { padding-top: 8px; padding-bottom: 8px; }
   .navItem, .navRow { padding-top: 5px; padding-bottom: 5px; }
 }
+
+/* 固定标准大小 1100x760（Liu：不可拖拽改变大小）+ 全界面/子界面字体优化。
+   窗口尺寸在 app 代码固定（DisableResize + Min/Max 同为 1100x760），这里把
+   布局按该尺寸定死：侧栏/边距/内容上限不再随窗口流式变化；字体统一
+   Windows 原生栈（Segoe UI + 微软雅黑 UI），字号层级全页面一致：
+   标题 18 / 小节 14 / 正文 13 / 次要 12 / 提示 11.5，行高与字重统一，
+   数字等宽对齐（流量/延迟/时长不跳动）。仅样式层，不改功能。 */
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+    "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-size: 13px; line-height: 1.45; letter-spacing: .1px;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font-family: inherit; letter-spacing: inherit; }
+.statValue, .trafficCardRow .statValue, .nSub, .cSub, .groupInfoLine,
+.bottomCellSub, .logView, .numInput { font-variant-numeric: tabular-nums; }
+
+/* 固定尺寸布局：与 1100x760 一一对应，不再自适应缩放 */
+.sidebar { width: 190px; flex: 0 0 190px; }
+.content { padding: 14px 20px 12px; }
+.page { max-width: 840px; }
+#page-nodes { max-width: 860px; }
+#page-dashboard { max-width: 720px; }
+.message { max-width: 840px; }
+
+/* 标题层级：所有页面/子页面一致 */
+.pageTitle { font-size: 18px; font-weight: 650; letter-spacing: .2px; margin: 0 0 9px; }
+h2, .cardHeadRow h2, .editSectionTitle { font-size: 14px; font-weight: 600; }
+#manualEditPanel h2, #nodeDetailPanel h2 { font-size: 14px; }
+.titlebarName { font-size: 12px; font-weight: 600; }
+
+/* 正文/控件：13px 一档，子界面行/字段/弹窗同步 */
+.navItem, .navRow, button, .menu button, .toolbar button, .toolbar select,
+input[type="text"], input[type="password"], input[type="number"],
+textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
+.diagRow, .ruleList li, .fieldRow, .radioRow, .radioGroup label,
+.candidateRow, .groupCapsule, .candidateGroupCapsule, .filterCapsule button,
+.socksDialog, .message, .sortToggle { font-size: 13px; }
+.navItem { font-weight: 500; }
+.navItem.active { font-weight: 650; }
+.fieldRow { font-size: 12.5px; color: var(--muted); }
+.fieldRow input, .fieldRow select { color: var(--text); }
+#manualEditFields .fieldRow, #manualEditPanel .fieldRow { font-size: 12.5px; }
+#manualEditFields .fieldRow input, #manualEditFields .fieldRow select { font-size: 13px; }
+
+/* 次要/提示：12 / 11.5px，不再忽大忽小 */
+.hint, .warnHint { font-size: 11.5px; line-height: 1.5; }
+.rowSub, .groupCard .gMeta, .rsUpdated, .candidateCount,
+.infoCapsuleLabel, .bottomCellSub, .navGroup, .menu .menuHint { font-size: 11.5px; }
+.smallBtn, .backBtn, .groupInfoLine, .diagResult, .formError,
+.dnsServerTitle, .chainLine, .catLabel { font-size: 12px; }
+.logView { font-size: 11.5px; line-height: 1.5; font-family: Consolas, "Microsoft YaHei UI", monospace; }
+.groupCard .gName, .groupHead { font-size: 14px; font-weight: 600; }
+.badge { font-size: 11px; }
+
+/* 主界面数字/胶囊与固定尺寸匹配 */
+#page-dashboard .statusCapsule { font-size: 14px; font-weight: 650; }
+#page-dashboard .modeCapsule button { font-size: 13px; }
+.infoCapsuleName { font-size: 13px; font-weight: 600; }
+.trafficCardRow { font-size: 13px; }
+.trafficCardRow .statValue, .statValue { font-size: 14px; font-weight: 650; }
+.bottomCellTitle { font-size: 13px; font-weight: 600; }
+
+/* 主界面底部三卡下移（Liu）：与流量卡拉开距离，固定 760 高仍一屏 */
+#page-dashboard .homeBottomBar { margin-top: 22px; }
+#page-dashboard .homeFoot { margin-top: 8px; }
