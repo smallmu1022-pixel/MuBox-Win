@@ -18,3 +18,5 @@ func KillOrphanedWebView() int                            { return 0 }
 func BindKillOnCloseJob() bool                            { return false }
 func JobBound() bool                                      { return false }
 func TerminateSelf()                                      { os.Exit(0) }
+func IsAdmin() bool                                       { return true }
+func RelaunchElevated(args ...string) error               { return ErrElevationCancelled }

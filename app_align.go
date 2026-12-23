@@ -148,11 +148,11 @@ func launchedByAutoStart() bool {
 }
 
 // applyAutoStartLocked syncs logon start with the settings:
-//   - 开机自启不连接 on: highest-privilege scheduled task (no UAC
+//   - 开机自启不连接 on: limited-privilege scheduled task (no UAC
 //     at logon, tray, no auto-connect), HKCU Run entry removed so
 //     the two never double-launch.
-//   - only 开机自启 on: plain HKCU Run entry (UAC prompt at logon,
-//     the manifest requires administrator for TUN), task removed.
+//   - only 开机自启 on: plain HKCU Run entry (asInvoker manifest:
+//     no UAC at logon either), task removed.
 //   - both off: task and Run entry removed.
 //
 // Unchanged state is skipped so generic settings saves do not

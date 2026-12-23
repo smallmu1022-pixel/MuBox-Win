@@ -7,6 +7,7 @@ package winreg
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -95,14 +96,22 @@ func runSchtasks(args ...string) error {
 	return nil
 }
 
-// SetAutoStartTask creates/removes the highest-privilege logon
-// scheduled task for 开机自启不连接. Creating it requires the
-// elevation MuBox already runs with (TUN manifest); afterwards
-// logon starts MuBox elevated in the tray with no UAC prompt.
-// Removing an absent task is not an error.
+// SetAutoStartTask creates/removes the limited-privilege logon
+// scheduled task for 开机自启不连接: logon starts MuBox unelevated
+// in the tray with no UAC prompt and no auto-connect. Removing
+// an absent task is not an error; an existing task that the
+// unelevated app cannot overwrite (created highest-privilege by
+// an older build) still launches fine, so that is not an error
+// either.
 func SetAutoStartTask(enabled bool, exePath string) error {
 	if enabled {
-		return runSchtasks(CreateAutoStartTaskArgs(exePath)...)
+		if err := runSchtasks(CreateAutoStartTaskArgs(exePath)...); err != nil {
+			if runSchtasks(QueryAutoStartTaskArgs()...) == nil {
+				return nil // legacy highest-privilege task still works
+			}
+			return err
+		}
+		return nil
 	}
 	if err := runSchtasks(QueryAutoStartTaskArgs()...); err != nil {
 		return nil // task absent: nothing to remove
@@ -226,4 +235,40 @@ func AcquireSingleInstance() bool {
 		return true
 	}
 	return err != syscall.Errno(alreadyExists)
+}
+
+// IsAdmin reports whether this process runs elevated. With the
+// asInvoker manifest MuBox normally starts unelevated (no shield
+// on the shortcut, no UAC on open); only a TUN connect relaunches
+// elevated (Liu 2026-12-23).
+func IsAdmin() bool {
+	r, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("IsUserAnAdmin").Call()
+	return r != 0
+}
+
+// RelaunchElevated starts an elevated copy of this executable
+// with the given arguments via ShellExecute "runas" (one UAC
+// prompt). Declining the prompt returns ErrElevationCancelled;
+// the caller stays unelevated and disconnected.
+func RelaunchElevated(args ...string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, _ := syscall.UTF16PtrFromString(exe)
+	params, _ := syscall.UTF16PtrFromString(strings.Join(args, " "))
+	r, _, callErr := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW").Call(
+		0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
+		uintptr(unsafe.Pointer(params)), 0, 1) // SW_SHOWNORMAL
+	if r > 32 {
+		return nil
+	}
+	if errno, ok := callErr.(syscall.Errno); ok && errno == 1223 { // ERROR_CANCELLED
+		return ErrElevationCancelled
+	}
+	if r == 5 { // SE_ERR_ACCESSDENIED: UAC declined on some builds
+		return ErrElevationCancelled
+	}
+	return fmt.Errorf("ShellExecute runas failed: %d (%v)", r, callErr)
 }

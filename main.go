@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -41,7 +42,24 @@ func main() {
 			os.Exit(1)
 		}
 	}()
-	if !winreg.AcquireSingleInstance() {
+	if winreg.IsElevatedConnectLaunch(os.Args[1:]) {
+		// Elevation handover: the unelevated instance that
+		// relaunched us still holds the single-instance mutex
+		// while it quits (bounded by its 3s exit watchdog).
+		// Wait for it instead of surfacing its window and
+		// exiting, which would lose the TUN connect.
+		acquired := false
+		for i := 0; i < 50 && !acquired; i++ {
+			acquired = winreg.AcquireSingleInstance()
+			if !acquired {
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		if !acquired {
+			winreg.BringExistingToFront()
+			return
+		}
+	} else if !winreg.AcquireSingleInstance() {
 		// Another MuBox is already running (usually hidden in the
 		// tray after an upgrade install): surface its window
 		// instead of exiting silently.
