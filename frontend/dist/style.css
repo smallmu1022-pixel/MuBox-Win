@@ -211,9 +211,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .catBtn.connected { border-color: var(--green); background: var(--green-soft); color: var(--green); box-shadow: 0 0 0 6px var(--green-soft), 0 14px 44px rgba(34,197,94,.38); }
 .catBtn.connecting { border-color: var(--amber); background: var(--amber-soft); color: var(--amber); }
 .catSvg { width: 104px; height: 104px; flex: 0 0 auto; }
-.catLabel { font-size: 14px; color: var(--muted); font-weight: 600; }
-.catBtn.connected .catLabel { color: var(--green); }
-.catBtn.connecting .catLabel { color: var(--amber); }
 
 .statGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .statCard { margin-bottom: 0; }
@@ -954,14 +951,6 @@ html.maximised .overlay { border-radius: 0; }
   color: rgba(110,160,215,.85); opacity: .45; transition: opacity 250ms ease;
 }
 .catBtn.connected .catWaves { opacity: 1; }
-.catLabel {
-  position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%);
-  padding: 3px 14px; border-radius: 999px; font-size: 13px; white-space: nowrap;
-  background: rgba(255,255,255,.78); color: #4c627a;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 2px 8px rgba(90,140,200,.25);
-}
-.catBtn.connected .catLabel { color: #177245; }
-.catBtn.connecting .catLabel { color: #8f5500; }
 
 /* 底栏圆按钮图标 */
 .bottomRoundIcon {
@@ -1237,7 +1226,6 @@ input[type="text"], input[type="password"], input[type="number"], textarea, sele
 .infoCapsuleLabel { font-size: 11px; }
 #page-dashboard .catWrap { padding: 6px 0 2px; }
 #page-dashboard .catBtn { width: 140px; height: 140px; }
-.catLabel { font-size: 12px; padding: 2px 11px; }
 .catDot { width: 22px; height: 22px; border-width: 2px; }
 .catWaves { width: 34px; height: 34px; }
 #page-dashboard .chainSlot { min-height: 16px; margin-bottom: 4px; }
@@ -1371,7 +1359,6 @@ textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 .rowSub, .groupCard .gMeta, .rsUpdated, .candidateCount,
 .infoCapsuleLabel, .bottomCellSub, .navGroup, .menu .menuHint { font-size: 11.5px; }
 .smallBtn, .backBtn, .groupInfoLine, .diagResult, .formError,
-.dnsServerTitle, .chainLine, .catLabel { font-size: 12px; }
 .logView { font-size: 11.5px; line-height: 1.5; font-family: Consolas, "Microsoft YaHei UI", monospace; }
 .groupCard .gName, .groupHead { font-size: 14px; font-weight: 600; }
 .badge { font-size: 11px; }

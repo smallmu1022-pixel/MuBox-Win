@@ -45,7 +45,7 @@ const I18N = {
     modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
     openNodesTitle: "打开节点列表",
     configLabel: "配置", nodeLabel: "节点", noNodeSelected: "未选择节点", selfBuilt: "自建节点",
-    catConnect: "点击连接", catDisconnect: "点击断开", connecting: "连接中…",
+    connecting: "连接中…",
     statusConnected: "已连接", statusDisconnected: "未连接",
     todayTraffic: "今日代理流量", realtimeSpeed: "实时速度", clearTraffic: "清除统计",
     trafficCleared: "今日流量统计已清除。", clearTrafficUnsupported: "此构建不支持清除流量统计。",
@@ -205,7 +205,7 @@ const I18N = {
     modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
     openNodesTitle: "Open nodes",
     configLabel: "Profile", nodeLabel: "Node", noNodeSelected: "No node selected", selfBuilt: "My Nodes",
-    catConnect: "Tap to Connect", catDisconnect: "Tap to Disconnect", connecting: "Connecting…",
+    connecting: "Connecting…",
     statusConnected: "Connected", statusDisconnected: "Disconnected",
     todayTraffic: "Today's Proxy Traffic", realtimeSpeed: "Live Speed", clearTraffic: "Clear Stats",
     trafficCleared: "Today's traffic stats cleared.", clearTrafficUnsupported: "This build cannot clear traffic stats.",
@@ -705,7 +705,6 @@ function renderStatus(st) {
   const cat = $("catBtn");
   cat.classList.toggle("connected", connected && !connecting);
   cat.classList.toggle("connecting", connecting);
-  $("catLabel").textContent = connecting ? t("connecting") : (connected ? t("catDisconnect") : t("catConnect"));
   // 已连接时长：后端若给 connectedSince 用之，否则前端从首次观察到已连接起计时
   if (connected) {
     const raw = st.connectedSince || st.connectTime || st.connectedAt;
