@@ -1,64 +1,49 @@
 # MuBox-Win
 
-MuBox 的 Windows 桌面版：Go + Wails v2，原生亚克力（玻璃）半透明窗口，
-内嵌 sing-box v1.15.0-beta.4 精简内核（六协议 VLESS/Trojan/Hysteria2/
-AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
-桌面程序名为 **MuBox.exe**，许可证 **GPL-3.0**（见 LICENSE）。
+![最新版本](https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.0.0-blue)
 
-## 功能（预览分支 feature/phase1-preview，第一+二阶段合并预览）
+MuBox 的 Windows 桌面版，界面与操作对齐安卓版 MuBox。内嵌
+sing-box v1.15.0-beta.4 内核，固定 800×600 窗口，关闭窗口最小化到
+托盘不断连。程序名为 **MuBox**，许可证 **GPL-3.0**（见 LICENSE）。
 
-- 节点/订阅导入（六协议含 Reality/Vision）、信息节点过滤、按订阅分组、
-  一键测速（经节点真实延迟）/延迟排序/选最快、订阅分组管理（更新/禁用/编辑/删除、流量到期显示）、节点详情打码
-- 全局代理 / 智能分流（按进程直连走本地 IP、指定出口、坏节点明确报错）、
-  链式代理多前置 urltest、主界面链式小字行
-- 规则集 cn/private 直连、geolocation-!cn 代理、广告拦截（智能分流生效，
-  远程下载、24 小时自动更新）
-- DNS：Cloudflare DoH 走代理、Ali DoH 直连、TUN hijack 防泄漏、
-  fake DNS 永久关、屏蔽 QUIC 开关（默认开）
-- 托盘切换节点/模式、今日代理流量（午夜清零）、仅节点/订阅备份恢复、
-  运行日志默认关、本地 mixed 入站 127.0.0.1:2080
-- 连接需以管理员身份运行（TUN 虚拟网卡）
+## 功能
 
-## 结构
+- **六种协议**：VLESS（含 Reality / Vision 与加密）、Trojan、
+  Hysteria2、AnyTLS、SOCKS、HTTP。Windows 版不含 XHTTP。
+- **链式代理**：出口节点可多选前置节点，前置自动测速选优、故障时
+  自动切换，出口保持不变；主界面底部显示当前链式路径。
+- **智能分流 / 全局代理**：智能分流下国内流量直连、国外流量走代理，
+  规则集 cn / private 直连、geolocation-!cn 代理、广告拦截，
+  远程下载并每 24 小时自动更新；全局代理下全部流量走代理。
+- **三种接管模式**：TUN（全局接管，需管理员权限）、系统代理、
+  纯代理（仅本地端口）。
+- **订阅与节点**：订阅链接、分享链接、Clash YAML、sing-box JSON
+  与文件导入；按订阅分组，分组可拖动排序、折叠；导入时可选目标
+  分组；一键测速、延迟排序、选最快；节点详情中凭据打码。
+- **国内进程自动直连**：自动识别已安装的国内软件并直连，
+  手动选择不会被覆盖。
+- **DNS**：远程 Cloudflare DoH 经代理、直连 Ali DoH，解析策略
+  自动 / 仅 IPv4 / 仅 IPv6（默认仅 IPv4）；预解析只预热缓存，
+  只有开启 DNS 覆盖时才固定服务器 IP；屏蔽 QUIC 开关。
+- **日常使用**：托盘切换节点与模式、今日代理流量统计（午夜清零）、
+  备份与恢复（仅节点与订阅）、开机自启、运行日志默认关闭。
 
-- `main.go` / `app.go` — Wails 入口与 Go 绑定
-- `internal/node` 节点解析/打码；`internal/configgen` 配置生成；
-  `internal/settings` 设置与引用解析（断引用明确报错）；
-  `internal/backup` 仅节点备份；`internal/traffic` 今日流量；
-  `internal/frontcache` 前置 IP 缓存/DNS 竞速/唤醒预热；
-  `internal/tray` Windows 托盘；`internal/processlist` 进程列表；
-  `internal/core` 内核启停（`mubox_core` 标签外明确报错不假连接）
-- `slim/kernel-slim.patch` — 全量 sing-box 内核 + VLESS encryption 客户端补丁（文件名保留兼容 CI；Win 版无 XHTTP overlay）
-- `frontend/dist/` — 静态前端（玻璃拟态，无构建步骤）
-- `.github/workflows/windows-build.yml` — Windows 构建
+## 安装
+
+从 [Releases](https://github.com/smallmu1022-pixel/MuBox-Win/releases)
+下载 `MuBox-Slim-Setup.exe` 运行安装，可自由选择安装目录。
+覆盖安装保留已有节点与设置。TUN 模式需要管理员权限，启动时会
+请求确认。安装包为自签名，SmartScreen 提示未知发布者时点
+「更多信息 → 仍要运行」即可。
+
+系统要求：Windows 10 / 11 64 位。
 
 ## 构建
 
-推送到 `main` / `feature/phase1-preview` 或手动触发 `windows-build`
-工作流后，在 Actions 产物中下载 `MuBox.exe`。
+推送到 `main` 或手动触发 `windows-build` 工作流后，在 Actions
+产物中下载安装包。构建使用 Go + Wails v2，内核为 sing-box
+v1.15.0-beta.4（含 VLESS encryption 客户端补丁）。
 
-- 界面按安卓 MuBox 排版：侧边栏对应抽屉（仪表盘/节点列表（分组管理在分组胶囊菜单）/网络/工具/设置组/关于应用），主界面猫按钮居中、链式小字行在猫下方；点窗口 X 最小化到托盘不断连，托盘退出才真退出
-- CI 产出 NSIS 安装程序 MuBox-Slim-Setup.exe（主包，装到 Program Files\MuBox，桌面/开始菜单快捷方式+卸载入口，管理员权限）与便携 MuBox.exe（附带）
+## 许可证
 
-## 代码签名（自签名）
-
-预览版使用自签名代码签名证书（CN=MuBox，10 年期）签名 MuBox.exe 与
-安装包，每个版本同一签名、发布者显示 MuBox。CI 从仓库 Secrets
-`MUBOX_SIGN_PFX_BASE64` / `MUBOX_SIGN_PASSWORD` 读取证书签名并带时间戳；
-未配置 Secrets 时产物为未签名，CI 日志会明确警告。自签名不受 Windows
-信任链认可，安装时 SmartScreen 仍会提示未知发布者，点「仍要运行」即可。
-证书 PFX 与密码由维护者本人保存，不进仓库。workflow 签名步骤见
-`workflow-signing-patch.md`。
-
-## 版本与包名元数据
-
-单一版本来源：`wails.json` 的 `info.productVersion`（当前预览版
-0.2.2）。CI 构建时把该版本注入程序（`-ldflags -X
-mubox-win/internal/appinfo.Version=<version>`），Wails 把
-`wails.json info`（产品名 MuBox、公司 MuBox、描述、版权
-GPL-3.0、版本）写进 MuBox.exe 的 Windows 文件属性，NSIS 安装器
-（MuBox-Slim-Setup.exe，名称/标题/BrandingText/VI 版本键/卸载注册表
-DisplayName+DisplayVersion+Publisher）同样从该版本生成；关于页
-版本由后端 `GetAppInfo` 运行时返回，不写死。`internal/appinfo`
-单测锁定 wails.json / installer.nsi / manifest / 关于页一致，
-改版本漏改一处 CI 直接失败。
+GPL-3.0，见 [LICENSE](LICENSE)。

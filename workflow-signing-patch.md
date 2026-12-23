@@ -124,7 +124,7 @@ New repository secret，添加：
 
 背景：Liu 2026-12-23 要求签名/密钥/版本号/包名所有相关都加上。
 版本号单一来源是 `wails.json` 的 `info.productVersion`（当前
-0.2.2）；程序内版本在 `internal/appinfo.Version`（var），关于页
+1.0.0）；程序内版本在 `internal/appinfo.Version`（var），关于页
 与 UA 都读它。CI 构建时必须把 wails.json 的版本注入，并验证
 产物文件属性，不一致直接失败。
 
@@ -162,8 +162,8 @@ New repository secret，添加：
    验证紧跟构建，安装包验证紧跟 NSIS、签名之前）。签名不改变
    VersionInfo，先验后签即可。
 
-判据：CI 日志两行 `metadata OK: MuBox 0.2.2... MuBox`；真机
+判据：CI 日志两行 `metadata OK: MuBox 1.0.0... MuBox`；真机
 右键 MuBox.exe / MuBox-Slim-Setup.exe → 属性 → 详细信息：
-产品名称 MuBox、公司 MuBox、文件版本/产品版本 0.2.2、版权
-GPL-3.0；关于页显示 v0.2.2；卸载列表显示 MuBox 0.2.2 /
+产品名称 MuBox、公司 MuBox、文件版本/产品版本 1.0.0、版权
+GPL-3.0；关于页显示 v1.0.0；卸载列表显示 MuBox 1.0.0 /
 发布者 MuBox。

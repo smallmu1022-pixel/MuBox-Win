@@ -37,10 +37,10 @@ const KernelVersion = "sing-box 1.15.0-beta.4"
 
 // Version is the MuBox-Win version. It is a var (not const) so CI
 // can inject it with -ldflags -X from wails.json productVersion.
-var Version = "0.2.2"
+var Version = "1.0.0"
 
 // UserAgent identifies MuBox-Win to subscription/rule-set/update
-// endpoints, e.g. "MuBox-Win/0.2.2".
+// endpoints, e.g. "MuBox-Win/1.0.0".
 func UserAgent() string { return "MuBox-Win/" + Version }
 
 // Info is the metadata bundle exposed to the frontend About page.
