@@ -21,6 +21,7 @@ let exitIpFetchToken = 0;
 let lastExitNodeKey = "";
 const collapsedGroups = new Set();
 let selectedNodeGroup = "";
+let groupCapsuleScrollLeft = 0; // 分组胶囊栏横向位置：重绘后恢复，不回最初（Liu）
 const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
@@ -971,6 +972,10 @@ function showNodeContextMenu(x, y, items) {
 function renderNodes() {
   delayEls.clear();
   const wrap = $("nodeGroups");
+  // renderNodes 会重建胶囊栏；先记下当前横向位置，选后面的分组后
+  // 滚动条停在原处，不自动回到最初（Liu 2026-12-23）。
+  const prevCapsuleBar = wrap.querySelector(".groupCapsuleBar");
+  if (prevCapsuleBar) groupCapsuleScrollLeft = prevCapsuleBar.scrollLeft;
   wrap.textContent = "";
   const query = $("nodeSearch").value.trim().toLowerCase();
   const visible = query
@@ -1023,7 +1028,9 @@ function renderNodes() {
   };
   const capsuleBar = document.createElement("div");
   capsuleBar.className = "groupCapsuleBar";
-  // 分组横杠回最初（Liu）：不显示横向滚动条，滚轮横向滚动胶囊栏。
+  // 横向滚动条保留显示（Liu 只是要求选后面分组时不回最初，没说删除）；
+  // 滚轮也可横向滚动，滚动位置实时记下供重绘恢复。
+  capsuleBar.onscroll = () => { groupCapsuleScrollLeft = capsuleBar.scrollLeft; };
   capsuleBar.onwheel = (ev) => {
     if (capsuleBar.scrollWidth > capsuleBar.clientWidth && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
       capsuleBar.scrollLeft += ev.deltaY;
@@ -1093,7 +1100,10 @@ function renderNodes() {
     if (usage) cap.title = name + "：" + usage;
     capsuleBar.appendChild(cap);
   }
-  if (nonEmpty.length) wrap.appendChild(capsuleBar);
+  if (nonEmpty.length) {
+    wrap.appendChild(capsuleBar);
+    capsuleBar.scrollLeft = groupCapsuleScrollLeft;
+  }
 
   const collapsedIds = (settings && settings.collapsedGroups) || [];
   const isCollapsed = (name) => {
