@@ -1020,8 +1020,8 @@ function renderNodes() {
     cnt.className = "groupCapsuleCount";
     cnt.textContent = String(byGroup.get(name).length);
     cap.append(dot, label, cnt);
-    // 订阅分组胶囊齿轮：直接打开订阅选项弹窗（DNS 预解析/服务器/
-    // 自动更新/DNS 覆写），订阅节点本身只读不编辑（Liu）。
+    // 胶囊不再放订阅选项圆圈按钮（Liu：编辑里已有，删重复入口）；
+    // 订阅选项保留在分组编辑页内嵌控件与 ··· 菜单。
     const grp = groups.find((g) => g.name === name);
     if (grp && grp.enabled === false) {
       cap.classList.add("disabledGroupCapsule");
@@ -1029,14 +1029,6 @@ function renderNodes() {
       badge.className = "badge";
       badge.textContent = t("badgeDisabled");
       cap.appendChild(badge);
-    }
-    if (grp && grp.id && grp.id !== "manual") {
-      const gear = document.createElement("span");
-      gear.className = "groupCapsuleGear";
-      gear.textContent = "⚙";
-      gear.title = t("subOptions");
-      gear.onclick = (ev) => { ev.stopPropagation(); openGroupOptions(grp); };
-      cap.appendChild(gear);
     }
     if (grp) {
       // 原配置管理分组菜单搬到胶囊：更新/启停/编辑/选项/改名/删除

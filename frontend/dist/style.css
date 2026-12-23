@@ -1053,9 +1053,6 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
   #page-dashboard .bottomCellSub { display: none; }
 }
 
-.groupCapsuleGear { flex: 0 0 auto; font-size: 13px; opacity: .75; padding: 0 2px; border-radius: 50%; }
-.groupCapsuleGear:hover { opacity: 1; }
-
 .backBtn { flex: 0 0 auto; }
 .pageTitleRow { align-items: center; gap: 12px; }
 
@@ -1276,7 +1273,7 @@ input[type="text"], input[type="password"], input[type="number"], textarea, sele
 .groupCapsuleBar { gap: 6px; padding: 3px 2px 7px; }
 .groupCapsule { padding: 6px 11px; gap: 6px; font-size: 12px; }
 .groupCapsuleCount { font-size: 10px; padding: 0 6px; }
-.groupCapsuleGear, .groupCapsuleBolt { font-size: 12px; }
+.groupCapsuleBolt { font-size: 12px; }
 .groupInfoLine { margin: 4px 2px 8px; padding: 6px 10px; border-radius: 10px; font-size: 12px; }
 .emptyHint { padding: 12px 4px; }
 .filterCapsule button { padding: 6px 13px; font-size: 13px; }
