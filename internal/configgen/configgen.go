@@ -238,7 +238,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// must surface here, not as a silently substituted resolver.
 	var backupServer map[string]any
 	if opts.BackupDNSEnabled {
-		srv, err := dohServer("backup-dns", opts.BackupDNS, "proxy")
+		srv, err := dohServer("backup-dns", opts.BackupDNS, "proxy", dnsTimeout(opts.DNSTimeoutSec))
 		if err != nil {
 			return nil, fmt.Errorf("备用 DNS 地址无效: %s（须为 https DoH 地址，如 https://8.8.8.8/dns-query）", strings.TrimSpace(opts.BackupDNS))
 		}
@@ -246,7 +246,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 	var effectiveRemote map[string]any
 	if strings.TrimSpace(opts.EffectiveRemoteDNS) != "" {
-		srv, err := dohServer("remote-dns", opts.EffectiveRemoteDNS, "proxy")
+		srv, err := dohServer("remote-dns", opts.EffectiveRemoteDNS, "proxy", dnsTimeout(opts.DNSTimeoutSec))
 		if err != nil {
 			return nil, fmt.Errorf("有效远程 DNS 地址无效: %s（须为 https DoH 地址）", strings.TrimSpace(opts.EffectiveRemoteDNS))
 		}
@@ -273,7 +273,17 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		if len(frontTags) == 1 {
 			detourTag = frontTags[0]
 		} else {
-			detourTag = "front"
+			// Nested selector (Android v1.4.2 detour-sel): the exit
+			// detours through a selector whose default member is the
+			// urltest group. A urltest group is not a selector, so
+			// when the first dials (remote DNS via proxy) pin to an
+			// unchecked/broken front-0 before the initial urltest
+			// check lands, nothing could move them — DNS exchange
+			// timed out for 10s (mozilla.cloudflare-dns.com, Liu
+			// 2026-12-23) while the group still showed the fronts.
+			// The app chain probe now selects a working front-*
+			// member on failure and returns to "front" (auto) after
+			// a pin window.
 			outbounds = append(outbounds, map[string]any{
 				"type":                        "urltest",
 				"tag":                         "front",
@@ -282,6 +292,13 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 				"interval":                    "5m",
 				"tolerance":                   50,
 				"interrupt_exist_connections": false,
+			})
+			detourTag = "detour-sel"
+			outbounds = append(outbounds, map[string]any{
+				"type":      "selector",
+				"tag":       "detour-sel",
+				"outbounds": append([]string{"front"}, frontTags...),
+				"default":   "front",
 			})
 		}
 		proxyOut["detour"] = detourTag
@@ -454,7 +471,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	remoteHost, remotePath := dohParts(opts.RemoteDNS, "1.1.1.1")
 	remoteServer := map[string]any{
 		"type": "https", "tag": "remote-dns", "server": remoteHost, "path": remotePath,
-		"detour": "proxy", "connect_timeout": "10s",
+		"detour": "proxy", "connect_timeout": dnsTimeout(opts.DNSTimeoutSec),
 	}
 	if effectiveRemote != nil {
 		// App health check switched remote DNS to the backup: the
@@ -727,7 +744,7 @@ func delayTestURL(raw string) string {
 // URL, strictly: scheme must be https and a host must be present.
 // Used for backup/effective DNS where a silent fallback would hide
 // a misconfiguration; local/remote keep the lenient dohParts path.
-func dohServer(tag, rawURL, detour string) (map[string]any, error) {
+func dohServer(tag, rawURL, detour, connectTimeout string) (map[string]any, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
 		return nil, fmt.Errorf("invalid DoH URL: %q", rawURL)
@@ -738,7 +755,7 @@ func dohServer(tag, rawURL, detour string) (map[string]any, error) {
 	}
 	srv := map[string]any{
 		"type": "https", "tag": tag, "server": u.Hostname(), "path": path,
-		"connect_timeout": "10s",
+		"connect_timeout": connectTimeout,
 	}
 	if detour != "" {
 		srv["detour"] = detour

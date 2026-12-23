@@ -312,6 +312,10 @@ func probeViaProxy(port int, testURL string) bool {
 // rule is scoped to tun-in, so this traffic truly goes through
 // the selected exit chain.
 func probeViaProxyErr(port int, testURL string) error {
+	return probeViaProxyErrTimeout(port, testURL, 8*time.Second)
+}
+
+func probeViaProxyErrTimeout(port int, testURL string, timeout time.Duration) error {
 	if testURL == "" {
 		testURL = "https://www.gstatic.com/generate_204"
 	}
@@ -320,7 +324,7 @@ func probeViaProxyErr(port int, testURL string) error {
 		return err
 	}
 	client := &http.Client{
-		Timeout:   8 * time.Second,
+		Timeout:   timeout,
 		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
 	}
 	resp, err := client.Get(testURL)

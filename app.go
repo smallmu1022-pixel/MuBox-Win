@@ -571,26 +571,22 @@ func (a *App) connectLocked() Status {
 		modeName = "智能分流"
 	}
 	a.logLocked(fmt.Sprintf("connected mode=%s total_ms=%d", a.activeMode, time.Since(connectStart).Milliseconds()))
-	if len(frontNames) > 0 && a.activeMode != settings.ModeSmart {
-		// Discriminating chain check: probe through the mixed
-		// inbound (own-direct rule is tun-in only, so this really
-		// traverses front -> exit). A dead SOCKS exit logs FAILED
-		// with the dial error instead of fake "connected".
+	// Discriminating chain check in every mode whose final
+	// outbound is the proxy (global, and smart with default rule
+	// proxy — Liu's smart-mode chain never probed before, so a
+	// dead front showed only as DNS exchange timeouts). Probe
+	// through the mixed inbound (own-direct rule is tun-in only,
+	// so this really traverses front -> exit); multi-front
+	// failure switches fronts via the nested selector
+	// (app_chain.go). Smart with default direct/reject would not
+	// traverse the chain, so it is not probed.
+	if len(frontNames) > 0 &&
+		(a.activeMode != settings.ModeSmart || a.settings.DefaultRule == "proxy") {
 		port, testURL, exitName := a.settings.ProxyPort, a.settings.DelayTestURL, ""
 		if a.selected >= 0 && a.selected < len(a.nodes) {
 			exitName = a.nodes[a.selected].Name
 		}
-		go func() {
-			start := time.Now()
-			err := probeViaProxyErr(port, testURL)
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if err != nil {
-				a.logLocked(fmt.Sprintf("chain probe FAILED exit=%s err=%v", exitName, err))
-			} else {
-				a.logLocked(fmt.Sprintf("chain probe ok exit=%s ms=%d", exitName, time.Since(start).Milliseconds()))
-			}
-		}()
+		go a.chainProbeAsync(port, testURL, exitName, frontNames)
 	}
 	takeover := "TUN"
 	if a.settings.TakeoverMode == "proxy" {
@@ -718,21 +714,16 @@ func (a *App) statusLocked(message string) Status {
 // currentFront asks clash_api which front the urltest group picked.
 // Failure returns "" and the UI shows the front list instead.
 func (a *App) currentFront() string {
-	client := &http.Client{Timeout: 800 * time.Millisecond}
-	resp, err := client.Get("http://127.0.0.1:9090/proxies/front")
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	var body struct {
-		Now string `json:"now"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
-		return ""
+	// Nested selector: a pinned front-* wins; "front" means the
+	// urltest group is in charge, so ask it. Single-front chains
+	// have neither group and fall through to "".
+	now := clashNow("detour-sel")
+	if now == "front" || now == "" {
+		now = clashNow("front")
 	}
 	// clash_api reports the outbound tag (front-N); map back to name.
 	var idx int
-	if _, err := fmt.Sscanf(body.Now, "front-%d", &idx); err == nil &&
+	if _, err := fmt.Sscanf(now, "front-%d", &idx); err == nil &&
 		idx >= 0 && idx < len(a.activeChain) {
 		return a.activeChain[idx]
 	}

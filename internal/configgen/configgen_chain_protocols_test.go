@@ -54,7 +54,7 @@ func TestChainAllProtocolsExitAndFront(t *testing.T) {
 				t.Fatalf("exit %s via front %s: proxy outbound = %v, want proxy/%s detour front-0", exitProto, frontProto, proxyOut, exitProto)
 			}
 		}
-		// Multi-front: urltest group before exit, exit detours group.
+		// Multi-front: fronts, urltest group, nested selector, then exit.
 		exit := chainNode(t, exitProto, "exit-"+exitProto)
 		f1 := chainNode(t, "vless", "front-a")
 		f2 := chainNode(t, "hysteria2", "front-b")
@@ -63,14 +63,14 @@ func TestChainAllProtocolsExitAndFront(t *testing.T) {
 			t.Fatalf("exit %s multi-front: %v", exitProto, err)
 		}
 		tags := outboundTags(t, raw)
-		if strings.Join(tags, ",") != "front-0,front-1,front,proxy,direct" {
+		if strings.Join(tags, ",") != "front-0,front-1,front,detour-sel,proxy,direct" {
 			t.Fatalf("exit %s multi-front order = %v", exitProto, tags)
 		}
 		m := decode(t, raw)
 		outs, _ := m["outbounds"].([]any)
-		proxyOut, _ := outs[3].(map[string]any)
-		if proxyOut["type"] != exitProto || proxyOut["detour"] != "front" {
-			t.Fatalf("exit %s multi-front proxy = %v, want detour front", exitProto, proxyOut)
+		proxyOut, _ := outs[4].(map[string]any)
+		if proxyOut["type"] != exitProto || proxyOut["detour"] != "detour-sel" {
+			t.Fatalf("exit %s multi-front proxy = %v, want detour detour-sel", exitProto, proxyOut)
 		}
 	}
 }

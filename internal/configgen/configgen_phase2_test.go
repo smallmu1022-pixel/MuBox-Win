@@ -35,7 +35,7 @@ func TestChainDetourUrltest(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(raw)
-	for _, want := range []string{`"detour": "front"`, `"type": "urltest"`, `"front-0"`, `"front-1"`, `"interval": "5m"`} {
+	for _, want := range []string{`"detour": "detour-sel"`, `"type": "selector"`, `"default": "front"`, `"type": "urltest"`, `"front-0"`, `"front-1"`, `"interval": "5m"`} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("chain config missing %s", want)
 		}
@@ -159,7 +159,7 @@ func TestChainOutboundOrderFrontsBeforeExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	tags := outboundTags(t, raw)
-	want := []string{"front-0", "front-1", "front", "proxy", "direct"}
+	want := []string{"front-0", "front-1", "front", "detour-sel", "proxy", "direct"}
 	if strings.Join(tags, ",") != strings.Join(want, ",") {
 		t.Fatalf("chain order = %v want %v (fronts+urltest before exit)", tags, want)
 	}
