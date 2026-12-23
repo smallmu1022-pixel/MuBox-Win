@@ -1,10 +1,13 @@
 // Package frontcache is the Windows counterpart of the Android
 // background fake-death fixes: front/exit server domains are resolved
-// ahead of connect with a parallel DNS race, cached with an 1800s TTL
-// rewrite, and an expired entry (<=24h) is used as fallback when DNS
-// times out after wake. Wake warmup is debounced (60s, max 8 fronts,
-// no polling) and only refreshes the cache for the next connect — it
-// never claims to switch a live connection.
+// ahead of connect with a parallel DNS race and cached for the DNS
+// TTL (capped at MaxTTL — airport IPs rotate, and the old fixed
+// 1800s rewrite outlived short TTLs and pinned stale IPs, Liu log
+// 2026-12-23 #112). An expired entry (<=24h) is used as fallback
+// when DNS times out after wake, always flagged stale so callers
+// never pin it into an outbound. Wake warmup is debounced (60s,
+// max 8 fronts, no polling) and only refreshes the cache for the
+// next connect — it never claims to switch a live connection.
 package frontcache
 
 import (
@@ -17,7 +20,13 @@ import (
 )
 
 const (
-	TTL = 1800 * time.Second
+	// MaxTTL caps how long a resolved IP stays fresh, whatever
+	// the DNS TTL says; DefaultTTL applies when the resolver
+	// gives no TTL (system resolver). Freshness is per-entry:
+	// min(DNS TTL, MaxTTL).
+	MaxTTL     = 300 * time.Second
+	DefaultTTL = 120 * time.Second
+	MinTTL     = 5 * time.Second
 	// NegativeTTL bounds how long a failed pre-resolution is
 	// remembered. Direct DoH is unreachable on Liu's network, so
 	// every connect paid the full 2.5s race timeout again and
@@ -30,12 +39,38 @@ const (
 	WarmupMax      = 8
 )
 
-// LookupFunc resolves a host to IPs. Injected for tests.
-type LookupFunc func(ctx context.Context, host string) ([]net.IP, error)
+// LookupFunc resolves a host to IPs plus the DNS TTL of the
+// answer (0 = unknown). Injected for tests.
+type LookupFunc func(ctx context.Context, host string) ([]net.IP, time.Duration, error)
 
 type entry struct {
 	ips []net.IP
 	at  time.Time
+	ttl time.Duration // freshness window; 0 = DefaultTTL
+}
+
+// fresh reports whether the entry is inside its TTL window.
+func (e entry) fresh(now time.Time) bool {
+	ttl := e.ttl
+	if ttl <= 0 {
+		ttl = DefaultTTL
+	}
+	return len(e.ips) > 0 && now.Sub(e.at) < ttl
+}
+
+// clampTTL bounds a DNS TTL to [MinTTL, MaxTTL]; 0 stays 0
+// (unknown -> DefaultTTL at read time).
+func clampTTL(ttl time.Duration) time.Duration {
+	if ttl <= 0 {
+		return 0
+	}
+	if ttl < MinTTL {
+		return MinTTL
+	}
+	if ttl > MaxTTL {
+		return MaxTTL
+	}
+	return ttl
 }
 
 // Cache is a small in-memory resolved-IP cache.
@@ -56,8 +91,9 @@ func New() *Cache {
 		entries: map[string]entry{},
 		now:     time.Now,
 		lookups: []LookupFunc{
-			func(ctx context.Context, host string) ([]net.IP, error) {
-				return net.DefaultResolver.LookupIP(ctx, "ip4", host)
+			func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+				ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+				return ips, 0, err // system resolver hides the TTL
 			},
 			dohLookup("223.5.5.5"),
 			dohLookup("1.1.1.1"),
@@ -87,7 +123,7 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	e, ok := c.entries[key]
 	fn := c.doh[serverIP]
 	c.mu.Unlock()
-	if ok && c.now().Sub(e.at) < TTL && len(e.ips) > 0 {
+	if ok && e.fresh(c.now()) {
 		return e.ips[0].String(), false, nil
 	}
 	// Warmup (Resolve) seeds the plain-host entry only; honour a
@@ -96,7 +132,7 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	c.mu.Lock()
 	plain, pok := c.entries[host]
 	c.mu.Unlock()
-	if pok && c.now().Sub(plain.at) < TTL && len(plain.ips) > 0 {
+	if pok && plain.fresh(c.now()) {
 		return plain.ips[0].String(), false, nil
 	}
 	if ok && len(e.ips) == 0 && c.now().Sub(e.at) < NegativeTTL {
@@ -107,13 +143,13 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), RaceTimeout)
 	defer cancel()
-	ips, err := fn(ctx, host)
+	ips, ttl, err := fn(ctx, host)
 	if err == nil && len(ips) > 0 {
 		c.mu.Lock()
-		c.entries[key] = entry{ips: ips, at: c.now()}
+		c.entries[key] = entry{ips: ips, at: c.now(), ttl: clampTTL(ttl)}
 		// Also seed the plain host entry so connect-time Cached()
 		// sees the pre-resolution hit.
-		c.entries[host] = entry{ips: ips, at: c.now()}
+		c.entries[host] = entry{ips: ips, at: c.now(), ttl: clampTTL(ttl)}
 		c.mu.Unlock()
 		return ips[0].String(), false, nil
 	}
@@ -172,13 +208,13 @@ func (c *Cache) Resolve(host string) (ip string, stale bool, err error) {
 	c.mu.Lock()
 	e, ok := c.entries[host]
 	c.mu.Unlock()
-	if ok && c.now().Sub(e.at) < TTL && len(e.ips) > 0 {
+	if ok && e.fresh(c.now()) {
 		return e.ips[0].String(), false, nil
 	}
-	ips, rerr := c.race(host)
+	ips, ttl, rerr := c.race(host)
 	if rerr == nil && len(ips) > 0 {
 		c.mu.Lock()
-		c.entries[host] = entry{ips: ips, at: c.now()}
+		c.entries[host] = entry{ips: ips, at: c.now(), ttl: clampTTL(ttl)}
 		c.mu.Unlock()
 		return ips[0].String(), false, nil
 	}
@@ -191,31 +227,32 @@ func (c *Cache) Resolve(host string) (ip string, stale bool, err error) {
 	return "", false, fmt.Errorf("解析 %s 无结果", host)
 }
 
-func (c *Cache) race(host string) ([]net.IP, error) {
+func (c *Cache) race(host string) ([]net.IP, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), RaceTimeout)
 	defer cancel()
 	type result struct {
 		ips []net.IP
+		ttl time.Duration
 		err error
 	}
 	ch := make(chan result, len(c.lookups))
 	for _, fn := range c.lookups {
 		go func(fn LookupFunc) {
-			ips, err := fn(ctx, host)
-			ch <- result{ips, err}
+			ips, ttl, err := fn(ctx, host)
+			ch <- result{ips, ttl, err}
 		}(fn)
 	}
 	var lastErr error
 	for range c.lookups {
 		r := <-ch
 		if r.err == nil && len(r.ips) > 0 {
-			return r.ips, nil
+			return r.ips, r.ttl, nil
 		}
 		if r.err != nil {
 			lastErr = r.err
 		}
 	}
-	return nil, lastErr
+	return nil, 0, lastErr
 }
 
 // Warmup refreshes up to WarmupMax hosts, at most once per debounce
@@ -241,7 +278,7 @@ func (c *Cache) Warmup(hosts []string) int {
 	return done
 }
 
-// Cached reports whether host has a fresh (inside-TTL) cached IP —
+// Cached reports whether host has a fresh (inside its DNS TTL) cached IP —
 // the discriminating signal that pre-resolution actually hit.
 func (c *Cache) Cached(host string) bool {
 	if net.ParseIP(host) != nil {
@@ -250,7 +287,7 @@ func (c *Cache) Cached(host string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[host]
-	return ok && len(e.ips) > 0 && c.now().Sub(e.at) < TTL
+	return ok && e.fresh(c.now())
 }
 
 // PreResolve resolves many hosts ahead of time (DNS 预解析， Android

@@ -853,7 +853,7 @@ func (a *App) preResolveDelayServersCtx(ctx context.Context, nodes []*node.Node,
 			if ctx.Err() != nil {
 				return
 			}
-			if ip, _, err := a.fronts.Resolve(n.Server); err == nil && ip != "" && ip != n.Server {
+			if ip, stale, err := a.fronts.Resolve(n.Server); err == nil && !stale && ip != "" && ip != n.Server {
 				mu.Lock()
 				serverIP[n.Name] = ip
 				mu.Unlock()

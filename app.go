@@ -527,53 +527,46 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		frontNames = append(frontNames, f.Name)
 	}
 	hitExit := a.fronts.Cached(exit.Server)
-	// Parallel pre-resolution, pinned into the config. A domain
-	// node server otherwise resolves at dial time through the
-	// kernel bootstrap DoH — inside TUN that dial is captured by
-	// the TUN it is trying to bring up (own-process rule / WFP),
-	// so every domain airport node timed out while the same node
-	// worked via system proxy (Liu 2026-12-23). Resolving here,
-	// before the core starts, via the group's chosen DoH server
-	// (IP-literal endpoint, cache-raced, <=2.5s, concurrent) and
-	// writing the IP into the outbound (SNI preserved by
-	// configgen) removes that circular dependency. Applies when
-	// DNS pre-resolve (default on) or DNS override is enabled for
-	// the node's group; both off keeps the domain + bootstrap
-	// path exactly as configured. Resolution failure keeps the
-	// domain fallback, never blocks the connect outright.
+	// Pre-resolution jobs: only DNS 覆写 groups pin the resolved
+	// IP into the outbound (SNI preserved by configgen); 预解析
+	// alone warms the cache in the background and the domain
+	// dials via the kernel bootstrap resolver. See collect()
+	// below for why pinning on pre-resolve alone was reverted
+	// (WS 404, then 良心云 stale-IP failures in #112).
 	type resolveJob struct {
 		n        *node.Node
 		serverIP string
 	}
 	var jobs []resolveJob
 	seen := map[string]bool{}
+	warm := map[string][]string{} // DoH server IP -> hosts to pre-resolve (cache warm only)
 	collect := func(n *node.Node) {
 		if seen[n.Name] {
 			return
 		}
 		seen[n.Name] = true
-		preResolve, serverIPAddr, override := true, "1.1.1.1", false
+		preResolve, serverIPAddr, pin := true, "1.1.1.1", false
 		if g, ok := a.groupByIDLocked(n.GroupID); ok {
-			preResolve, serverIPAddr, override = g.PreResolveEnabled(), g.PreResolveServerIP(), g.DNSOverrideEnabled()
+			preResolve, serverIPAddr, pin = g.PreResolveEnabled(), g.PreResolveServerIP(), g.PinServerIP()
 		}
-		// HTTP-class transports (ws/httpupgrade/http/h2/grpc)
-		// are CDN vhost-routed: pinning the pre-resolved IP
-		// (Cloudflare DoH, no ECS, often a far edge that does
-		// not serve this vhost/path) makes the upgrade return
-		// 404 while TCP ping to the same IP succeeds (Liu log
-		// 2026-12-23, SG WS node pinned 141.193.213.8, every
-		// connection "unexpected HTTP response status: 404").
-		// Keep the domain for those unless DNS 覆写 is
-		// explicitly on; the kernel bootstrap (Ali DoH IP
-		// literal, own-process direct) resolves a
-		// geo-appropriate edge at dial time.
-		httpClass := false
-		switch n.Transport {
-		case "ws", "httpupgrade", "http", "h2", "grpc":
-			httpClass = true
-		}
-		if override || (preResolve && !httpClass) {
+		// Pinning semantics (group.PinServerIP): only DNS 覆写
+		// writes the pre-resolved IP into the outbound. With
+		// 覆写 off, DNS 预解析 only warms the cache and the
+		// domain stays — the kernel bootstrap (Ali DoH IP
+		// literal, own-process direct) resolves it fresh at
+		// dial time and can try every returned IP. Pinning on
+		// pre-resolve alone first broke WS nodes (404 from a
+		// far CDN edge, Liu log 2026-12-23) and then 良心云
+		// TCP nodes in #112: all pinned a cached IP
+		// (cache_hit=true, pinned=1/1, 覆写 off) and died
+		// forcibly-closed / first-record, while the one node
+		// whose pre-resolution missed dialed by domain and
+		// worked. Airport IPs rotate and the cache outlived
+		// the DNS TTL, so a pinned IP is a stale-IP bet.
+		if pin {
 			jobs = append(jobs, resolveJob{n, serverIPAddr})
+		} else if preResolve {
+			warm[serverIPAddr] = append(warm[serverIPAddr], n.Server)
 		}
 	}
 	for _, f := range fronts {
@@ -582,6 +575,12 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	collect(exit)
 	for _, e := range exits {
 		collect(e.Node)
+	}
+	// Pre-resolve warm-up runs off the connect path: it only
+	// refreshes the cache (delay tests / a later 覆写 connect),
+	// it must not tax node switching with the DoH race.
+	for serverIPAddr, hosts := range warm {
+		go a.fronts.PreResolveVia(serverIPAddr, hosts)
 	}
 	// Backup-DNS direct probe runs concurrently with the
 	// pre-resolution race below: serially they added 2.5s +
@@ -603,7 +602,11 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 			wg.Add(1)
 			go func(job resolveJob) {
 				defer wg.Done()
-				if ip, _, err := a.fronts.ResolveVia(job.serverIP, job.n.Server); err == nil {
+				// Never pin a stale-fallback IP: an expired
+				// entry served because DoH failed is exactly
+				// the rotated-away address that killed
+				// 良心云 nodes. Domain fallback instead.
+				if ip, stale, err := a.fronts.ResolveVia(job.serverIP, job.n.Server); err == nil && !stale {
 					mu.Lock()
 					serverIP[job.n.Name] = ip
 					mu.Unlock()
@@ -616,7 +619,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if g, ok := a.groupByIDLocked(exit.GroupID); ok {
 		exitOverride = g.DNSOverrideEnabled()
 	}
-	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d", exit.Name, frontNames, hitExit, exitOverride, len(serverIP), len(jobs)))
+	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d", exit.Name, frontNames, exit.Transport, exit.Security, exit.HasVLESSEncryption(), hitExit, exitOverride, len(serverIP), len(jobs)))
 	// Kernel log always lands in core.log: info level when the
 	// running-log switch is on, warn level (errors only) when it
 	// is off. Gating the file on the switch meant a core that

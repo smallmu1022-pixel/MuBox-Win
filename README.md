@@ -53,7 +53,7 @@ AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
 ## 版本与包名元数据
 
 单一版本来源：`wails.json` 的 `info.productVersion`（当前预览版
-0.2.0）。CI 构建时把该版本注入程序（`-ldflags -X
+0.2.1）。CI 构建时把该版本注入程序（`-ldflags -X
 mubox-win/internal/appinfo.Version=<version>`），Wails 把
 `wails.json info`（产品名 MuBox、公司 MuBox、描述、版权
 GPL-3.0、版本）写进 MuBox.exe 的 Windows 文件属性，NSIS 安装器

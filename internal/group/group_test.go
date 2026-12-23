@@ -188,3 +188,25 @@ func TestEditSaveOptionsEchoAfterReload(t *testing.T) {
 		}
 	}
 }
+
+// Pinning a pre-resolved IP into the outbound is DNS 覆写 only;
+// 预解析 alone must never pin (良心云 stale-IP failures, Liu log
+// 2026-12-23 #112: 覆写 off yet pinned_server_ip=1/1).
+func TestPinServerIPOnlyOverride(t *testing.T) {
+	g := Group{}
+	if g.PinServerIP() {
+		t.Fatal("default (预解析 on, 覆写 off) must not pin")
+	}
+	g.SetPreResolveEnabled(true)
+	if g.PinServerIP() {
+		t.Fatal("预解析 on alone must not pin")
+	}
+	g.SetDNSOverride(true)
+	if !g.PinServerIP() {
+		t.Fatal("覆写 on must pin")
+	}
+	g.SetDNSOverride(false)
+	if g.PinServerIP() {
+		t.Fatal("覆写 off must not pin")
+	}
+}

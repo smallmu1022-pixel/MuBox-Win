@@ -111,6 +111,21 @@ func (g Group) DNSOverrideEnabled() bool {
 	return g.DNSOverride != nil && *g.DNSOverride
 }
 
+// PinServerIP reports whether the pre-resolved server IP may be
+// written into the outbound (replacing the domain). Only DNS 覆写
+// allows that — the same promise the subscription dialog and the
+// Android app make. DNS 预解析 alone only warms the cache; the
+// domain stays and the kernel bootstrap resolver resolves it fresh
+// at dial time. Pinning on pre-resolve alone broke 良心云 nodes
+// (Liu log 2026-12-23 #112): every node pinned a cached IP
+// (cache_hit=true, pinned_server_ip=1/1, 覆写 off) and connections
+// were forcibly closed after ~5s or payload-corrupted ("tls: first
+// record does not look like a TLS handshake"), while a node whose
+// pre-resolution missed (pinned=0/1) dialed by domain and worked.
+func (g Group) PinServerIP() bool {
+	return g.DNSOverrideEnabled()
+}
+
 // SetDNSOverride records an explicit DNS 覆写 choice.
 func (g *Group) SetDNSOverride(enabled bool) {
 	v := enabled

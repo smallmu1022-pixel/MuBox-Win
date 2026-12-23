@@ -14,19 +14,19 @@ import (
 func TestTTLCacheAndExpiredFallback(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.Local)
 	calls := 0
-	lookup := func(ctx context.Context, host string) ([]net.IP, error) {
+	lookup := func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
 		calls++
 		if calls > 1 {
-			return nil, errors.New("dns timeout")
+			return nil, 0, errors.New("dns timeout")
 		}
-		return []net.IP{net.ParseIP("203.0.113.9")}, nil
+		return []net.IP{net.ParseIP("203.0.113.9")}, 0, nil
 	}
 	c := NewWithLookups(func() time.Time { return now }, lookup)
 	ip, stale, err := c.Resolve("front.example.com")
 	if err != nil || stale || ip != "203.0.113.9" {
 		t.Fatalf("first resolve: %s %v %v", ip, stale, err)
 	}
-	now = now.Add(10 * time.Minute) // inside TTL: no new lookup
+	now = now.Add(time.Minute) // inside DefaultTTL: no new lookup
 	if _, _, err := c.Resolve("front.example.com"); err != nil || calls != 1 {
 		t.Fatalf("TTL cache must hit: calls=%d err=%v", calls, err)
 	}
@@ -43,8 +43,8 @@ func TestTTLCacheAndExpiredFallback(t *testing.T) {
 
 func TestWarmupDebounceAndCap(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.Local)
-	lookup := func(ctx context.Context, host string) ([]net.IP, error) {
-		return []net.IP{net.ParseIP("203.0.113.1")}, nil
+	lookup := func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+		return []net.IP{net.ParseIP("203.0.113.1")}, 0, nil
 	}
 	c := NewWithLookups(func() time.Time { return now }, lookup)
 	hosts := []string{"a.example.com", "b.example.com"}
@@ -66,9 +66,12 @@ func TestDNSQueryRoundTripParse(t *testing.T) {
 	resp[2], resp[3] = 0x81, 0x80
 	resp[6], resp[7] = 0x00, 0x01
 	resp = append(resp, 0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x2c, 0x00, 0x04, 203, 0, 113, 7)
-	ips, err := parseDNSAnswers(resp)
+	ips, ttl, err := parseDNSAnswers(resp)
 	if err != nil || len(ips) != 1 || ips[0].String() != "203.0.113.7" {
 		t.Fatalf("parse: %v %v", ips, err)
+	}
+	if ttl != 300*time.Second { // 0x012c in the fixture answer
+		t.Fatalf("parse TTL: %v want 300s", ttl)
 	}
 }
 
@@ -77,9 +80,9 @@ func TestPreResolveAndCached(t *testing.T) {
 	// a plain calls++ races (and the map below fatals with
 	// "concurrent map writes" — CI #56).
 	var calls atomic.Int32
-	c := NewWithLookups(time.Now, func(ctx context.Context, host string) ([]net.IP, error) {
+	c := NewWithLookups(time.Now, func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
 		calls.Add(1)
-		return []net.IP{net.ParseIP("203.0.113.9")}, nil
+		return []net.IP{net.ParseIP("203.0.113.9")}, 0, nil
 	})
 	ok, total := c.PreResolve([]string{"a.example.com", "b.example.com", "a.example.com", "198.51.100.1", ""})
 	if ok != 2 || total != 2 {
@@ -98,11 +101,11 @@ func TestPreResolveViaUsesChosenServerOnly(t *testing.T) {
 	var mu sync.Mutex
 	called := map[string]int{}
 	mk := func(server, ip string) LookupFunc {
-		return func(ctx context.Context, host string) ([]net.IP, error) {
+		return func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
 			mu.Lock()
 			called[server]++
 			mu.Unlock()
-			return []net.IP{net.ParseIP(ip)}, nil
+			return []net.IP{net.ParseIP(ip)}, 0, nil
 		}
 	}
 	c := NewWithServerLookups(time.Now, map[string]LookupFunc{
@@ -125,8 +128,8 @@ func TestPreResolveViaUsesChosenServerOnly(t *testing.T) {
 // Concurrent Resolve/ResolveVia/Cached/PreResolve over many hosts
 // must never race or fatal on the entries map (CI #56 regression).
 func TestConcurrentCacheAccess(t *testing.T) {
-	lookup := func(ctx context.Context, host string) ([]net.IP, error) {
-		return []net.IP{net.ParseIP("203.0.113.9")}, nil
+	lookup := func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+		return []net.IP{net.ParseIP("203.0.113.9")}, 0, nil
 	}
 	c := NewWithServerLookups(time.Now, map[string]LookupFunc{"223.5.5.5": lookup})
 	c.lookups = []LookupFunc{lookup}
@@ -168,9 +171,9 @@ func TestResolveViaNegativeCache(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 42, 0, 0, time.Local)
 	var calls atomic.Int32
 	c := NewWithServerLookups(func() time.Time { return now }, map[string]LookupFunc{
-		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, error) {
+		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
 			calls.Add(1)
-			return nil, errors.New("context deadline exceeded")
+			return nil, 0, errors.New("context deadline exceeded")
 		},
 	})
 	if _, _, err := c.ResolveVia("1.1.1.1", "jp.example.com"); err == nil {
@@ -200,9 +203,9 @@ func TestResolveViaUsesWarmupSeed(t *testing.T) {
 	now := time.Date(2026, 12, 23, 21, 27, 0, 0, time.Local)
 	var calls atomic.Int32
 	c := NewWithServerLookups(func() time.Time { return now }, map[string]LookupFunc{
-		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, error) {
+		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
 			calls.Add(1)
-			return nil, errors.New("context deadline exceeded")
+			return nil, 0, errors.New("context deadline exceeded")
 		},
 	})
 	c.entries["jp.example.com"] = entry{ips: []net.IP{net.ParseIP("203.0.113.7")}, at: now}
@@ -212,5 +215,36 @@ func TestResolveViaUsesWarmupSeed(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("seeded resolve must not race DoH, calls=%d", calls.Load())
+	}
+}
+
+// A short DNS TTL must expire the cache entry at that TTL, not at
+// the old fixed 1800s: airport IPs rotate on short TTLs and a
+// pinned expired IP killed 良心云 nodes (Liu log 2026-12-23 #112).
+func TestShortDNSTTLExpiresEntry(t *testing.T) {
+	now := time.Date(2026, 12, 23, 15, 38, 0, 0, time.Local)
+	var calls atomic.Int32
+	c := NewWithServerLookups(func() time.Time { return now }, map[string]LookupFunc{
+		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+			calls.Add(1)
+			return []net.IP{net.ParseIP("203.0.113.9")}, 60 * time.Second, nil
+		},
+	})
+	if _, stale, err := c.ResolveVia("1.1.1.1", "jp.example.com"); err != nil || stale {
+		t.Fatalf("first resolve: stale=%v err=%v", stale, err)
+	}
+	now = now.Add(59 * time.Second)
+	if !c.Cached("jp.example.com") {
+		t.Fatal("inside 60s DNS TTL must still be cached")
+	}
+	now = now.Add(2 * time.Second) // 61s: past the DNS TTL
+	if c.Cached("jp.example.com") {
+		t.Fatal("past DNS TTL must not count as fresh (stale-IP pin regression)")
+	}
+	if _, _, err := c.ResolveVia("1.1.1.1", "jp.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expired entry must re-resolve, calls=%d", calls.Load())
 	}
 }
