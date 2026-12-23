@@ -37,6 +37,24 @@ func TestPickBindTunOnlyReturnsNil(t *testing.T) {
 	}
 }
 
+func TestNeedsBindOnlyPublicWhileTunUp(t *testing.T) {
+	pub := net.ParseIP("13.212.159.241")
+	if !needsBind(true, pub) {
+		t.Fatal("public target with TUN up must bind physical NIC")
+	}
+	if needsBind(false, pub) {
+		t.Fatal("no TUN up: nothing to bypass, must not bind")
+	}
+	// CI #119 regression: binding a physical NIC for a loopback
+	// target made TcpPing to a local listener time out.
+	if needsBind(true, net.ParseIP("127.0.0.1")) {
+		t.Fatal("loopback target must not bind physical NIC")
+	}
+	if needsBind(true, net.ParseIP("192.168.31.1")) {
+		t.Fatal("LAN target must not bind physical NIC")
+	}
+}
+
 func TestFakeLocalAnswerGuard(t *testing.T) {
 	pub := net.ParseIP("13.212.159.241")
 	if !fakeLocalAnswer(0, false, true, pub) {

@@ -154,6 +154,21 @@ func currentIfaces() []ifaceInfo {
 	return out
 }
 
+// needsBind reports whether a ping to target must bind a
+// physical interface: only while the TUN is up (unbound dials
+// get captured and answered locally) and only for public
+// targets. Loopback/LAN targets are never answered by the TUN
+// stack, and binding a physical NIC for them breaks the dial
+// (CI #119: TcpPing to a local listener timed out). With no
+// TUN up there is nothing to bypass either.
+func needsBind(tunUp bool, target net.IP) bool {
+	if !tunUp {
+		return false
+	}
+	return !target.IsLoopback() && !target.IsPrivate() &&
+		!target.IsLinkLocalUnicast()
+}
+
 // bindDialer builds the ping dialer for one target IP: bound
 // to a physical interface when one exists so a running TUN
 // cannot answer the handshake locally.
@@ -161,6 +176,9 @@ func bindDialer(target net.IP, timeout time.Duration) (dialer net.Dialer, bound,
 	dialer = net.Dialer{Timeout: timeout}
 	ifaces := currentIfaces()
 	tunUp = tunPresent(ifaces)
+	if !needsBind(tunUp, target) {
+		return dialer, false, tunUp
+	}
 	bindIP, ifIndex := pickBind(ifaces, target)
 	if bindIP == nil {
 		return dialer, false, tunUp
