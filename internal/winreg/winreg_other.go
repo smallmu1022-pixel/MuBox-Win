@@ -11,3 +11,5 @@ func FlushDNSCache()                                      {}
 func AcquireSingleInstance() bool                         { return true }
 func BringExistingToFront()                               {}
 func ShowErrorBox(text string)                            {}
+func KillWebViewChildren() int                            { return 0 }
+func KillOrphanedWebView() int                            { return 0 }

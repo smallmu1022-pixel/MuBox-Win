@@ -126,6 +126,24 @@ func notifyConnected() {
 	}
 }
 
+// RemoveIcon deletes the tray icon immediately on the real-exit
+// path, instead of leaving a ghost cat in the tray until the shell
+// notices the process died and the user hovers over it.
+func RemoveIcon() {
+	trayMu.Lock()
+	hwnd := trayHwnd
+	trayMu.Unlock()
+	if hwnd == 0 {
+		return
+	}
+	nid := notifyIconData{
+		cbSize: uint32(unsafe.Sizeof(notifyIconData{})),
+		hWnd:   hwnd,
+		uID:    1,
+	}
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+}
+
 // catIcon returns the cached HICON for the state, creating it from
 // the programmatic cat ICO on first use. The ICO is written to a
 // temp file for LoadImage (LR_LOADFROMFILE picks the best of the

@@ -94,6 +94,7 @@ type App struct {
 	quitting         bool
 	windowHidden     bool           // hidden to tray: frontend polling must stop
 	exitOnce         sync.Once      // real-exit watchdog, armed once
+	quitOnce         sync.Once      // real-exit body runs once, however many paths ask
 	pendingImp       *pendingImport // fetched import awaiting save confirmation
 	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
 	saveMu           sync.Mutex     // orders async nodes.json writes
@@ -194,11 +195,12 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	}
 	a.mu.Unlock()
 	if action == lifecycle.Quit {
-		a.armExitWatchdog()
-		// Restore TUN/system proxy before the window goes away;
-		// shutdown() also stops the engine, this is idempotent.
-		a.Disconnect()
-		return false // allow close: real exit path
+		// quitApp owns the exit (bounded disconnect, tray icon
+		// removal, WebView2 group kill, os.Exit). Prevent the
+		// Wails close so shutdown cannot race it or hang the
+		// main thread in a second Disconnect.
+		go a.quitApp()
+		return true
 	}
 	runtime.WindowHide(ctx)
 	a.setWindowHidden(true)
@@ -235,30 +237,59 @@ func (a *App) HideToTray() {
 	a.setWindowHidden(true)
 }
 
-// quitApp is the one real-exit path (tray 退出, or window X with
-// close-to-tray off): stop the core so TUN/routes/system proxy
-// are restored, then quit. The watchdog is armed FIRST: if core
-// Close or Wails shutdown hangs, the process still truly exits
-// within 3s instead of lingering in Task Manager after the
-// window is gone (Liu: APP关闭进程没真关闭， 2026-12-23).
+// quitApp is the one real-exit path (tray 退出, window X while
+// disconnected, or X with close-to-tray off). It must kill the
+// whole background process group unconditionally (Liu 2026-12-23,
+// fourth report: 退出杀后台进程怎么又不行了). Three holes made
+// the old version fail:
+//
+//   - It took a.mu before arming the watchdog: a Connect / node
+//     switch holding a.mu (config build + DNS pre-resolution +
+//     core start) blocked exit before the watchdog even existed.
+//   - Disconnect ran unbounded on the caller's thread (the tray
+//     message loop), so a hung core Close stalled everything.
+//   - It ended in runtime.Quit / bare os.Exit, which can orphan
+//     the six WebView2 child processes in Task Manager.
+//
+// Now: watchdog armed first, before any lock; disconnect bounded
+// to 1.5s in its own goroutine; tray icon removed; the WebView2
+// group killed explicitly; then os.Exit. TUN/system proxy restore
+// happens inside the bounded Disconnect (engine stop + proxy
+// clear are normally well under the bound).
 func (a *App) quitApp() {
-	a.mu.Lock()
-	a.quitting = true
-	ctx := a.ctx
-	a.mu.Unlock()
 	a.armExitWatchdog()
-	a.Disconnect()
-	if ctx != nil {
-		runtime.Quit(ctx)
-	} else {
+	a.quitOnce.Do(func() {
+		if a.mu.TryLock() {
+			a.quitting = true
+			a.mu.Unlock()
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.Disconnect()
+		}()
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+		}
+		tray.RemoveIcon()
+		killed := winreg.KillWebViewChildren()
+		if a.mu.TryLock() {
+			// Always recorded, even with the running-log switch
+			// off: this line is the proof exit really ran and
+			// how much of the process group it took with it.
+			a.writeLogLocked(fmt.Sprintf("quit: exit process group webview_killed=%d", killed))
+			a.mu.Unlock()
+		}
 		os.Exit(0)
-	}
+	})
 }
 
 func (a *App) armExitWatchdog() {
 	a.exitOnce.Do(func() {
 		go func() {
 			time.Sleep(3 * time.Second)
+			winreg.KillWebViewChildren()
 			os.Exit(0)
 		}()
 	})

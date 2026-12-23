@@ -48,6 +48,14 @@ func main() {
 		winreg.BringExistingToFront()
 		return
 	}
+	// The installer taskkills MuBox.exe before overwriting, which
+	// orphans the previous instance's WebView2 group in Task
+	// Manager; it then survives even a clean exit of this instance
+	// and reads as "退出不杀后台进程" (Liu 2026-12-23). We hold
+	// the single-instance mutex and have not spawned WebView2 yet,
+	// so any parentless WebView2 is a leftover: kill it now.
+	// WebView2 belonging to still-running apps is never touched.
+	winreg.KillOrphanedWebView()
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title: "MuBox",

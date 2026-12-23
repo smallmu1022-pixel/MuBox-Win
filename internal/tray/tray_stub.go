@@ -12,3 +12,6 @@ func Run(cb Callbacks) error {
 // notifyConnected is a no-op off Windows; SetConnected still records
 // the state so Connected() stays truthful.
 func notifyConnected() {}
+
+// RemoveIcon is a no-op off Windows.
+func RemoveIcon() {}
