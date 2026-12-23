@@ -1075,7 +1075,17 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 	onResult func(delay.Result),
 ) ([]delay.Result, string) {
 	engine := core.New()
-	cfg, tags, err := configgen.GenerateDelayTestWithChain(nodes, delayClashPort, delayTestURL, chainFronts, serverIP)
+	a.mu.Lock()
+	runningLog := a.settings.RunningLog
+	a.mu.Unlock()
+	logOutputPath := ""
+	if runningLog {
+		if p, perr := configFilePath("core.log"); perr == nil {
+			logOutputPath = p
+			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+		}
+	}
+	cfg, tags, err := configgen.GenerateDelayTestWithChainLog(nodes, delayClashPort, delayTestURL, chainFronts, serverIP, logOutputPath)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -1194,6 +1204,9 @@ func (a *App) ClearRunningLog() string {
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		return "清空失败: " + err.Error()
+	}
+	if corePath, cerr := configFilePath("core.log"); cerr == nil {
+		_ = os.WriteFile(corePath, nil, 0o600)
 	}
 	return "运行日志已清空"
 }

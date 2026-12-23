@@ -102,3 +102,26 @@ func TestHTTPProxyPathAndHeaders(t *testing.T) {
 		t.Fatalf("empty password must not be emitted: %v", out)
 	}
 }
+
+func TestSocksChainExitNormalization(t *testing.T) {
+	// udp-only network from a structured import must not make the
+	// chained TCP dial impossible; bogus version falls back to 5.
+	n := mustParse(t, "socks://user:pass@example.com:1080?network=udp&version=9#x")
+	out := n.Outbound("proxy")
+	if out["version"] != "5" {
+		t.Fatalf("version = %v, want 5", out["version"])
+	}
+	network, _ := out["network"].([]string)
+	hasTCP := false
+	for _, v := range network {
+		if v == "tcp" {
+			hasTCP = true
+		}
+	}
+	if !hasTCP {
+		t.Fatalf("network %v missing tcp for chain dial", network)
+	}
+	if out["username"] != "user" || out["password"] != "pass" {
+		t.Fatalf("credentials dropped: %v", out)
+	}
+}

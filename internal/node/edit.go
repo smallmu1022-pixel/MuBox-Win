@@ -485,6 +485,10 @@ func (n *Node) ApplyEdit(f EditFields) error {
 		if parsed.Password != f.Password {
 			return fmt.Errorf("密码校验失败（字段含无法安全保存的字符），请检查输入")
 		}
+	case "socks", "http":
+		if parsed.Username != f.Username || parsed.Password != f.Password {
+			return fmt.Errorf("账号/密码校验失败（字段含无法安全保存的字符），请检查输入")
+		}
 	}
 	parsed.GroupID = n.GroupID
 	parsed.Source = n.Source

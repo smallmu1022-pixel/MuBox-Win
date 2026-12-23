@@ -621,19 +621,36 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["disable_mtu_discovery"] = true
 		}
 	case "socks":
-		version := n.SocksVersion
-		if version == "" {
+		version := strings.TrimSpace(n.SocksVersion)
+		if version != "4" && version != "4a" && version != "5" {
 			version = "5"
 		}
 		out["version"] = version
-		if n.Username != "" {
+		// Emit credentials whenever either is set: dropping the
+		// password when the username is empty (or vice versa)
+		// turns a working exit into a silent auth failure.
+		if n.Username != "" || n.Password != "" {
 			out["username"] = n.Username
 			if n.Password != "" {
 				out["password"] = n.Password
 			}
 		}
 		if len(n.Network) > 0 {
-			out["network"] = n.Network
+			// A chain exit is dialed over TCP; a network list
+			// without tcp (e.g. udp-only from a structured
+			// import) makes every chained dial fail while the
+			// node looks fine. Guarantee tcp, keep udp if set.
+			network := append([]string(nil), n.Network...)
+			hasTCP := false
+			for _, v := range network {
+				if strings.EqualFold(v, "tcp") {
+					hasTCP = true
+				}
+			}
+			if !hasTCP {
+				network = append([]string{"tcp"}, network...)
+			}
+			out["network"] = network
 		}
 		if n.UDPOverTCP {
 			out["udp_over_tcp"] = map[string]any{"enabled": true}

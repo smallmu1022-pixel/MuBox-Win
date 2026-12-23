@@ -304,24 +304,35 @@ func (a *App) healthLoop() {
 }
 
 func probeViaProxy(port int, testURL string) bool {
+	return probeViaProxyErr(port, testURL) == nil
+}
+
+// probeViaProxyErr probes through the mixed inbound and returns
+// the real dial error (chain probe log). The own-process direct
+// rule is scoped to tun-in, so this traffic truly goes through
+// the selected exit chain.
+func probeViaProxyErr(port int, testURL string) error {
 	if testURL == "" {
 		testURL = "https://www.gstatic.com/generate_204"
 	}
 	proxyURL, err := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	if err != nil {
-		return false
+		return err
 	}
 	client := &http.Client{
-		Timeout:   6 * time.Second,
+		Timeout:   8 * time.Second,
 		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
 	}
 	resp, err := client.Get(testURL)
 	if err != nil {
-		return false
+		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	return resp.StatusCode >= 200 && resp.StatusCode < 400
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		return fmt.Errorf("probe HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // failoverNow switches to the lowest-delay candidate (configured

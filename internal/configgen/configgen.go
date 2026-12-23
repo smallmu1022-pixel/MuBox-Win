@@ -112,8 +112,13 @@ type Options struct {
 	MixedPort  int // default 2080
 	TUNEnabled bool
 	LogLevel   string // default warn; running log on -> info
-	Smart      bool   // false = global
-	BlockQUIC  bool
+	// LogOutputPath, when set, sends kernel logs to this file
+	// (running log on). Without it kernel logs go to stdout and
+	// are lost in the GUI, so a SOCKS handshake failure left no
+	// trace in the running log Liu exported.
+	LogOutputPath string
+	Smart         bool // false = global
+	BlockQUIC     bool
 	// Fronts are chain-proxy front nodes; empty = no chain. The exit
 	// outbound detours through a urltest group of these fronts.
 	Fronts []*node.Node
@@ -337,7 +342,13 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// process cannot bypass its own TUN, so the rule is the
 	// equivalent). Core outbound dials never enter TUN inbound,
 	// so node connections are unaffected.
+	// The rule is scoped to tun-in ONLY: traffic the app sends
+	// through the mixed inbound on purpose (health probe, chain
+	// probe) must really traverse the proxy chain, otherwise a
+	// dead SOCKS exit fake-passes as healthy (Liu log: chain
+	// connected, SOCKS delay 503/504, nothing flagged it).
 	rules = append(rules, map[string]any{
+		"inbound":      []string{"tun-in"},
 		"process_name": []string{"mubox.exe"}, "outbound": "direct",
 	})
 	rules = append(rules, map[string]any{"port": 853, "action": "reject"})
@@ -501,7 +512,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 
 	config := map[string]any{
-		"log":          map[string]any{"level": opts.LogLevel, "timestamp": true},
+		"log":          logOptions(opts.LogLevel, opts.LogOutputPath),
 		"dns":          dns,
 		"inbounds":     inbounds,
 		"outbounds":    outbounds,
@@ -554,6 +565,24 @@ func GenerateDelayTestWithURL(nodes []*node.Node, clashPort int, testURL string)
 // can capture and stall — every domain node timed out while the
 // phone (local-DNS latency config + protected sockets) was fine.
 func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string) ([]byte, []string, error) {
+	return GenerateDelayTestWithChainLog(nodes, clashPort, testURL, chainFronts, serverIP, "")
+}
+
+// logOptions builds the kernel log block; output only when a path
+// is given (running log on), otherwise stdout as before.
+func logOptions(level, outputPath string) map[string]any {
+	log := map[string]any{"level": level, "timestamp": true}
+	if outputPath != "" {
+		log["output"] = outputPath
+	}
+	return log
+}
+
+// GenerateDelayTestWithChainLog is GenerateDelayTestWithChain with
+// kernel logs written to logOutputPath at info level, so a chain
+// exit handshake failure (SOCKS auth/timeout) is visible in the
+// running log instead of only clash_api 503/504.
+func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath string) ([]byte, []string, error) {
 	if u := strings.TrimSpace(testURL); u != "" {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" ||
@@ -622,7 +651,7 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 	}
 
 	config := map[string]any{
-		"log": map[string]any{"level": "warn", "timestamp": true},
+		"log": logOptions(delayLogLevel(logOutputPath), logOutputPath),
 		"dns": dns,
 		"inbounds": []map[string]any{{
 			"type": "mixed", "tag": "mixed-in",
@@ -651,6 +680,13 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 		return nil, nil, err
 	}
 	return raw, tags, nil
+}
+
+func delayLogLevel(logOutputPath string) string {
+	if logOutputPath != "" {
+		return "info"
+	}
+	return "warn"
 }
 
 // ChainText renders the small chain line under the connect button:

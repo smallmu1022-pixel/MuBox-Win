@@ -467,8 +467,13 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	}
 	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v dns_preresolve cache_hit=%v dns_override=%v", exit.Name, frontNames, hitExit, exitOverride))
 	logLevel := "warn"
+	logOutputPath := ""
 	if a.settings.RunningLog {
 		logLevel = "info"
+		if p, perr := configFilePath("core.log"); perr == nil {
+			logOutputPath = p
+			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+		}
 	}
 	mixedListen := "127.0.0.1"
 	if a.settings.AllowLAN {
@@ -504,6 +509,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		ServerIP:          serverIP,
 		ClashAPI:          true,
 		LogLevel:          logLevel,
+		LogOutputPath:     logOutputPath,
 		// 接通轮 settings, passed through verbatim (A 路 configgen
 		// owns their config semantics).
 		ICMPEcho:               a.settings.ICMPEcho,
@@ -565,6 +571,27 @@ func (a *App) connectLocked() Status {
 		modeName = "智能分流"
 	}
 	a.logLocked(fmt.Sprintf("connected mode=%s total_ms=%d", a.activeMode, time.Since(connectStart).Milliseconds()))
+	if len(frontNames) > 0 && a.activeMode != settings.ModeSmart {
+		// Discriminating chain check: probe through the mixed
+		// inbound (own-direct rule is tun-in only, so this really
+		// traverses front -> exit). A dead SOCKS exit logs FAILED
+		// with the dial error instead of fake "connected".
+		port, testURL, exitName := a.settings.ProxyPort, a.settings.DelayTestURL, ""
+		if a.selected >= 0 && a.selected < len(a.nodes) {
+			exitName = a.nodes[a.selected].Name
+		}
+		go func() {
+			start := time.Now()
+			err := probeViaProxyErr(port, testURL)
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if err != nil {
+				a.logLocked(fmt.Sprintf("chain probe FAILED exit=%s err=%v", exitName, err))
+			} else {
+				a.logLocked(fmt.Sprintf("chain probe ok exit=%s ms=%d", exitName, time.Since(start).Milliseconds()))
+			}
+		}()
+	}
 	takeover := "TUN"
 	if a.settings.TakeoverMode == "proxy" {
 		takeover = "纯代理"
@@ -838,10 +865,25 @@ func (a *App) GetRunningLog() string {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
+		data = nil
+	}
+	// Kernel logs (core.log) carry the actual dial/handshake
+	// errors; without them a dead SOCKS chain showed only
+	// "connected" in the app log.
+	if corePath, cerr := configFilePath("core.log"); cerr == nil {
+		if coreData, rerr := os.ReadFile(corePath); rerr == nil && len(coreData) > 0 {
+			if len(coreData) > 48<<10 {
+				coreData = coreData[len(coreData)-(48<<10):]
+			}
+			data = append(data, []byte("\n--- 内核日志 core.log ---\n")...)
+			data = append(data, coreData...)
+		}
+	}
+	if len(data) == 0 {
 		return "暂无日志"
 	}
-	if len(data) > 64<<10 {
-		data = data[len(data)-(64<<10):]
+	if len(data) > 96<<10 {
+		data = data[len(data)-(96<<10):]
 	}
 	return string(data)
 }

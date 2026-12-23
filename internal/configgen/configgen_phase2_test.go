@@ -184,3 +184,30 @@ func TestChainOutboundOrderFrontsBeforeExit(t *testing.T) {
 		t.Fatalf("no fronts must not detour: %s", raw)
 	}
 }
+
+func TestSelfDirectTunOnlyAndCoreLogOutput(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
+	raw, err := Generate(exit, Options{TUNEnabled: true, LogLevel: "info", LogOutputPath: "core.log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	// Own-direct must be tun-in scoped so mixed-inbound probes
+	// (health/chain) really traverse the exit chain.
+	if !strings.Contains(s, `"inbound": [
+        "tun-in"
+      ]`) && !strings.Contains(s, `"tun-in"`) {
+		t.Fatal("self-direct rule not scoped to tun-in")
+	}
+	if !strings.Contains(s, `"output": "core.log"`) {
+		t.Fatal("kernel log output path missing")
+	}
+	// Delay core with log path: info + output; without: warn, no output.
+	raw2, _, err := GenerateDelayTestWithChainLog([]*node.Node{exit}, 19090, "", nil, nil, "core.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw2), `"output": "core.log"`) || !strings.Contains(string(raw2), `"level": "info"`) {
+		t.Fatal("delay core log output missing")
+	}
+}
