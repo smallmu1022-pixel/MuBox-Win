@@ -536,9 +536,11 @@ function gotoPage(page, isBack) {
   closeMenus();
 }
 function goBackPage() {
-  gotoPage(pageHistory.pop() || "dashboard", true);
+  // Liu: 返回直接回主界面，不一层一层退。
+  pageHistory.length = 0;
+  gotoPage("dashboard", true);
 }
-// 各子页面标题前加返回按钮，回上一级（无历史回仪表盘）
+// 各子页面标题前加返回按钮，直接回主界面
 document.querySelectorAll(".page").forEach((p) => {
   if (p.id === "page-dashboard") return;
   const title = p.querySelector(".pageTitle");
@@ -1428,7 +1430,7 @@ function renderGroups() {
     backBtn.type = "button";
     backBtn.className = "backBtn";
     backBtn.textContent = t("back");
-    backBtn.onclick = () => { editForm.hidden = true; };
+    backBtn.onclick = () => { editForm.hidden = true; goBackPage(); };
     editRow.append(backBtn, editName, editUrl, saveBtn, cancelBtn);
     editForm.append(editRow, editOptions.el);
     main.appendChild(editForm);
@@ -2581,12 +2583,12 @@ function closeImportPreview(cancelBackend) {
   }
 }
 $("importPreviewCancelBtn").onclick = () => closeImportPreview(true);
-$("importPreviewBackBtn").onclick = () => closeImportPreview(true);
-$("addSubBackBtn").onclick = () => { $("addSubOverlay").hidden = true; };
-$("importBackBtn").onclick = () => { $("importOverlay").hidden = true; };
-$("manualEditBack").onclick = () => { $("manualEditPanel").hidden = true; };
-$("nodeDetailBack").onclick = () => { $("nodeDetailPanel").hidden = true; };
-$("socksBackBtn").onclick = () => { $("socksOverlay").hidden = true; };
+$("importPreviewBackBtn").onclick = () => { closeImportPreview(true); goBackPage(); };
+$("addSubBackBtn").onclick = () => { $("addSubOverlay").hidden = true; goBackPage(); };
+$("importBackBtn").onclick = () => { $("importOverlay").hidden = true; goBackPage(); };
+$("manualEditBack").onclick = () => { $("manualEditPanel").hidden = true; goBackPage(); };
+$("nodeDetailBack").onclick = () => { $("nodeDetailPanel").hidden = true; goBackPage(); };
+$("socksBackBtn").onclick = () => { $("socksOverlay").hidden = true; goBackPage(); };
 $("importPreviewOverlay").addEventListener("click", (ev) => {
   if (ev.target === $("importPreviewOverlay")) closeImportPreview(true);
 });

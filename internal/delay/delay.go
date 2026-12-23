@@ -65,8 +65,16 @@ func (c *Client) httpClient() *http.Client {
 	return &http.Client{Timeout: time.Duration(c.timeoutMs()+1500) * time.Millisecond}
 }
 
+// MaxTimeoutMs bounds the probe timeout: the core clash_api delay
+// endpoint parses timeout as int16 (Android LatencyProbe note), so
+// a larger value overflows and every node times out at once.
+const MaxTimeoutMs = 30000
+
 func (c *Client) timeoutMs() int {
 	if c != nil && c.TimeoutMsOverride > 0 {
+		if c.TimeoutMsOverride > MaxTimeoutMs {
+			return MaxTimeoutMs
+		}
 		return c.TimeoutMsOverride
 	}
 	return TimeoutMs
@@ -158,6 +166,9 @@ func (c *Client) TestAll(ctx context.Context, tags []TagRef, concurrency int,
 	}
 	if concurrency <= 0 {
 		concurrency = DefaultConcurrency
+	}
+	if concurrency > 20 { // Android coerceIn(1, 20); more stalls all probes
+		concurrency = 20
 	}
 	if concurrency > len(tags) {
 		concurrency = len(tags)

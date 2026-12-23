@@ -183,11 +183,17 @@ func (s *Settings) Normalize() {
 	if s.ProxyPort < 1 || s.ProxyPort > 65535 {
 		s.ProxyPort = 2080
 	}
-	if s.LatencyConcurrency < 1 || s.LatencyConcurrency > 100 {
+	if s.LatencyConcurrency < 1 {
 		s.LatencyConcurrency = 5
 	}
-	if s.LatencyTimeout < 500 || s.LatencyTimeout > 60000 {
+	if s.LatencyConcurrency > 20 {
+		s.LatencyConcurrency = 20
+	}
+	if s.LatencyTimeout < 500 {
 		s.LatencyTimeout = 5000
+	}
+	if s.LatencyTimeout > 30000 { // core delay endpoint int16 bound
+		s.LatencyTimeout = 30000
 	}
 	if s.DefaultRule != "direct" && s.DefaultRule != "reject" {
 		s.DefaultRule = "proxy"

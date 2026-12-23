@@ -528,7 +528,7 @@ func GenerateDelayTest(nodes []*node.Node, clashPort int) ([]byte, []string, err
 // invalid URL fails here explicitly instead of timing out every
 // node. Empty means DefaultDelayTestURL.
 func GenerateDelayTestWithURL(nodes []*node.Node, clashPort int, testURL string) ([]byte, []string, error) {
-	return GenerateDelayTestWithChain(nodes, clashPort, testURL, nil)
+	return GenerateDelayTestWithChain(nodes, clashPort, testURL, nil, nil)
 }
 
 // GenerateDelayTestWithChain additionally detours chain-exit nodes
@@ -537,7 +537,12 @@ func GenerateDelayTestWithURL(nodes []*node.Node, clashPort int, testURL string)
 // the exit (Liu: SOCKS exit showed 1257ms direct while the chain
 // itself was fast). Fronts precede the exit outbound (topological
 // order); single front detours directly, multiple via urltest.
-func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node) ([]byte, []string, error) {
+// serverIP carries app-layer pre-resolved node/front server IPs
+// (keyed by node name, SNI preserved): the delay core then never
+// depends on its own bootstrap DoH dial, which the running TUN
+// can capture and stall — every domain node timed out while the
+// phone (local-DNS latency config + protected sockets) was fine.
+func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string) ([]byte, []string, error) {
 	if u := strings.TrimSpace(testURL); u != "" {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" ||
@@ -562,7 +567,7 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 		}
 		tag := fmt.Sprintf("test-%d", i)
 		tags = append(tags, tag)
-		out := n.Outbound(tag)
+		out := outboundFor(n, tag, Options{ServerIP: serverIP})
 		if fronts := chainFronts[n.Name]; len(fronts) > 0 {
 			var frontTags []string
 			for j, f := range fronts {
@@ -574,7 +579,7 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 				}
 				ftag := fmt.Sprintf("test-%d-front-%d", i, j)
 				frontTags = append(frontTags, ftag)
-				outbounds = append(outbounds, f.Outbound(ftag))
+				outbounds = append(outbounds, outboundFor(f, ftag, Options{ServerIP: serverIP}))
 			}
 			if len(frontTags) == 1 {
 				out["detour"] = frontTags[0]
@@ -590,21 +595,18 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 		}
 		outbounds = append(outbounds, out)
 	}
-	outbounds = append(outbounds, map[string]any{
-		"type":      "selector",
-		"tag":       "select",
-		"outbounds": tags,
-		"default":   tags[0],
-	})
 	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct"})
 
+	// Android latency-config semantics: DNS final is the LOCAL
+	// resolver, never a remote DoH detouring through a selector
+	// node — one dead/slow first node must not poison probe-host
+	// resolution for every node (all-timeout report, phone fine).
 	dns := map[string]any{
 		"servers": []map[string]any{
 			{"type": "https", "tag": "dns-bootstrap", "server": "223.5.5.5", "path": "/dns-query"},
-			{"type": "https", "tag": "remote-dns", "server": "1.1.1.1", "path": "/dns-query", "detour": "select", "connect_timeout": "10s"},
 			{"type": "https", "tag": "direct-dns", "server": "223.5.5.5", "path": "/dns-query"},
 		},
-		"final": "remote-dns", "strategy": "prefer_ipv4",
+		"final": "direct-dns", "strategy": "prefer_ipv4",
 		"disable_cache": false, "timeout": "10s",
 	}
 
@@ -619,12 +621,12 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 		"route": map[string]any{
 			"rules": []map[string]any{
 				{"inbound": []string{"mixed-in"}, "action": "sniff", "timeout": "35ms", "sniffer": []string{"tls", "http", "quic"}},
-				{"protocol": "dns", "action": "hijack-dns"},
+				{"protocol": "dns", "outbound": "direct"},
 				{"port": 853, "action": "reject"},
 			},
-			"final":                   "select",
+			"final":                   "direct",
 			"auto_detect_interface":   true,
-			"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": "ipv4_only"},
+			"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": "prefer_ipv4"},
 		},
 		"experimental": map[string]any{
 			"cache_file": map[string]any{"enabled": false, "store_fakeip": false},

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -793,6 +794,52 @@ func (a *App) CancelDelayTest() {
 	}
 }
 
+// preResolveDelayServers resolves test-node/front server domains in
+// the app layer (parallel, cached race) so the delay core dials IPs
+// directly instead of depending on its bootstrap DoH while the main
+// TUN is up. Best-effort: unresolved names keep domain+bootstrap.
+func (a *App) preResolveDelayServers(nodes []*node.Node, chainFronts map[string][]*node.Node) map[string]string {
+	seen := map[string]bool{}
+	var targets []*node.Node
+	add := func(n *node.Node) {
+		if n == nil || seen[n.Name] {
+			return
+		}
+		seen[n.Name] = true
+		targets = append(targets, n)
+	}
+	for _, n := range nodes {
+		add(n)
+	}
+	for _, fronts := range chainFronts {
+		for _, f := range fronts {
+			add(f)
+		}
+	}
+	serverIP := map[string]string{}
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, n := range targets {
+		wg.Add(1)
+		go func(n *node.Node) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if ip, _, err := a.fronts.Resolve(n.Server); err == nil && ip != "" && ip != n.Server {
+				mu.Lock()
+				serverIP[n.Name] = ip
+				mu.Unlock()
+			}
+		}(n)
+	}
+	wg.Wait()
+	a.mu.Lock()
+	a.logLocked(fmt.Sprintf("delay test pre-resolved %d/%d server domains", len(serverIP), len(targets)))
+	a.mu.Unlock()
+	return serverIP
+}
+
 func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	failAll := func(msg string) []delay.Result {
 		out := make([]delay.Result, 0, len(nodes))
@@ -829,7 +876,8 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		}
 	}
 	a.mu.Unlock()
-	cfg, tags, err := configgen.GenerateDelayTestWithChain(nodes, delayClashPort, delayTestURL, chainFronts)
+	serverIP := a.preResolveDelayServers(nodes, chainFronts)
+	cfg, tags, err := configgen.GenerateDelayTestWithChain(nodes, delayClashPort, delayTestURL, chainFronts, serverIP)
 	if err != nil {
 		return failAll(err.Error())
 	}

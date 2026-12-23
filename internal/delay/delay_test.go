@@ -212,3 +212,14 @@ func TestSortResultsAndFastest(t *testing.T) {
 		t.Fatalf("Fastest untested/failed = %q, want empty", got)
 	}
 }
+
+func TestTimeoutClampedToInt16Bound(t *testing.T) {
+	c := &Client{TimeoutMsOverride: 60000}
+	if c.timeoutMs() != MaxTimeoutMs {
+		t.Fatalf("timeoutMs=%d want clamp %d", c.timeoutMs(), MaxTimeoutMs)
+	}
+	c2 := &Client{TimeoutMsOverride: 5000}
+	if c2.timeoutMs() != 5000 {
+		t.Fatalf("timeoutMs=%d want 5000", c2.timeoutMs())
+	}
+}

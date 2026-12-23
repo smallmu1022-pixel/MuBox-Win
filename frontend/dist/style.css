@@ -1082,3 +1082,36 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 .nodeRow { min-width: 0; }
 .layoutIconBtn { width:40px;height:40px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;padding:0;margin-left:auto; }
 .layoutIconBtn + .addMenuWrap { margin-left:10px; }
+
+/* 服务器配置紧凑化（Liu：界面太大、前置节点太拥挤）：字段双列小字号，
+   前置列表双列小行，窄窗口回单列。仅作用于编辑面板，不动其他页面。 */
+#manualEditPanel { padding: 12px 14px; margin-bottom: 12px; }
+#manualEditPanel h2 { font-size: 14px; margin: 0 0 6px; }
+#manualEditFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+#manualEditFields .editSectionTitle { grid-column: 1 / -1; font-size: 12.5px; margin: 6px 0 0; }
+#manualEditFields .fieldRow { margin: 2px 0; gap: 2px; font-size: 12.5px; }
+#manualEditFields .fieldRow input, #manualEditFields .fieldRow select {
+  padding: 5px 9px; font-size: 13px; border-radius: 8px; min-height: 0;
+}
+#manualEditPanel .fieldRow { margin: 6px 0 2px; gap: 4px; font-size: 12.5px; }
+#manualEditPanel .candidateGroups { gap: 6px; margin: 0 0 6px; }
+#manualEditPanel .candidateGroupCapsule { padding: 3px 10px; font-size: 12px; gap: 5px; }
+#manualEditPanel .candidateList {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px; max-height: 232px; padding: 5px;
+}
+#manualEditPanel .candidateRow {
+  padding: 4px 7px; gap: 6px; font-size: 12.5px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 9px;
+}
+#manualEditPanel .candidateRow .cName { font-size: 12.5px; line-height: 1.3; }
+#manualEditPanel .candidateRow .cSub { font-size: 11px; line-height: 1.3; }
+#manualEditPanel .candidateRow .circleCheck { width: 17px; height: 17px; font-size: 11px; border-width: 1.5px; }
+#manualEditPanel .candidateRow .flagIcon { width: 18px; height: 12px; }
+#manualEditPanel .candidateCount { font-size: 12px; padding: 5px 2px 0; }
+#manualEditPanel .row { margin: 8px 0 0; gap: 8px; }
+#manualEditPanel .row button { padding: 6px 14px; font-size: 13px; }
+@media (max-width: 760px) {
+  #manualEditFields { grid-template-columns: minmax(0, 1fr); }
+  #manualEditPanel .candidateList { grid-template-columns: minmax(0, 1fr); }
+}

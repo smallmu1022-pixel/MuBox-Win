@@ -54,10 +54,12 @@ func TestGenerateDelayTest(t *testing.T) {
 		t.Fatal("delay-test config must not contain a tun inbound")
 	}
 
-	// Outbounds: one test-i per node in order, selector over all.
+	// Outbounds: one test-i per node in order, then direct. No
+	// selector (Android latency config): nothing may detour DNS
+	// through a test node.
 	outbounds := cfg["outbounds"].([]any)
-	if len(outbounds) != len(nodes)+2 { // nodes + selector + direct
-		t.Fatalf("outbounds = %d, want %d", len(outbounds), len(nodes)+2)
+	if len(outbounds) != len(nodes)+1 { // nodes + direct
+		t.Fatalf("outbounds = %d, want %d", len(outbounds), len(nodes)+1)
 	}
 	for i, tag := range tags {
 		ob := outbounds[i].(map[string]any)
@@ -65,35 +67,32 @@ func TestGenerateDelayTest(t *testing.T) {
 			t.Fatalf("outbound %d = %v, want tag %s type %s", i, ob, tag, nodes[i].Protocol)
 		}
 	}
-	selector := outbounds[len(nodes)].(map[string]any)
-	if selector["type"] != "selector" || selector["tag"] != "select" {
-		t.Fatalf("selector wrong: %v", selector)
-	}
-	selTags := selector["outbounds"].([]any)
-	if len(selTags) != len(tags) {
-		t.Fatalf("selector members = %v, want %v", selTags, tags)
-	}
-	for i, tag := range tags {
-		if selTags[i] != tag {
-			t.Fatalf("selector member %d = %v, want %s", i, selTags[i], tag)
-		}
+	if strings.Contains(string(raw), `"selector"`) ||
+		strings.Contains(string(raw), `"detour": "select"`) {
+		t.Fatal("delay config must not contain selector/remote-dns detour")
 	}
 
-	// Route final is the selector.
+	// Route final is direct (Android latency config).
 	route := cfg["route"].(map[string]any)
-	if route["final"] != "select" {
-		t.Fatalf("route final = %v, want select", route["final"])
+	if route["final"] != "direct" {
+		t.Fatalf("route final = %v, want direct", route["final"])
 	}
 
-	// DNS mirrors Generate; remote detours through the selector.
-	servers := cfg["dns"].(map[string]any)["servers"].([]any)
-	remote := servers[1].(map[string]any)
-	if remote["tag"] != "remote-dns" || remote["server"] != "1.1.1.1" || remote["detour"] != "select" {
-		t.Fatalf("remote dns wrong: %v", remote)
+	// DNS final is the local resolver; no remote detour poisoning.
+	dns := cfg["dns"].(map[string]any)
+	if dns["final"] != "direct-dns" {
+		t.Fatalf("dns final = %v, want direct-dns", dns["final"])
 	}
-	if servers[0].(map[string]any)["tag"] != "dns-bootstrap" ||
-		servers[2].(map[string]any)["tag"] != "direct-dns" {
+	servers := dns["servers"].([]any)
+	if len(servers) != 2 ||
+		servers[0].(map[string]any)["tag"] != "dns-bootstrap" ||
+		servers[1].(map[string]any)["tag"] != "direct-dns" {
 		t.Fatalf("bootstrap/direct dns wrong: %v", servers)
+	}
+	for _, s := range servers {
+		if _, has := s.(map[string]any)["detour"]; has {
+			t.Fatalf("delay dns server must not detour: %v", s)
+		}
 	}
 
 	// clash_api on the requested loopback port; cache/fakeip off.
@@ -141,7 +140,7 @@ func TestGenerateDelayTestChainFronts(t *testing.T) {
 	exit := nodes[2]
 	// Multi-front: fronts + urltest precede exit, exit detours via group.
 	raw, tags, err := GenerateDelayTestWithChain([]*node.Node{exit}, 19090, "",
-		map[string][]*node.Node{exit.Name: {nodes[0], nodes[1]}})
+		map[string][]*node.Node{exit.Name: {nodes[0], nodes[1]}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +159,7 @@ func TestGenerateDelayTestChainFronts(t *testing.T) {
 		order = append(order, m["tag"].(string))
 		byTag[m["tag"].(string)] = m
 	}
-	want := "[test-0-front-0 test-0-front-1 test-0-front test-0 select direct]"
+	want := "[test-0-front-0 test-0-front-1 test-0-front test-0 direct]"
 	if fmt.Sprint(order) != want {
 		t.Fatalf("order=%v want %v", order, want)
 	}
@@ -172,7 +171,7 @@ func TestGenerateDelayTestChainFronts(t *testing.T) {
 	}
 	// Single front: direct detour, no urltest.
 	raw, _, err = GenerateDelayTestWithChain([]*node.Node{exit}, 19090, "",
-		map[string][]*node.Node{exit.Name: {nodes[0]}})
+		map[string][]*node.Node{exit.Name: {nodes[0]}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,5 +188,33 @@ func TestGenerateDelayTestChainFronts(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"detour": "test-`) {
 		t.Fatal("no-front exit must not detour")
+	}
+}
+
+func TestGenerateDelayTestServerIPOverride(t *testing.T) {
+	nodes := delayTestNodes(t)
+	raw, _, err := GenerateDelayTestWithChain(nodes, 19090, "", nil,
+		map[string]string{nodes[0].Name: "198.51.100.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	ob := cfg["outbounds"].([]any)[0].(map[string]any)
+	if ob["server"] != "198.51.100.9" {
+		t.Fatalf("pre-resolved server IP not applied: %v", ob["server"])
+	}
+	if _, has := ob["domain_resolver"]; has {
+		t.Fatal("IP override must drop domain_resolver (no bootstrap dial)")
+	}
+	if tls, ok := ob["tls"].(map[string]any); !ok || tls["server_name"] == "" {
+		t.Fatalf("SNI must be preserved with IP override: %v", ob["tls"])
+	}
+	// Unresolved node keeps domain + bootstrap resolver.
+	ob2 := cfg["outbounds"].([]any)[1].(map[string]any)
+	if ob2["domain_resolver"] != "dns-bootstrap" {
+		t.Fatalf("unresolved node must keep bootstrap: %v", ob2)
 	}
 }
