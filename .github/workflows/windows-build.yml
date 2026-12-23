@@ -46,15 +46,15 @@ jobs:
       - name: Build MuBox.exe with embedded slim kernel
         shell: bash
         run: wails build -platform windows/amd64 -tags "mubox_core with_quic with_utls with_clash_api with_low_memory"
-      - name: Verify requireAdministrator manifest is embedded
+      - name: Verify asInvoker manifest is embedded
         shell: pwsh
         run: |
           $exe = [System.IO.File]::ReadAllBytes("build\bin\MuBox.exe")
           $text = [System.Text.Encoding]::UTF8.GetString($exe)
-          if (-not $text.Contains("requireAdministrator")) {
-            throw "requireAdministrator not found in MuBox.exe - manifest was not embedded"
+          if (-not $text.Contains("asInvoker")) {
+            throw "asInvoker not found in MuBox.exe - manifest was not embedded"
           }
-          Write-Host "requireAdministrator manifest embedded in MuBox.exe"
+          Write-Host "asInvoker manifest embedded in MuBox.exe"
       - name: Sign MuBox.exe (self-signed, if secrets present)
         shell: pwsh
         env:
