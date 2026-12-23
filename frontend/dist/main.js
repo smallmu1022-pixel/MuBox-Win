@@ -18,6 +18,7 @@ let exitIpFetchToken = 0;
 let lastExitNodeKey = "";
 const collapsedGroups = new Set();
 let selectedNodeGroup = "";
+const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
 let messageTimer = 0;
@@ -961,26 +962,33 @@ function renderNodes() {
       cap.oncontextmenu = (ev) => { ev.preventDefault(); openGroupOptions(grp); };
     }
     const collapsed = settings && (settings.collapsedGroups || []).includes(grp ? grp.id : name);
+    const isSel = name === selectedNodeGroup;
+    const expanded = isSel ? !collapsed : expandedNodeGroups.has(name);
     const fold = document.createElement("span");
     fold.className = "groupCapsuleFold";
-    fold.textContent = collapsed ? "▸" : "▾";
-    fold.title = collapsed ? "展开分组" : "折叠分组";
-    fold.onclick = (ev) => { ev.stopPropagation(); toggleGroupCollapse(grp ? grp.id : name); };
+    fold.textContent = expanded ? "▾" : "▸";
+    fold.title = expanded ? "折叠分组" : "展开分组";
+    fold.onclick = (ev) => {
+      ev.stopPropagation();
+      if (isSel) toggleGroupCollapse(grp ? grp.id : name);
+      else { expandedNodeGroups.has(name) ? expandedNodeGroups.delete(name) : expandedNodeGroups.add(name); renderNodes(); }
+    };
     cap.appendChild(fold);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) wrap.appendChild(capsuleBar);
-  // 选中分组流量/到期信息行（机场分组显示，无数据不编造）
-  const selGrp = groups.find((g) => g.name === selectedNodeGroup);
-  if (selGrp && (selGrp.trafficText || selGrp.expireText)) {
+  // 每个分组流量/到期信息行：未选中、折叠时也显示（Liu），无数据不编造
+  for (const name of nonEmpty) {
+    const grp = groups.find((g) => g.name === name);
+    if (!grp || !(grp.trafficText || grp.expireText)) continue;
     const info = document.createElement("div");
     info.className = "groupInfoLine";
     const parts = [];
-    if (selGrp.trafficText) parts.push(selGrp.trafficText);
-    if (selGrp.expireText) parts.push("到期 " + selGrp.expireText +
-      (selGrp.remainingDays >= 0 ? "（剩余 " + selGrp.remainingDays + " 天）" : ""));
-    info.textContent = parts.join(" · ");
+    if (grp.trafficText) parts.push(grp.trafficText);
+    if (grp.expireText) parts.push("到期 " + grp.expireText +
+      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
+    info.textContent = name + "：" + parts.join(" · ");
     wrap.appendChild(info);
   }
 
@@ -989,12 +997,18 @@ function renderNodes() {
     const g = groups.find((x) => x.name === name);
     return collapsedIds.includes(g ? g.id : name);
   };
-  const showGroups = (query ? nonEmpty : nonEmpty.filter((name) => name === selectedNodeGroup))
-    .filter((name) => query || !isCollapsed(name));
+  const showGroups = query ? nonEmpty
+    : nonEmpty.filter((name) => name === selectedNodeGroup ? !isCollapsed(name) : expandedNodeGroups.has(name));
   for (const name of showGroups) {
     const items = byGroup.get(name);
     const block = document.createElement("div");
     block.className = "groupBlock";
+    if (showGroups.length > 1 || name !== selectedNodeGroup) {
+      const head = document.createElement("div");
+      head.className = "groupInfoLine";
+      head.textContent = name;
+      block.appendChild(head);
+    }
     const ul = document.createElement("ul");
     ul.className = "nodeList";
     for (const n of sortNodes(items)) {
