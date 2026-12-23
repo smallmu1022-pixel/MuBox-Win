@@ -192,13 +192,19 @@ func TcpPing(ctx context.Context, host string, port, timeoutMs int) (int, error)
 		if remaining <= 0 {
 			break
 		}
-		dialer := net.Dialer{Timeout: remaining}
+		// Bind to a physical interface so a running TUN
+		// cannot answer the handshake locally (<1ms fake
+		// delay while connected, Liu 2026-12-23).
+		dialer, bound, tunUp := bindDialer(ip, remaining)
 		started := time.Now()
 		conn, err := dialer.DialContext(ctx, "tcp",
 			net.JoinHostPort(ip.String(), fmt.Sprint(port)))
 		if err == nil {
 			elapsed := time.Since(started).Milliseconds()
 			conn.Close()
+			if fakeLocalAnswer(elapsed, bound, tunUp, ip) {
+				return -1, fmt.Errorf("连接中测速被 TUN 本地应答，无法测真实延迟")
+			}
 			if elapsed < 1 {
 				elapsed = 1
 			}
