@@ -1400,3 +1400,7 @@ textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 /* 主界面底部三卡下移（Liu）：与流量卡拉开距离，固定 760 高仍一屏 */
 #page-dashboard .homeBottomBar { margin-top: 22px; }
 #page-dashboard .homeFoot { margin-top: 8px; }
+
+/* 配置胶囊只显示：无指针、无悬停高亮 */
+.infoCapsuleStatic { cursor: default; }
+.infoCapsuleStatic:hover { border-color: var(--border); }

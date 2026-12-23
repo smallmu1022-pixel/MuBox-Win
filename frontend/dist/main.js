@@ -744,7 +744,7 @@ function updateConnDuration() {
   if (connectedSinceMs) $("connDuration").textContent = fmtDuration(Date.now() - connectedSinceMs);
 }
 setInterval(updateConnDuration, 1000);
-$("configCapsule").onclick = () => gotoPage("config");
+// 配置胶囊只显示，不可点击跳转（Liu）
 $("nodeCapsule").onclick = () => gotoPage("nodes");
 
 $("catBtn").onclick = () => run(async () => {
