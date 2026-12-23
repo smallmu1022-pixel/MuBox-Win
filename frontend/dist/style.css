@@ -1074,9 +1074,16 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
   #page-dashboard .homeHead { gap: 22px; }
 }
 
-/* 节点多列网格（Liu 双排/四排）：随窗口宽自适应 */
+/* 节点多列网格（Liu 布局按钮）：单排/双排/四排手动切换并记住，默认双排 */
 .nodeList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-@media (min-width: 1280px) { .nodeList { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 1600px) { .nodeList { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 760px) { .nodeList { grid-template-columns: minmax(0, 1fr); } }
+#page-nodes.nodeLayout1 .nodeList { grid-template-columns: minmax(0, 1fr); }
+#page-nodes.nodeLayout2 .nodeList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#page-nodes.nodeLayout4 .nodeList { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .nodeRow { min-width: 0; }
+.layoutToggle { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+/* 组合分段控件（Liu）：单排|双排|四排 一个连体胶囊 */
+.layoutSeg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface); }
+.layoutSeg .layoutBtn { padding: 6px 14px; border: 0; border-radius: 0; background: transparent; }
+.layoutSeg .layoutBtn + .layoutBtn { border-left: 1px solid var(--border); }
+.layoutSeg .layoutBtn:hover { background: var(--accent-soft); }
+.layoutSeg .layoutBtn.active { background: var(--accent); color: #fff; font-weight: 700; }

@@ -69,6 +69,7 @@ type Settings struct {
 	FollowSystem          bool   `json:"followSystem"`
 	HideExitIP            bool   `json:"hideExitIp"`
 	NodeSortMode          string `json:"nodeSortMode"` // delay|name|country|default
+	NodeLayout            int    `json:"nodeLayout"`   // node list columns: 1|2|4 (Liu layout button)
 	AutoConnect           bool   `json:"autoConnect"`
 	CloseToTray           bool   `json:"closeToTray"`
 	ProxyPort             int    `json:"proxyPort"`
@@ -145,7 +146,7 @@ func Default() Settings {
 			"geosite-cn": true, "geoip-cn": true, "cn": true,
 			"private": true, "geolocation-!cn": true, "ads": true,
 		},
-		FollowSystem: true, CloseToTray: true, NodeSortMode: "default",
+		FollowSystem: true, CloseToTray: true, NodeSortMode: "default", NodeLayout: 2,
 		ProxyPort: 2080, LatencyConcurrency: 5, LatencyTimeout: 5000,
 		DefaultRule: "proxy", BypassLAN: true,
 		LocalDNS:  "https://223.5.5.5/dns-query",
@@ -195,6 +196,11 @@ func (s *Settings) Normalize() {
 	case "delay", "name", "country", "default":
 	default:
 		s.NodeSortMode = "default"
+	}
+	switch s.NodeLayout {
+	case 1, 2, 4:
+	default:
+		s.NodeLayout = 2
 	}
 	if s.LocalDNS == "" {
 		s.LocalDNS = "https://223.5.5.5/dns-query"

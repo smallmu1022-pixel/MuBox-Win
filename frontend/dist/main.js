@@ -60,7 +60,7 @@ const I18N = {
     refresh: "刷新", hideExitIpTitle: "隐藏/显示出口 IP", connDuration: "已连接时长",
     updateSubs: "更新订阅", updateAllSubs: "更新全部订阅", delayTest: "延迟测试",
     delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
-    testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", fastest: "选最快", clearDelays: "清空延迟",
+    testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", layoutLabel: "布局", layout1: "单排", layout2: "双排", layout4: "四排", fastest: "选最快", clearDelays: "清空延迟",
     nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消",
     nodesHint: "点选节点行 = 出口节点；自建节点点「编辑」可改名、勾选链式代理前置。禁用分组的节点不可选。",
     emptyNodes: "暂无节点，去「配置管理」添加订阅或导入链接。",
@@ -221,7 +221,7 @@ const I18N = {
     refresh: "Refresh", hideExitIpTitle: "Hide/show exit IP", connDuration: "Connected For",
     updateSubs: "Update Subs", updateAllSubs: "Update all subscriptions", delayTest: "Delay Test",
     delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
-    testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", fastest: "Pick Fastest", clearDelays: "Clear Delays",
+    testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", layoutLabel: "Layout", layout1: "1 col", layout2: "2 cols", layout4: "4 cols", fastest: "Pick Fastest", clearDelays: "Clear Delays",
     nodeSearchPh: "Search nodes by name", cancel: "Cancel",
     nodesHint: "Tap a node row = exit node; for My Nodes, tap Edit to rename and pick chain-proxy fronts. Nodes in disabled groups cannot be selected.",
     emptyNodes: "No nodes yet. Add a subscription or import links in Profiles.",
@@ -466,6 +466,7 @@ function normalizeSettings(s) {
   s.followSystem = bool(s.followSystem, true);
   s.hideExitIp = bool(s.hideExitIp, false);
   s.nodeSortMode = ["delay", "name", "country", "default"].includes(s.nodeSortMode) ? s.nodeSortMode : "default";
+  s.nodeLayout = [1, 2, 4].includes(s.nodeLayout) ? s.nodeLayout : 2;
   s.autoConnect = bool(s.autoConnect, false);
   s.closeToTray = bool(s.closeToTray, true);
   s.proxyPort = num(s.proxyPort, 2080);
@@ -1113,6 +1114,26 @@ $("nodeSortMode").onchange = () => run(async () => {
   if (settings) { settings.nodeSortMode = $("nodeSortMode").value; await saveSettings(); }
   renderNodes();
 });
+// 节点布局按钮（Liu）：单排/双排/四排切换，选择存 settings 记住。
+function applyNodeLayout() {
+  const cols = settings && [1, 2, 4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
+  const page = $("page-nodes");
+  page.classList.remove("nodeLayout1", "nodeLayout2", "nodeLayout4");
+  page.classList.add("nodeLayout" + cols);
+  document.querySelectorAll(".layoutBtn").forEach((b) => {
+    const active = Number(b.dataset.layout) === cols;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+document.querySelectorAll(".layoutBtn").forEach((b) => {
+  b.onclick = () => run(async () => {
+    if (!settings) return;
+    settings.nodeLayout = Number(b.dataset.layout);
+    applyNodeLayout();
+    await saveSettings();
+  });
+});
 $("nodeSearch").oninput = () => renderNodes();
 $("clearDelaysBtn").onclick = () => run(async () => {
   if (hasMethod("ClearDelays")) {
@@ -1629,6 +1650,7 @@ function syncSettingsUI() {
   if (!settings) return;
   applyFollowSystem(settings.followSystem);
   $("nodeSortMode").value = settings.nodeSortMode || "default";
+  applyNodeLayout();
   $("autoConnect").checked = settings.autoConnect;
   $("closeToTray").checked = settings.closeToTray;
   $("proxyPort").value = settings.proxyPort;
