@@ -1045,7 +1045,7 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 .pageTitleRow { align-items: center; gap: 12px; }
 
 .groupInfoLine{margin:6px 2px 10px;padding:8px 12px;border-radius:12px;background:var(--surface2,rgba(127,127,127,.12));font-size:13px}
-.groupCapsuleFold{margin-left:6px;opacity:.75}
+.groupCapsuleFold{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:26px;height:26px;margin:-5px -6px -5px 2px;font-size:18px;line-height:1;border-radius:50%;opacity:.85;cursor:pointer}.groupCapsuleFold:hover{opacity:1;background:rgba(127,140,160,.25)}
 .groupCapsule[draggable="true"]{cursor:grab}
 .groupCapsule.dragging{opacity:.45;cursor:grabbing}
 .groupCapsule.dragOver{outline:2px dashed rgba(80,220,150,.9);outline-offset:2px}
