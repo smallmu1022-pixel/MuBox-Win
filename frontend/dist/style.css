@@ -1139,3 +1139,26 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 /* 节点右键菜单（编辑/删除/详情）：固定定位浮层，不占节点卡空间 */
 .nodeCtxMenu { position: fixed; right: auto; top: auto; z-index: 200; min-width: 140px; }
 .nodeCtxMenu button { white-space: nowrap; }
+
+/* 机场节点卡片压缩收小（Liu）：卡内已无详情按钮（改右键），
+   整体紧凑——内边距/间距/圆角收小、名称副行字号降一档、国旗缩小；
+   节点详情面板字体同步变小。单/双/四排一致，四排再紧一档。 */
+#page-nodes .nodeList { gap: 6px; }
+#page-nodes .nodeRow { padding: 6px 10px; gap: 7px; border-radius: 10px; }
+#page-nodes .nodeRow .flagIcon { width: 19px; height: 13px; }
+#page-nodes .nodeRow .nText { gap: 0; overflow: hidden; }
+#page-nodes .nodeRow .nName { font-size: 13.5px; line-height: 1.3; }
+#page-nodes .nodeRow .nSub { font-size: 11px; line-height: 1.3; }
+#page-nodes .nodeRow .curMark { font-size: 12px; }
+#page-nodes.nodeLayout4 .nodeList { gap: 5px; }
+#page-nodes.nodeLayout4 .nodeRow { padding: 5px 8px; gap: 5px; }
+#page-nodes.nodeLayout4 .nodeRow .flagIcon { width: 17px; height: 12px; }
+#page-nodes.nodeLayout4 .nodeRow .nName { font-size: 12.5px; }
+#page-nodes.nodeLayout4 .nodeRow .nSub { font-size: 10.5px; }
+#nodeDetailPanel { padding: 12px 16px; }
+#nodeDetailPanel h2 { font-size: 14px; margin: 0 0 4px; }
+#nodeDetailBody .infoRow { padding: 6px 2px; gap: 12px; font-size: 12.5px; line-height: 1.4; }
+#nodeDetailPanel .row { margin-top: 8px; }
+#nodeDetailPanel .row button { padding: 6px 14px; font-size: 13px; }
+.nodeCtxMenu { min-width: 120px; }
+.nodeCtxMenu button { font-size: 13px; padding: 7px 12px; }
