@@ -62,7 +62,7 @@ const I18N = {
     delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
     testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", layoutLabel: "布局", layout1: "单排", layout2: "双排", layout4: "四排", fastest: "选最快", clearDelays: "清空延迟",
     nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消",
-    nodesHint: "点选节点行 = 出口节点；自建节点点「编辑」可改名、勾选链式代理前置。禁用分组的节点不可选。",
+    nodesHint: "点选节点行 = 出口节点；自建节点右键「编辑」可改名、勾选链式代理前置，右键也可删除；订阅节点右键看详情。禁用分组的节点不可选。",
     emptyNodes: "暂无节点，去「配置管理」添加订阅或导入链接。",
     emptyNodesSearch: "没有名称包含该关键词的节点。",
     groupNodeCount: "{n} 个节点", currentMark: "当前 ✓ ", test: "测速", delete: "删除",
@@ -79,7 +79,7 @@ const I18N = {
     selfBuiltMeta: "自建节点 · 剪贴板导入", updatedAt: "更新于 {time}",
     editSubNamePh: "订阅名称", save: "保存", groupMenuAria: "分组菜单",
     menuUpdate: "更新", menuEnable: "启用", menuDisable: "禁用", menuEdit: "编辑", menuDelete: "删除",
-    selfBuiltMenuHint: "自建节点无订阅更新；在「节点列表」编辑或逐个删除节点。",
+    selfBuiltMenuHint: "自建节点无订阅更新；在「节点列表」右键节点编辑或删除。",
     confirmDeleteGroup: "删除订阅分组「{name}」及其节点？", updatingGroup: "正在更新「{name}」…",
     updateSubUnsupported: "此构建不支持更新订阅。", groupToggleUnsupported: "此构建不支持禁用分组。",
     editSubUnsupported: "此构建不支持编辑订阅。", deleteGroupUnsupported: "此构建不支持删除分组。",
@@ -179,7 +179,7 @@ const I18N = {
     importPreviewExisting: "「{name}」已存在，将更新为 {n} 个节点，确认后保存。",
     importPreviewUnsupported: "此构建不支持导入确认。",
     editNodeTitle: "编辑自建节点", serverConfig: "服务器配置", nodeDetailTitle: "节点详情（只读）",
-    detailBtn: "详情", secServer: "服务器设置", secTransport: "传输配置", secTls: "TLS 设置",
+    detailBtn: "详情", nodeCtxManual: "右键：编辑 / 删除", nodeCtxSub: "右键：详情", secServer: "服务器设置", secTransport: "传输配置", secTls: "TLS 设置",
     fConfigName: "配置名称", fServer: "服务器地址", fPort: "服务器端口", fUuid: "UUID",
     fPassword: "密码", fUsername: "用户名", fFlow: "Flow", fPacketEncoding: "包编码",
     fTransport: "传输协议", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
@@ -223,7 +223,7 @@ const I18N = {
     delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
     testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", layoutLabel: "Layout", layout1: "1 col", layout2: "2 cols", layout4: "4 cols", fastest: "Pick Fastest", clearDelays: "Clear Delays",
     nodeSearchPh: "Search nodes by name", cancel: "Cancel",
-    nodesHint: "Tap a node row = exit node; for My Nodes, tap Edit to rename and pick chain-proxy fronts. Nodes in disabled groups cannot be selected.",
+    nodesHint: "Tap a node row = exit node; right-click a My Nodes node to Edit (rename, pick chain-proxy fronts) or Delete; right-click a subscription node for details. Nodes in disabled groups cannot be selected.",
     emptyNodes: "No nodes yet. Add a subscription or import links in Profiles.",
     emptyNodesSearch: "No node name matches that keyword.",
     groupNodeCount: "{n} nodes", currentMark: "Current ✓ ", test: "Test", delete: "Delete",
@@ -242,7 +242,7 @@ const I18N = {
     selfBuiltMeta: "My Nodes · clipboard import", updatedAt: "Updated {time}",
     editSubNamePh: "Subscription name", save: "Save", groupMenuAria: "Group menu",
     menuUpdate: "Update", menuEnable: "Enable", menuDisable: "Disable", menuEdit: "Edit", menuDelete: "Delete",
-    selfBuiltMenuHint: "My Nodes has no subscription update; edit or delete nodes one by one in Nodes.",
+    selfBuiltMenuHint: "My Nodes has no subscription update; right-click a node in Nodes to edit or delete it.",
     confirmDeleteGroup: "Delete subscription group \"{name}\" and its nodes?",
     updatingGroup: "Updating \"{name}\"…",
     updateSubUnsupported: "This build does not support updating subscriptions.",
@@ -351,7 +351,7 @@ const I18N = {
     importPreviewExisting: "\"{name}\" already exists and will update to {n} nodes. Confirm to save.",
     importPreviewUnsupported: "This build does not support import confirmation.",
     editNodeTitle: "Edit My Node", serverConfig: "Server Configuration", nodeDetailTitle: "Node Detail (read-only)",
-    detailBtn: "Detail", secServer: "Server Settings", secTransport: "Transport", secTls: "TLS Settings",
+    detailBtn: "Detail", nodeCtxManual: "Right-click: Edit / Delete", nodeCtxSub: "Right-click: Detail", secServer: "Server Settings", secTransport: "Transport", secTls: "TLS Settings",
     fConfigName: "Config Name", fServer: "Server Address", fPort: "Server Port", fUuid: "UUID",
     fPassword: "Password", fUsername: "Username", fFlow: "Flow", fPacketEncoding: "Packet Encoding",
     fTransport: "Transport", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
@@ -920,6 +920,41 @@ function sortNodes(list, mode) {
   }).map((x) => x.n);
 }
 
+/* 节点右键菜单：浮层定位在鼠标处，点外/Esc/滚动关闭 */
+let nodeCtxMenuEl = null;
+function hideNodeContextMenu() { if (nodeCtxMenuEl) nodeCtxMenuEl.hidden = true; }
+function showNodeContextMenu(x, y, items) {
+  if (!nodeCtxMenuEl) {
+    nodeCtxMenuEl = document.createElement("div");
+    nodeCtxMenuEl.className = "menu nodeCtxMenu";
+    nodeCtxMenuEl.setAttribute("role", "menu");
+    document.body.appendChild(nodeCtxMenuEl);
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".nodeCtxMenu")) hideNodeContextMenu();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") hideNodeContextMenu();
+    });
+    window.addEventListener("resize", hideNodeContextMenu);
+    document.addEventListener("scroll", hideNodeContextMenu, true);
+  }
+  closeMenus();
+  nodeCtxMenuEl.textContent = "";
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    if (it.danger) b.className = "dangerItem";
+    b.textContent = it.label;
+    b.onclick = (ev) => { ev.stopPropagation(); hideNodeContextMenu(); it.fn(); };
+    nodeCtxMenuEl.appendChild(b);
+  }
+  nodeCtxMenuEl.hidden = false;
+  const w = nodeCtxMenuEl.offsetWidth, h = nodeCtxMenuEl.offsetHeight;
+  nodeCtxMenuEl.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + "px";
+  nodeCtxMenuEl.style.top = Math.max(4, Math.min(y, window.innerHeight - h - 4)) + "px";
+}
+
 function renderNodes() {
   delayEls.clear();
   const wrap = $("nodeGroups");
@@ -1080,39 +1115,27 @@ function renderNodes() {
         li.appendChild(cur);
       }
 
-      if (isManual) {
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "smallBtn";
-        editBtn.textContent = t("menuEdit");
-        editBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          openManualEdit(n);
-        };
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "smallBtn";
-        delBtn.textContent = t("delete");
-        delBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          run(async () => {
-            if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
-            if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
-            await refresh();
-          });
-        };
-        li.append(editBtn, delBtn);
-      } else {
-        const detailBtn = document.createElement("button");
-        detailBtn.type = "button";
-        detailBtn.className = "smallBtn";
-        detailBtn.textContent = t("detailBtn");
-        detailBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          openNodeDetail(n);
-        };
-        li.appendChild(detailBtn);
-      }
+      // 节点卡不显示编辑/删除/详情按钮（Liu）：自建/自定义节点右键
+      // 菜单编辑+删除（编辑里勾选链式前置），订阅节点右键看详情。
+      li.title = isManual ? t("nodeCtxManual") : t("nodeCtxSub");
+      li.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (isManual) {
+          showNodeContextMenu(ev.clientX, ev.clientY, [
+            { label: t("menuEdit"), fn: () => openManualEdit(n) },
+            { label: t("delete"), danger: true, fn: () => run(async () => {
+              if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
+              if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
+              await refresh();
+            }) },
+          ]);
+        } else {
+          showNodeContextMenu(ev.clientX, ev.clientY, [
+            { label: t("detailBtn"), fn: () => openNodeDetail(n) },
+          ]);
+        }
+      };
 
       li.onclick = () => run(async () => {
         if (n.disabled) { setMessage(t("groupDisabledMsg")); return; }
