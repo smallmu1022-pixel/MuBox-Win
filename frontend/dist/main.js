@@ -680,8 +680,27 @@ function renderStatus(st) {
     capsuleFlag.removeAttribute("title");
   }
   const chain = $("chainLine");
-  if (st.chainText) { chain.textContent = st.chainText; chain.hidden = false; }
-  else { chain.textContent = ""; chain.hidden = true; }
+  if (st.chainText) {
+    chain.textContent = "";
+    const fronts = Array.isArray(st.chainFronts) && st.chainFronts.length ? st.chainFronts : [];
+    if (fronts.length) {
+      chain.appendChild(document.createTextNode("链式："));
+      fronts.forEach((frontName, i) => {
+        if (i) chain.appendChild(document.createTextNode(" / "));
+        const frontNode = nodes.find((n) => n.name === frontName);
+        const flag = createFlagIcon(frontNode && frontNode.country);
+        if (flag) chain.appendChild(flag);
+        chain.appendChild(document.createTextNode(displayNodeName(frontName, frontNode && frontNode.country)));
+      });
+      chain.appendChild(document.createTextNode(" → "));
+      const exitFlag = createFlagIcon(selNode && selNode.country);
+      if (exitFlag) chain.appendChild(exitFlag);
+      chain.appendChild(document.createTextNode(displayNodeName(st.nodeName, selNode && selNode.country)));
+    } else {
+      chain.textContent = st.chainText;
+    }
+    chain.hidden = false;
+  } else { chain.textContent = ""; chain.hidden = true; }
   // 节点切换/重连后自动刷新出口 IP：选中节点变化或刚连接时
   // 清掉旧出口并重新获取（旧逻辑只在未连接->已连接时获取，
   // 连接中换节点出口 IP 不更新，Liu 真机反馈）。

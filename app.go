@@ -31,22 +31,23 @@ import (
 // Status is the connection state shown in the UI. It never claims a
 // connection the kernel did not confirm.
 type Status struct {
-	Connected     bool   `json:"connected"`
-	NodeName      string `json:"nodeName"`
-	KernelBuiltIn bool   `json:"kernelBuiltIn"`
-	Message       string `json:"message"`
-	Mode          string `json:"mode"`       // configured mode
-	ActiveMode    string `json:"activeMode"` // mode the running core uses
-	ChainText     string `json:"chainText"`  // "" when not chaining
-	TrafficUp     int64  `json:"trafficUp"`
-	TrafficDown   int64  `json:"trafficDown"`
-	SelectedID    string `json:"selectedId"`
-	NodeProtocol  string `json:"nodeProtocol"`
-	NodeDelayMs   int    `json:"nodeDelayMs"`
-	SpeedUp       int64  `json:"speedUp"`
-	SpeedDown     int64  `json:"speedDown"`
-	ExitIP        string `json:"exitIp"`
-	ConnectedAt   int64  `json:"connectedAt"`
+	Connected     bool     `json:"connected"`
+	NodeName      string   `json:"nodeName"`
+	KernelBuiltIn bool     `json:"kernelBuiltIn"`
+	Message       string   `json:"message"`
+	Mode          string   `json:"mode"`        // configured mode
+	ActiveMode    string   `json:"activeMode"`  // mode the running core uses
+	ChainText     string   `json:"chainText"`   // "" when not chaining
+	ChainFronts   []string `json:"chainFronts"` // current front, or all fronts until urltest reports
+	TrafficUp     int64    `json:"trafficUp"`
+	TrafficDown   int64    `json:"trafficDown"`
+	SelectedID    string   `json:"selectedId"`
+	NodeProtocol  string   `json:"nodeProtocol"`
+	NodeDelayMs   int      `json:"nodeDelayMs"`
+	SpeedUp       int64    `json:"speedUp"`
+	SpeedDown     int64    `json:"speedDown"`
+	ExitIP        string   `json:"exitIp"`
+	ConnectedAt   int64    `json:"connectedAt"`
 }
 
 // ImportSummary reports an import outcome without echoing credentials.
@@ -635,7 +636,13 @@ func (a *App) statusLocked(message string) Status {
 		st.NodeDelayMs = a.delays[sel.ID()]
 	}
 	if st.Connected && len(a.activeChain) > 0 {
-		st.ChainText = configgen.ChainText(st.NodeName, a.currentFront(), a.activeChain)
+		cur := a.currentFront()
+		st.ChainText = configgen.ChainText(st.NodeName, cur, a.activeChain)
+		if cur != "" {
+			st.ChainFronts = []string{cur}
+		} else {
+			st.ChainFronts = append([]string(nil), a.activeChain...)
+		}
 	}
 	return st
 }
