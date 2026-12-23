@@ -555,6 +555,12 @@ func parseClashYAML(text string) (ImportResult, bool) {
 			stack = append(stack, frame{indent: indent, key: full})
 			continue
 		}
+		if strings.HasPrefix(val, "{") {
+			// Inline nested block: "ws-opts: {path: /x, headers: {Host: y}}"
+			// or "reality-opts: {public-key: k}" inside a block item.
+			parseFlowInto(cur, full, val)
+			continue
+		}
 		cur[full] = strings.Trim(val, `"'`)
 	}
 	flushBlock()
@@ -574,21 +580,44 @@ func parseClashYAML(text string) (ImportResult, bool) {
 }
 
 // parseFlowMapping parses "{name: x, type: trojan, alpn: [h2]}"
-// splitting on commas outside brackets/quotes.
+// splitting on commas outside brackets/quotes. Nested flow mappings
+// ("ws-opts: {path: /x, headers: {Host: y}}", "reality-opts:
+// {public-key: k, short-id: s}") are expanded recursively into the
+// same dotted keys the block parser produces; without this, every
+// nested field of a flow-style subscription item was silently
+// dropped (WS path/Host lost -> 404, Reality public-key lost ->
+// plain TLS dialed at a Reality server -> reset).
 func parseFlowMapping(s string) map[string]string {
 	out := map[string]string{}
+	parseFlowInto(out, "", s)
+	return out
+}
+
+func parseFlowInto(out map[string]string, prefix, s string) {
+	s = strings.TrimSpace(s)
 	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "{"), "}"))
 	depth := 0
 	var quote rune
 	start := 0
 	flush := func(part string) {
-		if i := strings.Index(part, ":"); i > 0 {
-			k := strings.Trim(strings.TrimSpace(part[:i]), `"'`)
-			v := strings.Trim(strings.TrimSpace(part[i+1:]), `"'`)
-			if k != "" && v != "" {
-				out[k] = v
-			}
+		i := strings.Index(part, ":")
+		if i <= 0 {
+			return
 		}
+		k := strings.Trim(strings.TrimSpace(part[:i]), `"'`)
+		v := strings.TrimSpace(part[i+1:])
+		if k == "" || v == "" {
+			return
+		}
+		full := k
+		if prefix != "" {
+			full = prefix + "." + k
+		}
+		if strings.HasPrefix(v, "{") {
+			parseFlowInto(out, full, v)
+			return
+		}
+		out[full] = strings.Trim(v, `"'`)
 	}
 	for i, r := range s {
 		switch {
@@ -608,7 +637,6 @@ func parseFlowMapping(s string) map[string]string {
 		}
 	}
 	flush(s[start:])
-	return out
 }
 
 func clashToLink(m map[string]string) (string, error) {
