@@ -158,7 +158,9 @@ type Options struct {
 	// proxy). BackupDNS must then be a valid https DoH URL.
 	BackupDNSEnabled bool
 	BackupDNS        string
-	// DNSStrategy: ipv4_only|ipv6_only (优先 IPv4/IPv6 已删除);
+	// DNSStrategy: ipv4_only|ipv6_only, plus internal prefer_ipv4
+	// (what 自动 resolves to: dual-stack IPv4+IPv6, v4 first;
+	// 优先 IPv4/IPv6 UI options deleted, prefer_ipv6 rejected);
 	// empty = ipv4_only. Applies to dns.strategy and the route
 	// default_domain_resolver alike.
 	DNSStrategy string
@@ -227,9 +229,9 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		strategy = "ipv4_only"
 	}
 	switch strategy {
-	case "ipv4_only", "ipv6_only":
+	case "ipv4_only", "ipv6_only", "prefer_ipv4":
 	default:
-		return nil, fmt.Errorf("DNS 策略无效: %s（应为 ipv4_only/ipv6_only）", opts.DNSStrategy)
+		return nil, fmt.Errorf("DNS 策略无效: %s（应为 ipv4_only/ipv6_only/prefer_ipv4(自动)）", opts.DNSStrategy)
 	}
 	// Backup / effective remote DNS are validated strictly: a typo
 	// must surface here, not as a silently substituted resolver.

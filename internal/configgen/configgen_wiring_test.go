@@ -279,10 +279,11 @@ func TestDNSStrategy(t *testing.T) {
 		!strings.Contains(err.Error(), "DNS 策略无效") {
 		t.Fatalf("invalid strategy must error, got %v", err)
 	}
-	// ipv4_only (what "auto" resolves to) must carry an explicit
+	// ipv4_only (the default) must carry an explicit
 	// first-position AAAA interception rule — empty NOERROR, ahead
 	// of the smart geosite-cn direct rule — so no AAAA answer can
-	// reach Windows. Deleted prefer_* strategies must error.
+	// reach Windows. prefer_ipv6 stays deleted; prefer_ipv4 is
+	// the internal dual-stack 自动 strategy and must not intercept.
 	raw, err = Generate(exit, Options{
 		TUNEnabled: true, Smart: true, DNSStrategy: "ipv4_only",
 		RuleSets: DefaultRuleSets(nil),
@@ -299,10 +300,18 @@ func TestDNSStrategy(t *testing.T) {
 	if len(qt) != 1 || qt[0] != "AAAA" || first["action"] != "predefined" || first["rcode"] != "NOERROR" {
 		t.Fatalf("first DNS rule must intercept AAAA with empty NOERROR, got %v", first)
 	}
-	for _, gone := range []string{"prefer_ipv4", "prefer_ipv6"} {
-		if _, err := Generate(exit, Options{TUNEnabled: true, DNSStrategy: gone}); err == nil {
-			t.Fatalf("deleted strategy %s must error", gone)
-		}
+	if _, err := Generate(exit, Options{TUNEnabled: true, DNSStrategy: "prefer_ipv6"}); err == nil {
+		t.Fatal("deleted strategy prefer_ipv6 must error")
+	}
+	raw, err = Generate(exit, Options{TUNEnabled: true, DNSStrategy: "prefer_ipv4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"AAAA"`) {
+		t.Fatalf("dual-stack auto (prefer_ipv4) must not intercept AAAA: %s", raw)
+	}
+	if got := decode(t, raw)["dns"].(map[string]any)["strategy"]; got != "prefer_ipv4" {
+		t.Fatalf("auto dns.strategy = %v, want prefer_ipv4", got)
 	}
 	// ipv6_only mirrors the interception for A queries.
 	raw, err = Generate(exit, Options{TUNEnabled: true, DNSStrategy: "ipv6_only"})
