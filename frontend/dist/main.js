@@ -994,6 +994,21 @@ function renderNodes() {
     const selNode = nodes.find((n) => n.selected);
     selectedNodeGroup = selNode && nonEmpty.includes(keyOf(selNode)) ? keyOf(selNode) : (nonEmpty[0] || "");
   }
+  // 用量/到期/更新时间放各自分组里面（Liu）：只在该分组块顶部显示，
+  // 不再在胶囊下方把所有分组的信息堆在一起。无数据不编造。
+  const groupUsageText = (name) => {
+    const grp = groups.find((g) => g.name === name);
+    if (!grp) return "";
+    const parts = [];
+    if (grp.kind === "subscription") parts.push(t("subKind"));
+    if (grp.enabled === false) parts.push(t("badgeDisabled"));
+    if (grp.trafficText) parts.push(grp.trafficText);
+    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
+      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
+    const upd = fmtUpdatedAt(grp.updatedAt);
+    if (upd) parts.push(t("updatedAt", { time: upd }));
+    return parts.join(" · ");
+  };
   const capsuleBar = document.createElement("div");
   capsuleBar.className = "groupCapsuleBar";
   for (const name of nonEmpty) {
@@ -1063,27 +1078,11 @@ function renderNodes() {
     };
     cap.appendChild(bolt);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
+    const usage = groupUsageText(name);
+    if (usage) cap.title = name + "：" + usage;
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) wrap.appendChild(capsuleBar);
-  // 每个分组流量/到期信息行：未选中、折叠时也显示（Liu），无数据不编造
-  for (const name of nonEmpty) {
-    const grp = groups.find((g) => g.name === name);
-    if (!grp) continue;
-    const parts = [];
-    if (grp.kind === "subscription") parts.push(t("subKind"));
-    if (grp.enabled === false) parts.push(t("badgeDisabled"));
-    if (grp.trafficText) parts.push(grp.trafficText);
-    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
-      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
-    const upd = fmtUpdatedAt(grp.updatedAt);
-    if (upd) parts.push(t("updatedAt", { time: upd }));
-    if (!parts.length) continue;
-    const info = document.createElement("div");
-    info.className = "groupInfoLine";
-    info.textContent = name + "：" + parts.join(" · ");
-    wrap.appendChild(info);
-  }
 
   const collapsedIds = (settings && settings.collapsedGroups) || [];
   const isCollapsed = (name) => {
@@ -1096,10 +1095,16 @@ function renderNodes() {
     const items = byGroup.get(name);
     const block = document.createElement("div");
     block.className = "groupBlock";
-    if (showGroups.length > 1 || name !== selectedNodeGroup) {
+    // 用量显示在各自分组里面：分组块顶部一行本组用量/到期/更新时间；
+    // 单个选中分组也显示，多分组时带分组名区分。无用量数据时多分组
+    // 仍保留分组名行，单分组不占行。
+    const usage = groupUsageText(name);
+    if (usage || showGroups.length > 1 || name !== selectedNodeGroup) {
       const head = document.createElement("div");
       head.className = "groupInfoLine";
-      head.textContent = name;
+      head.textContent = usage
+        ? (showGroups.length > 1 || name !== selectedNodeGroup ? name + "：" + usage : usage)
+        : name;
       block.appendChild(head);
     }
     const ul = document.createElement("ul");

@@ -61,6 +61,25 @@ func clampTimeoutMs(timeoutMs int) int {
 	return timeoutMs
 }
 
+// isConnRefused reports a refused connect on every platform.
+// errors.Is(err, syscall.ECONNREFUSED) alone is not enough on
+// Windows: there syscall.ECONNREFUSED is an invented
+// APPLICATION_ERROR value, while a real refused connectex fails
+// with WSAECONNREFUSED (10061) — CI #66 caught exactly that, the
+// raw English error leaked through instead of 连接被拒绝.
+func isConnRefused(err error) bool {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) && int(errno) == 10061 { // WSAECONNREFUSED
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "actively refused") ||
+		strings.Contains(msg, "connection refused")
+}
+
 // TcpPing measures one TCP connect handshake to host:port.
 // On failure it returns -1 and an error that keeps the cause
 // （域名解析失败 / 连接被拒绝 / 超时 / 已取消）, never a fabricated
@@ -120,7 +139,7 @@ func TcpPing(ctx context.Context, host string, port, timeoutMs int) (int, error)
 		if ctx.Err() != nil {
 			return -1, fmt.Errorf("已取消: %w", ctx.Err())
 		}
-		if errors.Is(err, syscall.ECONNREFUSED) {
+		if isConnRefused(err) {
 			sawRefusal = true
 		}
 		lastErr = err

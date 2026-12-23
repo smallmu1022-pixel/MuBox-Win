@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -84,6 +86,23 @@ func TestTcpPingRefusedAndInvalid(t *testing.T) {
 	}
 	if ms, err := TcpPing(context.Background(), "127.0.0.1", 0, 1000); ms != -1 || err == nil {
 		t.Fatalf("bad port ms=%d err=%v", ms, err)
+	}
+}
+
+// Windows refused connects fail with WSAECONNREFUSED (10061), not
+// syscall.ECONNREFUSED (an invented APPLICATION_ERROR value there).
+// CI #66: the raw connectex error leaked instead of 连接被拒绝.
+func TestIsConnRefusedWindowsErrno(t *testing.T) {
+	wrapped := &net.OpError{Op: "dial", Net: "tcp",
+		Err: &os.SyscallError{Syscall: "connectex", Err: syscall.Errno(10061)}}
+	if !isConnRefused(wrapped) {
+		t.Fatalf("WSAECONNREFUSED not recognised: %v", wrapped)
+	}
+	if !isConnRefused(fmt.Errorf("connectex: No connection could be made because the target machine actively refused it.")) {
+		t.Fatal("actively-refused message not recognised")
+	}
+	if isConnRefused(fmt.Errorf("i/o timeout")) {
+		t.Fatal("timeout misclassified as refused")
 	}
 }
 
