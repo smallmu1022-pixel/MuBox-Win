@@ -1640,3 +1640,9 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 #manualEditPanel .candidateRow .cSub { font-size: 10.5px; }
 #manualEditPanel .candidateCount { font-size: 11.5px; margin-top: 3px; }
 #manualEditPanel .manualEditActions { justify-content: flex-end; margin-top: 6px; }
+
+/* 主界面收窄居中（Liu 2026-12-23：太宽）：内容列 680→560px，
+   margin auto 居中，流量卡/底部三卡随列宽收窄，不再横铺。 */
+#page-dashboard { max-width: 560px; margin-left: auto; margin-right: auto; }
+#page-dashboard .trafficCard, #page-dashboard .homeBottomBar { width: 100%; box-sizing: border-box; }
+#page-dashboard .infoCapsule { max-width: 46%; }

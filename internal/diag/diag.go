@@ -289,6 +289,9 @@ func FetchSubscriptionBody(rawURL string, timeout time.Duration, userAgent strin
 	if userAgent != "" {
 		req.Header.Set("User-Agent", userAgent)
 	}
+	// Same Accept as Android buildSubscriptionRequest; some
+	// panels content-negotiate (or WAF) on it.
+	req.Header.Set("Accept", "application/yaml,text/yaml,text/plain,application/json,*/*")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -299,7 +302,7 @@ func FetchSubscriptionBody(rawURL string, timeout time.Duration, userAgent strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("订阅下载失败: HTTP %d", resp.StatusCode)
+		return nil, resp.Header.Clone(), &SubscriptionHTTPError{Code: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {

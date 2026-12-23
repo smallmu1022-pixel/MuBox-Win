@@ -329,6 +329,17 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			"network": []string{"icmp"}, "outbound": "direct",
 		})
 	}
+	// MuBox's own HTTP (subscription pull, update check) goes
+	// direct in both modes, ahead of every user rule. Connected
+	// through TUN it would otherwise exit via the proxy node —
+	// a datacenter/shared IP that airport WAFs 403 even with a
+	// correct UA (Android retries direct on proxy 403; the app
+	// process cannot bypass its own TUN, so the rule is the
+	// equivalent). Core outbound dials never enter TUN inbound,
+	// so node connections are unaffected.
+	rules = append(rules, map[string]any{
+		"process_name": []string{"mubox.exe"}, "outbound": "direct",
+	})
 	rules = append(rules, map[string]any{"port": 853, "action": "reject"})
 	if opts.BlockQUIC {
 		rules = append(rules, map[string]any{"protocol": "quic", "action": "reject"})

@@ -72,17 +72,23 @@ func TestSmartProcessAndRuleSetsGlobalExcludes(t *testing.T) {
 			t.Fatalf("smart config missing %s", want)
 		}
 	}
-	// Global mode must NOT carry process or rule-set rules (Android).
+	// Global mode must NOT carry user process or rule-set rules
+	// (Android). The one process rule allowed is MuBox's own
+	// process direct (subscription pull must not exit via the
+	// proxy node and eat a WAF 403).
 	opts.Smart = false
 	raw, err = Generate(exit, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s = string(raw)
-	for _, banned := range []string{"process_name", "geosite-cn", "rule_set"} {
+	for _, banned := range []string{"wechat.exe", "chrome.exe", "geosite-cn", "rule_set"} {
 		if strings.Contains(s, banned) {
 			t.Fatalf("global config must not contain %s", banned)
 		}
+	}
+	if !strings.Contains(s, `"mubox.exe"`) {
+		t.Fatal("global config missing mubox.exe self-direct rule")
 	}
 }
 

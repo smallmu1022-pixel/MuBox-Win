@@ -20,7 +20,6 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"mubox-win/internal/appinfo"
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
 	"mubox-win/internal/delay"
@@ -115,48 +114,68 @@ func (a *App) ListGroups() []GroupView {
 }
 
 type fetchedSub struct {
-	nodes   []*node.Node
-	skipped int
-	errors  []string
-	info    group.UserInfo
-	name    string // airport name recognised from response headers
+	nodes     []*node.Node
+	skipped   int
+	errors    []string
+	info      group.UserInfo
+	name      string // airport name recognised from response headers
+	userAgent string // UA family that succeeded (log/diagnosis only)
 }
 
 // fetchSubscription downloads and parses one subscription with the
 // configured timeout (settings.SubUpdateTimeoutSec, seconds); a
 // timeout error names the seconds that fired.
+//
+// UA rotation aligned with Android (diag.FetchSubscriptionRotated):
+// panels/WAFs 403 unknown UAs — the old first attempt sent
+// "MuBox-Win/<ver>" and returned the 403 immediately, so a
+// subscription the phone pulled fine failed on Windows. If no UA
+// yields nodes the fetch errors and callers keep the existing
+// group untouched — an update must never wipe a group to zero.
 func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
-	// Panels key traffic/expiry headers and node format off the UA.
-	body, header, err := diag.FetchSubscriptionBody(rawURL,
-		time.Duration(timeoutSec)*time.Second, appinfo.UserAgent())
+	timeout := time.Duration(timeoutSec) * time.Second
+	var res node.ImportResult
+	body, header, ua, err := diag.FetchSubscriptionRotated(rawURL, timeout,
+		func(b []byte) bool {
+			res = node.ParseImport(string(b))
+			return len(res.Nodes) > 0
+		})
 	if err != nil {
 		return nil, err
 	}
-	// Many panels only send subscription-userinfo to clash/sing-box
-	// UAs (Android tries those families first). If the header is
-	// missing, retry those UAs for the header only; nodes stay from
-	// the first response unless the retry parses at least as well.
 	info := group.ParseUserInfo(header.Get("subscription-userinfo"))
+	info = group.MergeInfo(info, group.ParseInfoFromBody(body))
 	if info.Total == 0 && info.Expire == 0 {
-		for _, ua := range []string{"clash.meta/1.19.0", "sing-box/1.15.0"} {
-			b2, h2, err2 := diag.FetchSubscriptionBody(rawURL,
-				time.Duration(timeoutSec)*time.Second, ua)
+		// Traffic/expiry still missing: peek at the remaining UA
+		// families for the header only. Nodes stay from this
+		// response unless a peek parses at least as well.
+		userAgents := diag.SubscriptionUserAgents(time.Now())
+		if len(userAgents) > diag.MaxSubscriptionUAAttempts {
+			userAgents = userAgents[:diag.MaxSubscriptionUAAttempts]
+		}
+		seen := false
+		for _, ua2 := range userAgents {
+			if ua2 == ua {
+				seen = true
+				continue
+			}
+			if !seen {
+				continue
+			}
+			b2, h2, err2 := diag.FetchSubscriptionBody(rawURL, timeout, ua2)
 			if err2 != nil {
 				continue
 			}
 			info2 := group.ParseUserInfo(h2.Get("subscription-userinfo"))
 			if info2.Total > 0 || info2.Expire > 0 {
 				info = group.MergeInfo(info, info2)
-				if res2 := node.ParseImport(string(b2)); len(res2.Nodes) >= len(node.ParseImport(string(body)).Nodes) && len(res2.Nodes) > 0 {
-					body = b2
-					header = h2
+				if res2 := node.ParseImport(string(b2)); len(res2.Nodes) >= len(res.Nodes) {
+					res, header = res2, h2
 				}
 				break
 			}
 		}
 	}
-	info = group.MergeInfo(info, group.ParseInfoFromBody(body))
-	res := node.ParseImport(string(body))
 	// Recognised airport name only: ProfileName's host fallback is
 	// cleared here so AddSubscription can prefer an existing group
 	// name over the bare domain (user name > recognised > existing
@@ -167,8 +186,7 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 	}
 	return &fetchedSub{
 		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
-		info: info,
-		name: recognised,
+		info: info, name: recognised, userAgent: ua,
 	}, nil
 }
 

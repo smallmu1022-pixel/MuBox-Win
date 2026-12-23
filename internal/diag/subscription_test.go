@@ -1,0 +1,133 @@
+package diag
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Android parity: at the 2026-12-16 anchor the rotation is the
+// exact Android list; versions only advance (capped), never go
+// backwards, and MuBox's own name is never sent to panels.
+func TestSubscriptionUserAgentsAndroidParity(t *testing.T) {
+	anchor := time.Unix(uaAnchorEpochDay*86400, 0).UTC()
+	want := []string{
+		"ClashMeta/1.19.35; mihomo/1.19.35",
+		"clash.meta/1.19.35",
+		"sing-box/1.14.9",
+		"SFA (sing-box 1.14.9; language zh_CN)",
+		"ClashMeta/1.18.0",
+	}
+	got := SubscriptionUserAgents(anchor)
+	if len(got) != len(want) {
+		t.Fatalf("UA list = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("UA[%d] = %q, want %q", i, got[i], want[i])
+		}
+		if strings.Contains(got[i], "MuBox") {
+			t.Errorf("UA[%d] must not name MuBox: %q", i, got[i])
+		}
+	}
+	// Before the anchor: base versions, no negative advance.
+	if got := SubscriptionUserAgents(anchor.AddDate(-1, 0, 0)); got[0] != want[0] {
+		t.Errorf("pre-anchor UA = %q", got[0])
+	}
+	// Far future: capped advance (mihomo +12, sing-box +8).
+	far := SubscriptionUserAgents(anchor.AddDate(10, 0, 0))
+	if far[0] != "ClashMeta/1.19.47; mihomo/1.19.47" || far[2] != "sing-box/1.14.17" {
+		t.Errorf("capped UAs = %v", far)
+	}
+	if SubscriptionRetryDelay(0) != 0 ||
+		SubscriptionRetryDelay(1) != 1500*time.Millisecond ||
+		SubscriptionRetryDelay(2) != 2000*time.Millisecond {
+		t.Error("retry delays must mirror Android 0/1.5s/2s")
+	}
+}
+
+func noRetryDelay(t *testing.T) {
+	t.Helper()
+	old := subscriptionRetryDelay
+	subscriptionRetryDelay = func(int) time.Duration { return 0 }
+	t.Cleanup(func() { subscriptionRetryDelay = old })
+}
+
+// The reported failure: panel 403s the first UA family but
+// serves the next; rotation must recover instead of returning
+// the 403. Accept header must match Android on every attempt.
+func TestFetchSubscriptionRotatedRecoversFrom403(t *testing.T) {
+	noRetryDelay(t)
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua := r.Header.Get("User-Agent")
+		seen = append(seen, ua)
+		if got := r.Header.Get("Accept"); got != "application/yaml,text/yaml,text/plain,application/json,*/*" {
+			t.Errorf("Accept = %q", got)
+		}
+		if strings.HasPrefix(ua, "ClashMeta/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("subscription-userinfo", "upload=1; download=2; total=3")
+		_, _ = w.Write([]byte("vless://node"))
+	}))
+	defer srv.Close()
+	body, header, ua, err := FetchSubscriptionRotated(srv.URL, 5*time.Second,
+		func(b []byte) bool { return strings.Contains(string(b), "vless://") })
+	if err != nil || string(body) != "vless://node" || header.Get("subscription-userinfo") == "" {
+		t.Fatalf("rotated fetch: %q %v %v", body, header, err)
+	}
+	if !strings.HasPrefix(ua, "clash.meta/") || len(seen) != 2 {
+		t.Fatalf("succeeded UA = %q after %v", ua, seen)
+	}
+}
+
+// 429 stops rotation immediately; all-403 keeps the verbatim
+// error after exactly MaxSubscriptionUAAttempts tries; a
+// no-nodes response rotates to the next family.
+func TestFetchSubscriptionRotatedStopsAndExhausts(t *testing.T) {
+	noRetryDelay(t)
+	calls := 0
+	srv429 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv429.Close()
+	_, _, _, err := FetchSubscriptionRotated(srv429.URL, 5*time.Second, nil)
+	var httpErr *SubscriptionHTTPError
+	if !errors.As(err, &httpErr) || httpErr.Code != 429 || calls != 1 {
+		t.Fatalf("429: err=%v calls=%d", err, calls)
+	}
+
+	calls = 0
+	srv403 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv403.Close()
+	_, _, _, err = FetchSubscriptionRotated(srv403.URL, 5*time.Second, nil)
+	if err == nil || err.Error() != "订阅下载失败: HTTP 403" ||
+		calls != MaxSubscriptionUAAttempts {
+		t.Fatalf("all-403: err=%v calls=%d", err, calls)
+	}
+
+	calls = 0
+	srvHTML := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			_, _ = w.Write([]byte("<html>info page</html>"))
+			return
+		}
+		_, _ = w.Write([]byte("vless://node"))
+	}))
+	defer srvHTML.Close()
+	body, _, _, err := FetchSubscriptionRotated(srvHTML.URL, 5*time.Second,
+		func(b []byte) bool { return strings.Contains(string(b), "vless://") })
+	if err != nil || string(body) != "vless://node" || calls != 2 {
+		t.Fatalf("no-nodes rotation: %q err=%v calls=%d", body, err, calls)
+	}
+}
