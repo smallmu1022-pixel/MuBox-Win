@@ -33,6 +33,12 @@ type Node struct {
 	Username       string // socks/http
 	Flow           string // vless
 	PacketEncoding string // vless: ""|xudp|packet
+	// Encryption is VLESS Encryption (mlkem768x25519plus...);
+	// "" or "none" means off. Dropping a non-none value (the old
+	// behaviour) makes the server reject every handshake, so the
+	// node connects on Android (which passes it through) but
+	// times out on Win.
+	Encryption string
 
 	Security string // reality|tls|none
 	SNI      string
@@ -291,8 +297,9 @@ func ParseLink(raw string) (*Node, error) {
 		if n.UUID == "" {
 			return nil, fmt.Errorf("VLESS 链接缺少 UUID")
 		}
-		n.Flow = q.Get("flow")
+		n.Flow = normalizeFlow(q.Get("flow"))
 		n.PacketEncoding = firstNonEmpty(q.Get("packetEncoding"), q.Get("packet-encoding"))
+		n.Encryption = strings.TrimSpace(q.Get("encryption"))
 	case "trojan", "hysteria2", "anytls":
 		n.Password = user
 		if pass != "" {
@@ -328,6 +335,9 @@ func ParseLink(raw string) (*Node, error) {
 		return nil, fmt.Errorf("Reality 节点缺少 pbk 公钥")
 	}
 	if t := strings.ToLower(q.Get("type")); t != "" {
+		if t == "raw" { // Xray's newer name for the plain TCP transport
+			t = "tcp"
+		}
 		n.Transport = t
 	}
 	// Windows build has no XHTTP: reject explicitly instead of
@@ -449,6 +459,18 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// normalizeFlow maps Xray flow spellings (xtls-rprx-vision-udp443
+// and friends) to the only value sing-box accepts; passing the raw
+// spelling through makes every dial fail. Mirrors Android
+// OutboundFixer.
+func normalizeFlow(flow string) string {
+	flow = strings.TrimSpace(flow)
+	if strings.Contains(strings.ToLower(flow), "xtls-rprx-vision") {
+		return "xtls-rprx-vision"
+	}
+	return flow
+}
+
 // Outbound renders the sing-box outbound object for this node.
 func (n *Node) Outbound(tag string) map[string]any {
 	out := map[string]any{
@@ -460,7 +482,12 @@ func (n *Node) Outbound(tag string) map[string]any {
 	switch n.Protocol {
 	case "vless":
 		out["uuid"] = n.UUID
-		if n.Flow != "" {
+		encryption := strings.TrimSpace(n.Encryption)
+		if encryption != "" && !strings.EqualFold(encryption, "none") {
+			out["encryption"] = encryption
+		} else if n.Flow != "" {
+			// Vision flow and VLESS Encryption are mutually
+			// exclusive; Android drops flow when encryption is on.
 			out["flow"] = n.Flow
 		}
 		if n.PacketEncoding != "" {
@@ -539,14 +566,31 @@ func (n *Node) tlsOptions() map[string]any {
 		return nil // socks outbound has no tls block in sing-box
 	}
 	tls := map[string]any{"enabled": true}
-	if n.SNI != "" {
-		tls["server_name"] = n.SNI
+	sni := n.SNI
+	if sni == "" && n.Security != "reality" {
+		// WS/HTTPUpgrade/HTTP nodes behind a CDN often carry the
+		// cert name only in the transport Host; dialing with the
+		// server domain as SNI fails the TLS handshake (Android
+		// OutboundFixer fills serverName from the WS host).
+		switch n.Transport {
+		case "ws", "httpupgrade", "http", "h2":
+			if n.Host != "" && net.ParseIP(n.Host) == nil {
+				sni = n.Host
+			}
+		}
+	}
+	if sni != "" {
+		tls["server_name"] = sni
 	}
 	if n.Insecure {
 		tls["insecure"] = true
 	}
 	if len(n.ALPN) > 0 {
 		tls["alpn"] = n.ALPN
+	} else if n.Transport == "ws" && n.Security != "reality" && !n.ECHEnabled {
+		// WS upgrade is HTTP/1.1; without an explicit ALPN some
+		// servers negotiate h2 and the upgrade never completes.
+		tls["alpn"] = []string{"http/1.1"}
 	}
 	if n.FP != "" {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": n.FP}
@@ -656,13 +700,37 @@ func (n *Node) transportOptions() map[string]any {
 		}
 		return headers
 	}
+	// Xray paths are origin-form; a bare "ws-path" never matches
+	// the server's route and the upgrade hangs until timeout.
+	normPath := func(path string) string {
+		if path == "" || strings.HasPrefix(path, "/") {
+			return path
+		}
+		return "/" + path
+	}
 	switch n.Transport {
+	case "quic":
+		// VLESS/Trojan over QUIC: emitting no transport (the old
+		// fallthrough) dials TCP to a UDP-only server = timeout.
+		return map[string]any{"type": "quic"}
 	case "ws":
 		tr := map[string]any{"type": "ws"}
 		if n.Path != "" {
-			tr["path"] = n.Path
+			tr["path"] = normPath(n.Path)
 		}
-		if headers := extraHeaders(true); headers != nil {
+		headers := extraHeaders(true)
+		if headers == nil {
+			headers = map[string]any{}
+		}
+		if _, hasHost := headers["Host"]; !hasHost {
+			// CDN routing keys on Host; fall back to SNI/server
+			// like Android instead of sending the dialed IP.
+			host := firstNonEmpty(n.SNI, n.Server)
+			if host != "" && net.ParseIP(host) == nil {
+				headers["Host"] = host
+			}
+		}
+		if len(headers) > 0 {
 			tr["headers"] = headers
 		}
 		if n.MaxEarlyData > 0 {
@@ -693,7 +761,7 @@ func (n *Node) transportOptions() map[string]any {
 			tr["host"] = []string{n.Host}
 		}
 		if n.Path != "" {
-			tr["path"] = n.Path
+			tr["path"] = normPath(n.Path)
 		}
 		if n.HTTPMethod != "" {
 			tr["method"] = n.HTTPMethod
@@ -714,7 +782,7 @@ func (n *Node) transportOptions() map[string]any {
 			tr["host"] = n.Host
 		}
 		if n.Path != "" {
-			tr["path"] = n.Path
+			tr["path"] = normPath(n.Path)
 		}
 		if headers := extraHeaders(false); headers != nil {
 			tr["headers"] = headers

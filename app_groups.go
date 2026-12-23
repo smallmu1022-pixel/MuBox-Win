@@ -854,12 +854,13 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	if len(nodes) == 0 {
 		return []delay.Result{}
 	}
-	engine := core.New()
-	if !engine.BuiltIn() {
+	if !core.New().BuiltIn() {
 		return failAll("此构建未包含 sing-box 内核，无法测速")
 	}
 	a.mu.Lock()
 	delayTestURL := a.settings.DelayTestURL
+	timeoutMs := a.settings.LatencyTimeout
+	concurrency := a.settings.LatencyConcurrency
 	// Chain exit in the test set measures through its checked
 	// fronts (real chained delay), never a direct dial to the exit.
 	var chainFronts map[string][]*node.Node
@@ -876,21 +877,87 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		}
 	}
 	a.mu.Unlock()
+
 	serverIP := a.preResolveDelayServers(nodes, chainFronts)
+	results, errMsg := a.runDelayCore(nodes, chainFronts, serverIP,
+		delayTestURL, timeoutMs, concurrency, len(nodes))
+	if errMsg != "" {
+		return failAll(errMsg)
+	}
+
+	// Domain retry: pinning a pre-resolved IP breaks some VLESS
+	// nodes that measure fine on Android (which dials the domain):
+	// CDN edges chosen by a foreign resolver, a dead first A
+	// record with no multi-address fallback, WS Host routing.
+	// HY2/UDP nodes survive pinning, which made this look like
+	// "VLESS all timeout, HY2 normal". Failed pinned nodes get
+	// one more pass dialing the domain via bootstrap DNS; a
+	// recovered node reports its real through-proxy delay, a
+	// still-failing node keeps the domain-pass error.
+	pinned := make([]bool, len(nodes))
+	for i, n := range nodes {
+		if serverIP[n.Name] != "" {
+			pinned[i] = true
+			continue
+		}
+		for _, f := range chainFronts[n.Name] {
+			if serverIP[f.Name] != "" {
+				pinned[i] = true
+			}
+		}
+	}
+	if retryIdx := delay.DomainRetryIndexes(results, pinned); len(retryIdx) > 0 {
+		retryNodes := make([]*node.Node, 0, len(retryIdx))
+		var retryFronts map[string][]*node.Node
+		for _, i := range retryIdx {
+			retryNodes = append(retryNodes, nodes[i])
+			if fronts := chainFronts[nodes[i].Name]; len(fronts) > 0 {
+				if retryFronts == nil {
+					retryFronts = map[string][]*node.Node{}
+				}
+				retryFronts[nodes[i].Name] = fronts
+			}
+		}
+		retryResults, retryErr := a.runDelayCore(retryNodes, retryFronts, nil,
+			delayTestURL, timeoutMs, concurrency, len(nodes))
+		recovered := 0
+		if retryErr == "" {
+			for j, i := range retryIdx {
+				if retryResults[j].DelayMs > 0 {
+					recovered++
+				}
+				results[i] = retryResults[j]
+			}
+		}
+		a.mu.Lock()
+		a.logLocked(fmt.Sprintf(
+			"delay test domain retry: %d pinned failures retried by domain, %d recovered",
+			len(retryIdx), recovered))
+		a.mu.Unlock()
+	}
+	a.logDelaySummary(nodes, results)
+	a.recordDelays(results)
+	return results
+}
+
+// runDelayCore runs one throwaway delay-test core pass. serverIP
+// nil means dial server domains via bootstrap DNS. progressTotal
+// is the full test-set size reported in progress events (the
+// domain-retry pass reports done=progressTotal per node so the
+// progress bar never runs backwards).
+func (a *App) runDelayCore(nodes []*node.Node, chainFronts map[string][]*node.Node,
+	serverIP map[string]string, delayTestURL string, timeoutMs, concurrency, progressTotal int,
+) ([]delay.Result, string) {
+	engine := core.New()
 	cfg, tags, err := configgen.GenerateDelayTestWithChain(nodes, delayClashPort, delayTestURL, chainFronts, serverIP)
 	if err != nil {
-		return failAll(err.Error())
+		return nil, err.Error()
 	}
 	if err := engine.Start(cfg); err != nil {
-		return failAll("测速核心启动失败: " + err.Error())
+		return nil, "测速核心启动失败: " + err.Error()
 	}
 	defer engine.Stop()
 
-	// Wait for clash_api to accept connections.
-	a.mu.Lock()
-	timeoutMs := a.settings.LatencyTimeout
-	concurrency := a.settings.LatencyConcurrency
-	a.mu.Unlock()
 	client := &delay.Client{
 		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", delayClashPort),
 		TimeoutMsOverride: timeoutMs,
@@ -911,7 +978,7 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !ready {
-		return failAll("测速核心未就绪（clash_api 无响应）")
+		return nil, "测速核心未就绪（clash_api 无响应）"
 	}
 
 	refs := make([]delay.TagRef, len(nodes))
@@ -928,18 +995,64 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		a.delayCancel = nil
 		a.mu.Unlock()
 	}()
+	retryPass := progressTotal > len(nodes)
 	results := client.TestAll(ctx, refs, concurrency,
 		func(done, total int, r delay.Result) {
 			a.recordDelays([]delay.Result{r})
 			if a.ctx != nil {
+				if retryPass {
+					done, total = progressTotal, progressTotal
+				}
 				runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
 					"done": done, "total": total,
 					"id": r.ID, "delayMs": r.DelayMs,
 				})
 			}
 		})
-	a.recordDelays(results)
-	return results
+	return results, ""
+}
+
+// logDelaySummary records per-protocol pass/fail counts and one
+// sample error per failing protocol in the running log, so a
+// "VLESS all timeout" report carries its cause instead of only
+// the timeout label. Node names only, never credentials.
+func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result) {
+	type stat struct{ ok, fail int }
+	stats := map[string]*stat{}
+	var order []string
+	sample := map[string]string{}
+	for i, r := range results {
+		proto := ""
+		if i < len(nodes) && nodes[i] != nil {
+			proto = nodes[i].Protocol
+		}
+		st, seen := stats[proto]
+		if !seen {
+			st = &stat{}
+			stats[proto] = st
+			order = append(order, proto)
+		}
+		if r.DelayMs > 0 {
+			st.ok++
+		} else {
+			st.fail++
+			if sample[proto] == "" && r.Error != "" {
+				sample[proto] = r.Name + ": " + r.Error
+			}
+		}
+	}
+	var parts []string
+	for _, proto := range order {
+		st := stats[proto]
+		part := fmt.Sprintf("%s ok=%d fail=%d", proto, st.ok, st.fail)
+		if sample[proto] != "" {
+			part += " (" + sample[proto] + ")"
+		}
+		parts = append(parts, part)
+	}
+	a.mu.Lock()
+	a.logLocked("delay test summary: " + strings.Join(parts, "; "))
+	a.mu.Unlock()
 }
 
 func (a *App) recordDelays(results []delay.Result) {

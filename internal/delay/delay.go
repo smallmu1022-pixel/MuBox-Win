@@ -258,3 +258,24 @@ func Fastest(results []Result) string {
 	}
 	return bestID
 }
+
+// DomainRetryIndexes returns the indexes of failed results whose
+// server was pinned to a pre-resolved IP in the first pass. Those
+// get one domain-dial retry: IP pinning breaks some VLESS nodes
+// (CDN edge / dead first A record / WS Host routing) that measure
+// fine dialing the domain, while HY2 nodes survive pinning — the
+// "HY2 normal, VLESS all timeout" pattern. Cancelled probes and
+// unpinned failures are never retried.
+func DomainRetryIndexes(results []Result, pinned []bool) []int {
+	var out []int
+	for i, r := range results {
+		if r.DelayMs > 0 || i >= len(pinned) || !pinned[i] {
+			continue
+		}
+		if strings.Contains(r.Error, "已取消") {
+			continue
+		}
+		out = append(out, i)
+	}
+	return out
+}

@@ -75,6 +75,7 @@ type sbOutbound struct {
 	Username       string            `json:"username"`
 	Flow           string            `json:"flow"`
 	PacketEncoding string            `json:"packet_encoding"`
+	Encryption     string            `json:"encryption"`
 	Path           string            `json:"path"`    // http outbound
 	Headers        map[string]string `json:"headers"` // http outbound
 	// AnyTLS idle-session tuning.
@@ -312,6 +313,9 @@ func sbToLink(o sbOutbound) (string, error) {
 		}
 		if o.PacketEncoding != "" {
 			q.Set("packetEncoding", o.PacketEncoding)
+		}
+		if o.Encryption != "" {
+			q.Set("encryption", o.Encryption)
 		}
 		return "vless://" + o.UUID + "@" + host + "?" + q.Encode() + "#" + url.PathEscape(name), nil
 	case "trojan":
@@ -719,6 +723,9 @@ func clashToLink(m map[string]string) (string, error) {
 		}
 		if v := get("packet-encoding", "packetEncoding"); v != "" {
 			q.Set("packetEncoding", v)
+		}
+		if v := get("encryption"); v != "" {
+			q.Set("encryption", v)
 		}
 		return "vless://" + m["uuid"] + "@" + host + "?" + q.Encode() + "#" + esc, nil
 	case "trojan":
