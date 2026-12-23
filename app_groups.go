@@ -1,11 +1,15 @@
 package main
 
-// Subscription group management and through-proxy delay testing.
+// Subscription group management and delay testing.
 //
-// Delay is measured through each node itself (a throwaway sing-box
-// instance with one outbound per node, probed via clash_api delay),
-// never by TCP-connecting to the node server: a node with wrong
-// credentials must measure as timeout/failure, not low latency.
+// Delay caliber aligns with Android AUTO (Liu, 2026-12-23:
+// 电脑版本也这样试试): TCP-based protocols (VLESS/Trojan/AnyTLS/
+// SOCKS/HTTP) measure a TCP ping to the node server; Hysteria2
+// and VLESS/Trojan-over-QUIC keep the through-proxy core URL test
+// (throwaway sing-box instance probed via clash_api delay), since
+// a TCP connect to a UDP port always times out. A chain-exit node
+// also stays on the core path so its number is the real chained
+// delay, never a direct ping to the exit.
 
 import (
 	"context"
@@ -699,7 +703,7 @@ func (a *App) DeleteNodeByID(id string) Status {
 }
 
 // SelectFastest picks the enabled node with the lowest measured
-// through-proxy delay. Untested/timeout nodes never win.
+// measured delay. Untested/timeout nodes never win.
 func (a *App) SelectFastest() Status { return a.SelectFastestInGroup("") }
 
 // SelectFastestInGroup picks fastest within the current group only,
@@ -724,7 +728,7 @@ func (a *App) SelectFastestInGroup(groupID string) Status {
 		a.nodes[idx].Name, a.delays[fastest]))
 }
 
-// ---------- through-proxy delay test ----------
+// ---------- delay test (TCP ping + core URL test) ----------
 
 const delayClashPort = 19090
 
@@ -780,7 +784,7 @@ func (a *App) testDelays(groupID string) []delay.Result {
 	return a.runDelayTest(nodes)
 }
 
-// TestNodeDelay measures one node's through-proxy delay.
+// TestNodeDelay measures one node's delay (TCP ping or core).
 func (a *App) TestNodeDelay(id string) delay.Result {
 	a.mu.Lock()
 	idx := a.indexByIDLocked(id)
@@ -872,9 +876,6 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	if len(nodes) == 0 {
 		return []delay.Result{}
 	}
-	if !core.New().BuiltIn() {
-		return failAll("此构建未包含 sing-box 内核，无法测速")
-	}
 	a.mu.Lock()
 	delayTestURL := a.settings.DelayTestURL
 	timeoutMs := a.settings.LatencyTimeout
@@ -896,75 +897,181 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	}
 	a.mu.Unlock()
 
+	// Split by Android AUTO caliber: HY2 / QUIC-transport / chain
+	// exit go through the core URL test, every other TCP protocol
+	// TCP-pings its server. mubox.exe itself is direct-routed in
+	// the generated config, so a running TUN cannot capture the
+	// ping and distort it (Android dials the physical network).
+	var tcpIdx, coreIdx []int
+	for i, n := range nodes {
+		if delay.NeedsCoreTest(n.Protocol, n.Transport) ||
+			len(chainFronts[n.Name]) > 0 {
+			coreIdx = append(coreIdx, i)
+		} else {
+			tcpIdx = append(tcpIdx, i)
+		}
+	}
+	if len(coreIdx) > 0 && len(tcpIdx) == 0 && !core.New().BuiltIn() {
+		return failAll("此构建未包含 sing-box 内核，无法测速")
+	}
+	// Mixed set without a kernel: TCP-ping nodes still measure,
+	// core nodes fail explicitly below.
+
 	serverIP := a.preResolveDelayServers(nodes, chainFronts)
-	results, errMsg := a.runDelayCore(nodes, chainFronts, serverIP,
-		delayTestURL, timeoutMs, concurrency, len(nodes))
-	if errMsg != "" {
-		return failAll(errMsg)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.mu.Lock()
+	a.delayCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		a.delayCancel = nil
+		a.mu.Unlock()
+	}()
+
+	results := make([]delay.Result, len(nodes))
+	var progMu sync.Mutex
+	doneCount := 0
+	// emit records one finished node and reports unified progress
+	// across both phases; count=false for the domain-retry pass so
+	// the bar never runs backwards or past total.
+	emit := func(r delay.Result, count bool) {
+		a.recordDelays([]delay.Result{r})
+		progMu.Lock()
+		if count && doneCount < len(nodes) {
+			doneCount++
+		}
+		done := doneCount
+		progMu.Unlock()
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
+				"done": done, "total": len(nodes),
+				"id": r.ID, "delayMs": r.DelayMs,
+			})
+		}
 	}
 
-	// Domain retry: pinning a pre-resolved IP breaks some VLESS
-	// nodes that measure fine on Android (which dials the domain):
-	// CDN edges chosen by a foreign resolver, a dead first A
-	// record with no multi-address fallback, WS Host routing.
-	// HY2/UDP nodes survive pinning, which made this look like
-	// "VLESS all timeout, HY2 normal". Failed pinned nodes get
-	// one more pass dialing the domain via bootstrap DNS; a
-	// recovered node reports its real through-proxy delay, a
-	// still-failing node keeps the domain-pass error.
-	pinned := make([]bool, len(nodes))
-	for i, n := range nodes {
-		if serverIP[n.Name] != "" {
-			pinned[i] = true
-			continue
+	// TCP ping phase (pre-resolved IP when available: resolution
+	// is not counted, Android caliber).
+	if len(tcpIdx) > 0 {
+		targets := make([]delay.TcpTarget, len(tcpIdx))
+		for j, i := range tcpIdx {
+			host := nodes[i].Server
+			if ip := serverIP[nodes[i].Name]; ip != "" {
+				host = ip
+			}
+			targets[j] = delay.TcpTarget{
+				ID: nodes[i].ID(), Name: nodes[i].Name,
+				Host: host, Port: nodes[i].Port,
+			}
 		}
-		for _, f := range chainFronts[n.Name] {
-			if serverIP[f.Name] != "" {
-				pinned[i] = true
+		tcpResults := delay.TestTcpAll(ctx, targets, concurrency,
+			timeoutMs, func(_, _ int, r delay.Result) { emit(r, true) })
+		for j, i := range tcpIdx {
+			results[i] = tcpResults[j]
+		}
+	}
+
+	// Core URL-test phase (HY2 / QUIC / chain exit only).
+	if len(coreIdx) > 0 {
+		coreNodes := make([]*node.Node, len(coreIdx))
+		for j, i := range coreIdx {
+			coreNodes[j] = nodes[i]
+		}
+		if !core.New().BuiltIn() {
+			for _, i := range coreIdx {
+				r := delay.Result{ID: nodes[i].ID(), Name: nodes[i].Name,
+					DelayMs: -1, Error: "此构建未包含 sing-box 内核，无法测速"}
+				results[i] = r
+				emit(r, true)
+			}
+		} else {
+			coreResults, errMsg := a.runDelayCore(ctx, coreNodes,
+				chainFronts, serverIP, delayTestURL, timeoutMs,
+				concurrency, func(r delay.Result) { emit(r, true) })
+			if errMsg != "" {
+				for _, i := range coreIdx {
+					r := delay.Result{ID: nodes[i].ID(),
+						Name: nodes[i].Name, DelayMs: -1, Error: errMsg}
+					results[i] = r
+					emit(r, true)
+				}
+			} else {
+				for j, i := range coreIdx {
+					results[i] = coreResults[j]
+				}
+				// Domain retry: pinning a pre-resolved IP can break
+				// core-tested nodes (CDN edge chosen by a foreign
+				// resolver, dead first A record, WS Host routing).
+				// Failed pinned nodes get one more pass dialing the
+				// domain via bootstrap DNS.
+				pinned := make([]bool, len(coreNodes))
+				for j, n := range coreNodes {
+					if serverIP[n.Name] != "" {
+						pinned[j] = true
+						continue
+					}
+					for _, f := range chainFronts[n.Name] {
+						if serverIP[f.Name] != "" {
+							pinned[j] = true
+						}
+					}
+				}
+				if retryIdx := delay.DomainRetryIndexes(coreResults, pinned); len(retryIdx) > 0 {
+					retryNodes := make([]*node.Node, 0, len(retryIdx))
+					var retryFronts map[string][]*node.Node
+					for _, j := range retryIdx {
+						retryNodes = append(retryNodes, coreNodes[j])
+						if fronts := chainFronts[coreNodes[j].Name]; len(fronts) > 0 {
+							if retryFronts == nil {
+								retryFronts = map[string][]*node.Node{}
+							}
+							retryFronts[coreNodes[j].Name] = fronts
+						}
+					}
+					retryResults, retryErr := a.runDelayCore(ctx,
+						retryNodes, retryFronts, nil, delayTestURL,
+						timeoutMs, concurrency,
+						func(r delay.Result) { emit(r, false) })
+					recovered := 0
+					if retryErr == "" {
+						for k, j := range retryIdx {
+							if retryResults[k].DelayMs > 0 {
+								recovered++
+							}
+							coreResults[j] = retryResults[k]
+							results[coreIdx[j]] = retryResults[k]
+						}
+					}
+					a.mu.Lock()
+					a.logLocked(fmt.Sprintf(
+						"delay test domain retry: %d pinned failures retried by domain, %d recovered",
+						len(retryIdx), recovered))
+					a.mu.Unlock()
+				}
 			}
 		}
 	}
-	if retryIdx := delay.DomainRetryIndexes(results, pinned); len(retryIdx) > 0 {
-		retryNodes := make([]*node.Node, 0, len(retryIdx))
-		var retryFronts map[string][]*node.Node
-		for _, i := range retryIdx {
-			retryNodes = append(retryNodes, nodes[i])
-			if fronts := chainFronts[nodes[i].Name]; len(fronts) > 0 {
-				if retryFronts == nil {
-					retryFronts = map[string][]*node.Node{}
-				}
-				retryFronts[nodes[i].Name] = fronts
-			}
-		}
-		retryResults, retryErr := a.runDelayCore(retryNodes, retryFronts, nil,
-			delayTestURL, timeoutMs, concurrency, len(nodes))
-		recovered := 0
-		if retryErr == "" {
-			for j, i := range retryIdx {
-				if retryResults[j].DelayMs > 0 {
-					recovered++
-				}
-				results[i] = retryResults[j]
-			}
-		}
-		a.mu.Lock()
-		a.logLocked(fmt.Sprintf(
-			"delay test domain retry: %d pinned failures retried by domain, %d recovered",
-			len(retryIdx), recovered))
-		a.mu.Unlock()
-	}
+	a.mu.Lock()
+	a.logLocked(fmt.Sprintf(
+		"delay test method: tcp-ping=%d core-url=%d (Android AUTO caliber)",
+		len(tcpIdx), len(coreIdx)))
+	a.mu.Unlock()
 	a.logDelaySummary(nodes, results)
 	a.recordDelays(results)
 	return results
 }
 
-// runDelayCore runs one throwaway delay-test core pass. serverIP
-// nil means dial server domains via bootstrap DNS. progressTotal
-// is the full test-set size reported in progress events (the
-// domain-retry pass reports done=progressTotal per node so the
-// progress bar never runs backwards).
-func (a *App) runDelayCore(nodes []*node.Node, chainFronts map[string][]*node.Node,
-	serverIP map[string]string, delayTestURL string, timeoutMs, concurrency, progressTotal int,
+// runDelayCore runs one throwaway delay-test core pass for the
+// core-tested subset (HY2 / QUIC / chain exit). serverIP nil
+// means dial server domains via bootstrap DNS. onResult, when
+// non-nil, fires once per finished node; the caller owns unified
+// progress counting across the TCP-ping and core phases.
+func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
+	chainFronts map[string][]*node.Node, serverIP map[string]string,
+	delayTestURL string, timeoutMs, concurrency int,
+	onResult func(delay.Result),
 ) ([]delay.Result, string) {
 	engine := core.New()
 	cfg, tags, err := configgen.GenerateDelayTestWithChain(nodes, delayClashPort, delayTestURL, chainFronts, serverIP)
@@ -1003,28 +1110,10 @@ func (a *App) runDelayCore(nodes []*node.Node, chainFronts map[string][]*node.No
 	for i, n := range nodes {
 		refs[i] = delay.TagRef{ID: n.ID(), Name: n.Name, Tag: tags[i]}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.mu.Lock()
-	a.delayCancel = cancel
-	a.mu.Unlock()
-	defer func() {
-		cancel()
-		a.mu.Lock()
-		a.delayCancel = nil
-		a.mu.Unlock()
-	}()
-	retryPass := progressTotal > len(nodes)
 	results := client.TestAll(ctx, refs, concurrency,
-		func(done, total int, r delay.Result) {
-			a.recordDelays([]delay.Result{r})
-			if a.ctx != nil {
-				if retryPass {
-					done, total = progressTotal, progressTotal
-				}
-				runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
-					"done": done, "total": total,
-					"id": r.ID, "delayMs": r.DelayMs,
-				})
+		func(_, _ int, r delay.Result) {
+			if onResult != nil {
+				onResult(r)
 			}
 		})
 	return results, ""

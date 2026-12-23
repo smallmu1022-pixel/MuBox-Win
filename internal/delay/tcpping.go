@@ -1,0 +1,203 @@
+package delay
+
+// TCP ping latency, aligned with Android's AUTO method
+// (LatencyRoutePolicy): TCP-based protocols (VLESS/Trojan/AnyTLS/
+// SOCKS/HTTP) measure a physical TCP connect to the node server,
+// while Hysteria2 (UDP) and VLESS/Trojan over QUIC transport keep
+// the through-proxy core URL test — a TCP connect to a UDP port
+// would always time out. Chain-exit nodes also stay on the core
+// path (app layer): pinging the exit directly would report the
+// direct latency, not the real chained one.
+//
+// Caliber matches Android LatencyProbe.tcpPing: name resolution
+// is not counted, only the connect handshake; IPv4 addresses are
+// tried first; every resolved address is tried in turn inside one
+// shared timeout budget; the result is at least 1ms.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// NeedsCoreTest reports whether a node must use the through-proxy
+// core URL test instead of TCP ping (Android
+// LatencyRoutePolicy.requiresUrlTestForTcpPing).
+func NeedsCoreTest(protocol, transport string) bool {
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	transport = strings.ToLower(strings.TrimSpace(transport))
+	if protocol == "hysteria2" {
+		return true
+	}
+	return (protocol == "vless" || protocol == "trojan") &&
+		transport == "quic"
+}
+
+// TcpTarget is one node endpoint for TCP ping. Host may be a
+// pre-resolved IP (app layer resolves server domains before the
+// test, so a running TUN cannot capture the lookup) or a domain.
+type TcpTarget struct {
+	ID   string
+	Name string
+	Host string
+	Port int
+}
+
+// clampTimeoutMs bounds a probe timeout the Android way:
+// coerceIn(1, MAX_CORE_TIMEOUT_MS); <=0 means the package default.
+func clampTimeoutMs(timeoutMs int) int {
+	if timeoutMs <= 0 {
+		return TimeoutMs
+	}
+	if timeoutMs > MaxTimeoutMs {
+		return MaxTimeoutMs
+	}
+	return timeoutMs
+}
+
+// TcpPing measures one TCP connect handshake to host:port.
+// On failure it returns -1 and an error that keeps the cause
+// （域名解析失败 / 连接被拒绝 / 超时 / 已取消）, never a fabricated
+// delay.
+func TcpPing(ctx context.Context, host string, port, timeoutMs int) (int, error) {
+	host = strings.TrimSpace(host)
+	if host == "" || port < 1 || port > 65535 {
+		return -1, fmt.Errorf("节点地址无效")
+	}
+	timeout := time.Duration(clampTimeoutMs(timeoutMs)) * time.Millisecond
+
+	// Resolution is not counted (Android caliber). A pre-resolved
+	// IP skips it entirely.
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else {
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			if ctx.Err() != nil {
+				return -1, fmt.Errorf("已取消: %w", ctx.Err())
+			}
+			return -1, fmt.Errorf("域名解析失败: %w", err)
+		}
+		for _, a := range addrs {
+			ips = append(ips, a.IP)
+		}
+		if len(ips) == 0 {
+			return -1, fmt.Errorf("域名解析失败: 无可用地址")
+		}
+		// IPv4 first, matching the core's prefer_ipv4 caliber.
+		sort.SliceStable(ips, func(i, j int) bool {
+			return ips[i].To4() != nil && ips[j].To4() == nil
+		})
+	}
+
+	deadline := time.Now().Add(timeout)
+	sawRefusal := false
+	var lastErr error
+	for _, ip := range ips {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		dialer := net.Dialer{Timeout: remaining}
+		started := time.Now()
+		conn, err := dialer.DialContext(ctx, "tcp",
+			net.JoinHostPort(ip.String(), fmt.Sprint(port)))
+		if err == nil {
+			elapsed := time.Since(started).Milliseconds()
+			conn.Close()
+			if elapsed < 1 {
+				elapsed = 1
+			}
+			return int(elapsed), nil
+		}
+		if ctx.Err() != nil {
+			return -1, fmt.Errorf("已取消: %w", ctx.Err())
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			sawRefusal = true
+		}
+		lastErr = err
+	}
+	if sawRefusal {
+		return -1, fmt.Errorf("连接被拒绝")
+	}
+	if lastErr != nil {
+		var nerr net.Error
+		if errors.As(lastErr, &nerr) && nerr.Timeout() {
+			return -1, fmt.Errorf("连接超时")
+		}
+		return -1, lastErr
+	}
+	return -1, fmt.Errorf("连接超时")
+}
+
+// TestTcpAll TCP-pings every target with at most concurrency in
+// flight (same bounds as Client.TestAll). Results come back in
+// input order; progress calls are serialized and fire once per
+// finished node, cancelled ones included.
+func TestTcpAll(ctx context.Context, targets []TcpTarget,
+	concurrency, timeoutMs int,
+	progress func(done, total int, r Result)) []Result {
+	results := make([]Result, len(targets))
+	if len(targets) == 0 {
+		return results
+	}
+	if concurrency <= 0 {
+		concurrency = DefaultConcurrency
+	}
+	if concurrency > 20 {
+		concurrency = 20
+	}
+	if concurrency > len(targets) {
+		concurrency = len(targets)
+	}
+
+	var mu sync.Mutex
+	done := 0
+	report := func(r Result) {
+		mu.Lock()
+		done++
+		d := done
+		if progress != nil {
+			progress(d, len(targets), r)
+		}
+		mu.Unlock()
+	}
+
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < concurrency; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				t := targets[i]
+				r := Result{ID: t.ID, Name: t.Name}
+				if ctx.Err() != nil {
+					r.DelayMs = -1
+					r.Error = fmt.Sprintf("已取消: %v", ctx.Err())
+				} else if ms, err := TcpPing(ctx, t.Host, t.Port, timeoutMs); err != nil {
+					r.DelayMs = -1
+					r.Error = err.Error()
+				} else {
+					r.DelayMs = ms
+				}
+				results[i] = r
+				report(r)
+			}
+		}()
+	}
+	for i := range targets {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return results
+}
