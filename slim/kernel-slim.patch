@@ -1040,3 +1040,47 @@ new file mode 100644
 +	}
 +	return n, err
 +}
+diff --git a/transport/v2raywebsocket/client.go b/transport/v2raywebsocket/client.go
+--- a/transport/v2raywebsocket/client.go
++++ b/transport/v2raywebsocket/client.go
+@@ -45,8 +45,16 @@
+ 		requestURL.Scheme = "wss"
+ 	}
+ 	requestURL.Host = serverAddr.String()
+-	requestURL.Path = options.Path
+-	err := badhttp.URLSetPath(&requestURL, options.Path)
++	// MuBox: panel WS paths may carry a query ("/ws?token=..");
++	// URLSetPath would escape "?" to %3F and the vhost route
++	// answers 404. Split it into RawQuery.
++	path := options.Path
++	if i := strings.Index(path, "?"); i >= 0 {
++		requestURL.RawQuery = path[i+1:]
++		path = path[:i]
++	}
++	requestURL.Path = path
++	err := badhttp.URLSetPath(&requestURL, path)
+ 	if err != nil {
+ 		return nil, E.Cause(err, "parse path")
+ 	}
+diff --git a/transport/v2rayhttpupgrade/client.go b/transport/v2rayhttpupgrade/client.go
+--- a/transport/v2rayhttpupgrade/client.go
++++ b/transport/v2rayhttpupgrade/client.go
+@@ -58,8 +58,16 @@
+ 		requestURL.Scheme = "https"
+ 	}
+ 	requestURL.Host = serverAddr.String()
+-	requestURL.Path = options.Path
+-	err := badhttp.URLSetPath(&requestURL, options.Path)
++	// MuBox: panel WS paths may carry a query ("/ws?token=..");
++	// URLSetPath would escape "?" to %3F and the vhost route
++	// answers 404. Split it into RawQuery.
++	path := options.Path
++	if i := strings.Index(path, "?"); i >= 0 {
++		requestURL.RawQuery = path[i+1:]
++		path = path[:i]
++	}
++	requestURL.Path = path
++	err := badhttp.URLSetPath(&requestURL, path)
+ 	if err != nil {
+ 		return nil, E.Cause(err, "parse path")
+ 	}

@@ -931,12 +931,15 @@ func (n *Node) tlsOptions() map[string]any {
 	if n.Insecure {
 		tls["insecure"] = true
 	}
-	if len(n.ALPN) > 0 {
-		tls["alpn"] = n.ALPN
-	} else if n.Transport == "ws" && n.Security != "reality" && !n.ECHEnabled {
-		// WS upgrade is HTTP/1.1; without an explicit ALPN some
-		// servers negotiate h2 and the upgrade never completes.
+	if (n.Transport == "ws" || n.Transport == "httpupgrade") && n.Security != "reality" && !n.ECHEnabled {
+		// WS/HTTPUpgrade upgrade is HTTP/1.1 only. Panels often
+		// carry alpn=h2,http/1.1; the server then negotiates h2
+		// and the HTTP/1.1 upgrade request is answered 404 by
+		// the CDN/vhost (Liu log 2026-12-23). Force http/1.1
+		// regardless of the stored ALPN list.
 		tls["alpn"] = []string{"http/1.1"}
+	} else if len(n.ALPN) > 0 {
+		tls["alpn"] = n.ALPN
 	}
 	if fp := normalizeFingerprint(n.FP); fp != "" {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
@@ -1068,6 +1071,17 @@ func (n *Node) transportOptions() map[string]any {
 		if headers == nil {
 			headers = map[string]any{}
 		}
+		// A stored "host" header next to the canonical "Host"
+		// makes the kernel pick one by map order; the wrong
+		// vhost answers the upgrade 404. Keep one Host only.
+		for k := range headers {
+			if k != "Host" && strings.EqualFold(k, "host") {
+				if _, has := headers["Host"]; !has {
+					headers["Host"] = headers[k]
+				}
+				delete(headers, k)
+			}
+		}
 		if _, hasHost := headers["Host"]; !hasHost {
 			// CDN routing keys on Host; fall back to SNI/server
 			// like Android instead of sending the dialed IP.
@@ -1081,9 +1095,15 @@ func (n *Node) transportOptions() map[string]any {
 		}
 		if n.MaxEarlyData > 0 {
 			tr["max_early_data"] = n.MaxEarlyData
-			if n.EarlyDataHeaderName != "" {
-				tr["early_data_header_name"] = n.EarlyDataHeaderName
+			// Never leave the header name empty: the kernel
+			// then appends early data to the path and the
+			// upgrade 404s. Stored nodes imported before
+			// this fix may carry max_early_data alone.
+			name := n.EarlyDataHeaderName
+			if name == "" {
+				name = "Sec-WebSocket-Protocol"
 			}
+			tr["early_data_header_name"] = name
 		}
 		return tr
 	case "grpc":

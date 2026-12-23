@@ -10,6 +10,7 @@ let connecting = false;
 let switchInFlight = false;
 let pendingSwitchNode = null;
 let testing = false;
+let testingGroupId = ""; // group currently delay-testing (bolt = cancel)
 let lastStatusMessage = "";
 let lastExitIp = "";
 let fullLog = "";
@@ -58,7 +59,7 @@ const I18N = {
     updateSubs: "更新订阅", updateAllSubs: "更新全部订阅", delayTest: "延迟测试",
     delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
     testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", layoutLabel: "布局", layout1: "单排", layout2: "双排", layout4: "四排", fastest: "选最快", clearDelays: "清空延迟",
-    nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消",
+    nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消", cancelTest: "取消测速",
     emptyNodes: "暂无节点，点右上角＋添加订阅或导入链接。",
     emptyNodesSearch: "没有名称包含该关键词的节点。",
     groupNodeCount: "{n} 个节点", currentMark: "当前 ✓ ", test: "测速", delete: "删除",
@@ -217,7 +218,7 @@ const I18N = {
     updateSubs: "Update Subs", updateAllSubs: "Update all subscriptions", delayTest: "Delay Test",
     delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
     testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", layoutLabel: "Layout", layout1: "1 col", layout2: "2 cols", layout4: "4 cols", fastest: "Pick Fastest", clearDelays: "Clear Delays",
-    nodeSearchPh: "Search nodes by name", cancel: "Cancel",
+    nodeSearchPh: "Search nodes by name", cancel: "Cancel", cancelTest: "Cancel Test",
     emptyNodes: "No nodes yet. Tap + at the top right to add a subscription or import links.",
     emptyNodesSearch: "No node name matches that keyword.",
     groupNodeCount: "{n} nodes", currentMark: "Current ✓ ", test: "Test", delete: "Delete",
@@ -1085,14 +1086,17 @@ function renderNodes() {
     cap.appendChild(fold);
     const bolt = document.createElement("span");
     bolt.className = "groupCapsuleBolt";
-    bolt.textContent = "⚡";
-    bolt.title = "测速该分组";
+    const boltGid = (grp && grp.id) || ((byGroup.get(name)[0] || {}).groupId) || "manual";
+    const boltTesting = testing && testingGroupId === boltGid;
+    bolt.textContent = boltTesting ? "⏹" : "⚡";
+    bolt.title = boltTesting ? "取消测速" : "测速该分组";
+    bolt.setAttribute("aria-label", bolt.title);
     bolt.onclick = (ev) => {
       ev.stopPropagation();
+      if (testing) { cancelGroupDelayTest(); return; }
       selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes();
-      const gid = (grp && grp.id) || ((byGroup.get(name)[0] || {}).groupId) || "manual";
-      const total = nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid)).length;
-      run(() => testGroupDelays(gid, total));
+      const total = nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === boltGid)).length;
+      run(() => testGroupDelays(boltGid, total));
     };
     cap.appendChild(bolt);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
@@ -1309,13 +1313,20 @@ function currentGroupNodes() {
   const gid = currentGroupId();
   return nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid));
 }
+async function cancelGroupDelayTest() {
+  if (!testing) return;
+  if (hasMethod("CancelDelayTest")) await App().CancelDelayTest();
+  setMessage(t("testCancelled"));
+}
 async function testGroupDelays(groupId, total) {
   if (testing) return;
   if (!hasMethod("TestGroupDelays") && !hasMethod("TestAllDelays")) { setMessage(t("testAllUnsupported")); return; }
   testing = true;
+  testingGroupId = groupId;
   $("testAllBtn").disabled = true;
   $("testProgress").hidden = false;
   setProgress(0, total);
+  renderNodes(); // group bolt flips to ⏹ 取消测速
   try {
     const results = hasMethod("TestGroupDelays")
       ? await App().TestGroupDelays(groupId)
@@ -1327,6 +1338,7 @@ async function testGroupDelays(groupId, total) {
     setMessage(t("testDone"));
   } finally {
     testing = false;
+    testingGroupId = "";
     $("testAllBtn").disabled = false;
     $("testProgress").hidden = true;
     renderNodes();
@@ -1335,10 +1347,7 @@ async function testGroupDelays(groupId, total) {
 // 只测当前选中分组（自建 1 个只测 1 个，良心云 48 只测 48）；
 // 分组胶囊 ⚡ 测任意分组（Liu）。
 $("testAllBtn").onclick = () => run(() => testGroupDelays(currentGroupId(), currentGroupNodes().length));
-$("cancelTestBtn").onclick = () => run(async () => {
-  if (hasMethod("CancelDelayTest")) await App().CancelDelayTest();
-  setMessage(t("testCancelled"));
-});
+$("cancelTestBtn").onclick = () => run(() => cancelGroupDelayTest());
 $("fastestBtn").onclick = () => run(async () => {
   if (!hasMethod("SelectFastest")) { setMessage(t("fastestUnsupported")); return; }
   const st = hasMethod("SelectFastestInGroup")

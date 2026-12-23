@@ -818,7 +818,7 @@ func (a *App) CancelDelayTest() {
 // the app layer (parallel, cached race) so the delay core dials IPs
 // directly instead of depending on its bootstrap DoH while the main
 // TUN is up. Best-effort: unresolved names keep domain+bootstrap.
-func (a *App) preResolveDelayServers(nodes []*node.Node, chainFronts map[string][]*node.Node) map[string]string {
+func (a *App) preResolveDelayServersCtx(ctx context.Context, nodes []*node.Node, chainFronts map[string][]*node.Node) map[string]string {
 	seen := map[string]bool{}
 	var targets []*node.Node
 	add := func(n *node.Node) {
@@ -844,8 +844,15 @@ func (a *App) preResolveDelayServers(nodes []*node.Node, chainFronts map[string]
 		wg.Add(1)
 		go func(n *node.Node) {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 			if ip, _, err := a.fronts.Resolve(n.Server); err == nil && ip != "" && ip != n.Server {
 				mu.Lock()
 				serverIP[n.Name] = ip
@@ -881,7 +888,10 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	if timeoutMs <= 0 || timeoutMs > 3000 {
 		timeoutMs = 3000
 	}
-	serverIP := a.preResolveDelayServers(nodes, nil)
+	// Arm cancellation BEFORE pre-resolution: resolving dozens
+	// of server domains can take seconds, and a cancel pressed
+	// in that window used to do nothing because delayCancel was
+	// only set afterwards (Liu: 分组测速取消按钮).
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
 	a.delayCancel = cancel
@@ -892,6 +902,17 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		a.delayCancel = nil
 		a.mu.Unlock()
 	}()
+	serverIP := a.preResolveDelayServersCtx(ctx, nodes, nil)
+	if ctx.Err() != nil {
+		a.mu.Lock()
+		a.logLocked("delay test cancelled during pre-resolve")
+		a.mu.Unlock()
+		results := make([]delay.Result, len(nodes))
+		for i, n := range nodes {
+			results[i] = delay.Result{ID: n.ID(), Name: n.Name, DelayMs: -1, Error: "已取消"}
+		}
+		return results
+	}
 	targets := make([]delay.TcpTarget, len(nodes))
 	for i, n := range nodes {
 		host := n.Server

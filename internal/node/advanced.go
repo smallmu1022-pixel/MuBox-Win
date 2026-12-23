@@ -190,8 +190,14 @@ func (n *Node) parseAdvanced(q url.Values) {
 	// form (path=/ws?ed=2048) is handled in ParseLink.
 	n.MaxEarlyData = atoiLoose(get("ed", "early-data", "maxEarlyData", "max_early_data", "max-early-data"))
 	n.EarlyDataHeaderName = get("eh", "earlyDataHeaderName", "early_data_header_name", "early-data-header-name")
-	if n.MaxEarlyData > 0 && n.EarlyDataHeaderName == "" && get("ed") != "" {
+	if n.MaxEarlyData > 0 && n.EarlyDataHeaderName == "" {
 		// Xray early data travels in Sec-WebSocket-Protocol.
+		// Without a header name the kernel appends the early
+		// data to the request path, the route no longer
+		// matches and the upgrade returns 404 (Liu log
+		// 2026-12-23, WS nodes all "unexpected HTTP response
+		// status: 404"). Applies to every spelling
+		// (ed/maxEarlyData/max-early-data), not just ed.
 		n.EarlyDataHeaderName = "Sec-WebSocket-Protocol"
 	}
 	n.GRPCIdleTimeout = normalizeDuration(get("idle_timeout", "idle-timeout", "grpc_idle_timeout"))

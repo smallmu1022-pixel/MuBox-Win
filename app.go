@@ -525,7 +525,23 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		if g, ok := a.groupByIDLocked(n.GroupID); ok {
 			preResolve, serverIPAddr, override = g.PreResolveEnabled(), g.PreResolveServerIP(), g.DNSOverrideEnabled()
 		}
-		if preResolve || override {
+		// HTTP-class transports (ws/httpupgrade/http/h2/grpc)
+		// are CDN vhost-routed: pinning the pre-resolved IP
+		// (Cloudflare DoH, no ECS, often a far edge that does
+		// not serve this vhost/path) makes the upgrade return
+		// 404 while TCP ping to the same IP succeeds (Liu log
+		// 2026-12-23, SG WS node pinned 141.193.213.8, every
+		// connection "unexpected HTTP response status: 404").
+		// Keep the domain for those unless DNS 覆写 is
+		// explicitly on; the kernel bootstrap (Ali DoH IP
+		// literal, own-process direct) resolves a
+		// geo-appropriate edge at dial time.
+		httpClass := false
+		switch n.Transport {
+		case "ws", "httpupgrade", "http", "h2", "grpc":
+			httpClass = true
+		}
+		if override || (preResolve && !httpClass) {
 			jobs = append(jobs, resolveJob{n, serverIPAddr})
 		}
 	}
