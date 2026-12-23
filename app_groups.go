@@ -2,14 +2,13 @@ package main
 
 // Subscription group management and delay testing.
 //
-// Delay caliber aligns with Android AUTO (Liu, 2026-12-23:
-// 电脑版本也这样试试): TCP-based protocols (VLESS/Trojan/AnyTLS/
-// SOCKS/HTTP) measure a TCP ping to the node server; Hysteria2
-// and VLESS/Trojan-over-QUIC keep the through-proxy core URL test
-// (throwaway sing-box instance probed via clash_api delay), since
-// a TCP connect to a UDP port always times out. A chain-exit node
-// also stays on the core path so its number is the real chained
-// delay, never a direct ping to the exit.
+// Delay caliber (Liu, 2026-12-23: 所有节点 TCP 测速): every
+// node measures a plain TCP connect to its own server:port —
+// airport, HY2 and chain-exit nodes alike. No throwaway core
+// URL test: the serial TCP/core/retry phases were why group
+// tests crawled. Caveat: a UDP-only HY2 port may not answer
+// TCP, and a chain exit's number is its direct connect, not
+// the whole chained path.
 
 import (
 	"context"
@@ -823,10 +822,10 @@ func (a *App) preResolveDelayServers(nodes []*node.Node, chainFronts map[string]
 	seen := map[string]bool{}
 	var targets []*node.Node
 	add := func(n *node.Node) {
-		if n == nil || seen[n.Name] {
+		if n == nil || seen[n.Server] {
 			return
 		}
-		seen[n.Name] = true
+		seen[n.Server] = true
 		targets = append(targets, n)
 	}
 	for _, n := range nodes {
@@ -838,7 +837,7 @@ func (a *App) preResolveDelayServers(nodes []*node.Node, chainFronts map[string]
 		}
 	}
 	serverIP := map[string]string{}
-	sem := make(chan struct{}, 8)
+	sem := make(chan struct{}, 32)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, n := range targets {
@@ -862,74 +861,27 @@ func (a *App) preResolveDelayServers(nodes []*node.Node, chainFronts map[string]
 }
 
 func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
-	failAll := func(msg string) []delay.Result {
-		out := make([]delay.Result, 0, len(nodes))
-		for _, n := range nodes {
-			out = append(out, delay.Result{
-				ID: n.ID(), Name: n.Name, DelayMs: -1, Error: msg,
-			})
-		}
-		a.recordDelays(out)
-		return out
-	}
 	if len(nodes) == 0 {
 		return []delay.Result{}
 	}
 	a.mu.Lock()
-	delayTestURL := a.settings.DelayTestURL
 	timeoutMs := a.settings.LatencyTimeout
 	concurrency := a.settings.LatencyConcurrency
-	// Chain exit in the test set measures through its checked
-	// fronts (real chained delay), never a direct dial to the exit.
-	chainFronts := map[string][]*node.Node{}
-	// Per-node pre-errors (e.g. all checked fronts are VLESS
-	// Encryption): only that exit fails, the rest of the group
-	// still measures — failAll here killed the whole group.
-	preErr := map[int]string{}
-	for i, n := range nodes {
-		if len(a.settings.FrontNamesFor(n.Name)) == 0 {
-			continue
-		}
-		fronts, ferr := a.settings.ResolveFronts(a.nodes, n)
-		if ferr != nil {
-			preErr[i] = ferr.Error()
-			continue
-		}
-		if len(fronts) > 0 {
-			chainFronts[n.Name] = fronts
-		}
-	}
 	a.mu.Unlock()
-
-	// Split by Android AUTO caliber: HY2 / QUIC-transport / chain
-	// exit go through the core URL test, every other TCP protocol
-	// TCP-pings its server. mubox.exe itself is direct-routed in
-	// the generated config, so a running TUN cannot capture the
-	// ping and distort it (Android dials the physical network).
-	var tcpIdx, coreIdx []int
-	for i, n := range nodes {
-		if _, bad := preErr[i]; bad {
-			continue
-		}
-		needsCore := delay.Classify(delay.Traits{
-			Protocol: n.Protocol, Transport: n.Transport,
-			HTTPVersion: n.HTTPVersion, Network: n.Network,
-			Chain: len(chainFronts[n.Name]) > 0,
-		}) == delay.MethodCoreURL
-		if needsCore {
-			coreIdx = append(coreIdx, i)
-		} else {
-			tcpIdx = append(tcpIdx, i)
-		}
+	// Liu 2026-12-23: 所有节点 TCP 测速 — every node (airport,
+	// HY2, chain exit alike) measures a plain TCP connect to its
+	// own server:port. No throwaway core, no URL test, no serial
+	// phases/retries: that stack was why group tests crawled.
+	// TCP connects are cheap, so concurrency floors at 50 and the
+	// per-node timeout caps at 3s (a >3s connect is unusable
+	// anyway); user settings above the floor still win.
+	if concurrency < 50 {
+		concurrency = 50
 	}
-	if len(coreIdx) > 0 && len(tcpIdx) == 0 && !core.New().BuiltIn() {
-		return failAll("此构建未包含 sing-box 内核，无法测速")
+	if timeoutMs <= 0 || timeoutMs > 3000 {
+		timeoutMs = 3000
 	}
-	// Mixed set without a kernel: TCP-ping nodes still measure,
-	// core nodes fail explicitly below.
-
-	serverIP := a.preResolveDelayServers(nodes, chainFronts)
-
+	serverIP := a.preResolveDelayServers(nodes, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
 	a.delayCancel = cancel
@@ -940,198 +892,35 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		a.delayCancel = nil
 		a.mu.Unlock()
 	}()
-
-	results := make([]delay.Result, len(nodes))
-	var progMu sync.Mutex
-	doneCount := 0
-	// emit records one finished node and reports unified progress
-	// across both phases; count=false for the domain-retry pass so
-	// the bar never runs backwards or past total.
-	emit := func(r delay.Result, count bool) {
-		a.recordDelays([]delay.Result{r})
-		progMu.Lock()
-		if count && doneCount < len(nodes) {
-			doneCount++
+	targets := make([]delay.TcpTarget, len(nodes))
+	for i, n := range nodes {
+		host := n.Server
+		if ip := serverIP[n.Name]; ip != "" {
+			host = ip
 		}
-		done := doneCount
-		progMu.Unlock()
-		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
-				"done": done, "total": len(nodes),
-				"id": r.ID, "delayMs": r.DelayMs,
-			})
-		}
+		targets[i] = delay.TcpTarget{ID: n.ID(), Name: n.Name, Host: host, Port: n.Port}
 	}
-
-	for i, msg := range preErr {
-		r := delay.Result{ID: nodes[i].ID(), Name: nodes[i].Name, DelayMs: -1, Error: msg}
-		results[i] = r
-		emit(r, true)
-	}
-
-	// TCP ping phase (pre-resolved IP when available: resolution
-	// is not counted, Android caliber).
-	if len(tcpIdx) > 0 {
-		targets := make([]delay.TcpTarget, len(tcpIdx))
-		for j, i := range tcpIdx {
-			host := nodes[i].Server
-			if ip := serverIP[nodes[i].Name]; ip != "" {
-				host = ip
+	results := delay.TestTcpAll(ctx, targets, concurrency, timeoutMs,
+		func(done, _ int, r delay.Result) {
+			// Memory only per node; one disk save at the end
+			// (per-node delays.json writes slowed big groups).
+			a.mu.Lock()
+			if a.delays == nil {
+				a.delays = map[string]int{}
 			}
-			targets[j] = delay.TcpTarget{
-				ID: nodes[i].ID(), Name: nodes[i].Name,
-				Host: host, Port: nodes[i].Port,
+			a.delays[r.ID] = r.DelayMs
+			a.mu.Unlock()
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
+					"done": done, "total": len(nodes),
+					"id": r.ID, "delayMs": r.DelayMs,
+				})
 			}
-		}
-		// Hold TCP failures back from progress/UI: each gets one
-		// core URL-test retry below (auto judgement fallback), and
-		// only the final verdict is emitted/counted.
-		tcpResults := delay.TestTcpAll(ctx, targets, concurrency,
-			timeoutMs, func(_, _ int, r delay.Result) {
-				if r.DelayMs > 0 {
-					emit(r, true)
-				}
-			})
-		for j, i := range tcpIdx {
-			results[i] = tcpResults[j]
-			if tcpResults[j].DelayMs <= 0 &&
-				!strings.Contains(tcpResults[j].Error, "已取消") {
-				coreIdx = append(coreIdx, i)
-			} else if tcpResults[j].DelayMs <= 0 {
-				emit(tcpResults[j], true) // cancelled: final
-			}
-		}
-	}
-
-	// Chain exits measure the WHOLE chain (front handshake +
-	// exit handshake + TLS to probe): the plain 5s latency
-	// timeout cut that off as 503/504 even when every front
-	// TCP-pinged at ~60ms (Liu self-built group, 2026-12-23).
-	// Floor the core timeout at 15s when any chain exit is in
-	// the set; single-node tests keep the configured timeout.
-	if len(chainFronts) > 0 && timeoutMs < 15000 {
-		timeoutMs = 15000
-	}
-	// Core URL-test phase (HY2 / QUIC / chain exit only).
-	if len(coreIdx) > 0 {
-		coreNodes := make([]*node.Node, len(coreIdx))
-		for j, i := range coreIdx {
-			coreNodes[j] = nodes[i]
-		}
-		if !core.New().BuiltIn() {
-			for _, i := range coreIdx {
-				msg := "此构建未包含 sing-box 内核，无法测速"
-				if results[i].Error != "" {
-					msg = results[i].Error // TCP verdict stands
-				}
-				r := delay.Result{ID: nodes[i].ID(), Name: nodes[i].Name,
-					DelayMs: -1, Error: msg}
-				results[i] = r
-				emit(r, true)
-			}
-		} else {
-			coreResults, errMsg := a.runDelayCore(ctx, coreNodes,
-				chainFronts, serverIP, delayTestURL, timeoutMs,
-				concurrency, func(r delay.Result) { emit(r, true) })
-			if errMsg != "" {
-				for _, i := range coreIdx {
-					msg := errMsg
-					if results[i].Error != "" {
-						msg = results[i].Error + "；内核复测: " + errMsg
-					}
-					r := delay.Result{ID: nodes[i].ID(),
-						Name: nodes[i].Name, DelayMs: -1, Error: msg}
-					results[i] = r
-					emit(r, true)
-				}
-			} else {
-				for j, i := range coreIdx {
-					results[i] = coreResults[j]
-				}
-				// Domain retry: pinning a pre-resolved IP can break
-				// core-tested nodes (CDN edge chosen by a foreign
-				// resolver, dead first A record, WS Host routing).
-				// Failed pinned nodes get one more pass dialing the
-				// domain via bootstrap DNS.
-				pinned := make([]bool, len(coreNodes))
-				for j, n := range coreNodes {
-					if serverIP[n.Name] != "" {
-						pinned[j] = true
-						continue
-					}
-					for _, f := range chainFronts[n.Name] {
-						if serverIP[f.Name] != "" {
-							pinned[j] = true
-						}
-					}
-				}
-				if retryIdx := delay.DomainRetryIndexes(coreResults, pinned); len(retryIdx) > 0 {
-					retryNodes := make([]*node.Node, 0, len(retryIdx))
-					var retryFronts map[string][]*node.Node
-					for _, j := range retryIdx {
-						retryNodes = append(retryNodes, coreNodes[j])
-						if fronts := chainFronts[coreNodes[j].Name]; len(fronts) > 0 {
-							if retryFronts == nil {
-								retryFronts = map[string][]*node.Node{}
-							}
-							retryFronts[coreNodes[j].Name] = fronts
-						}
-					}
-					retryResults, retryErr := a.runDelayCore(ctx,
-						retryNodes, retryFronts, nil, delayTestURL,
-						timeoutMs, concurrency,
-						func(r delay.Result) { emit(r, false) })
-					recovered := 0
-					if retryErr == "" {
-						for k, j := range retryIdx {
-							if retryResults[k].DelayMs > 0 {
-								recovered++
-							}
-							coreResults[j] = retryResults[k]
-							results[coreIdx[j]] = retryResults[k]
-						}
-					}
-					a.mu.Lock()
-					a.logLocked(fmt.Sprintf(
-						"delay test domain retry: %d pinned failures retried by domain, %d recovered",
-						len(retryIdx), recovered))
-					a.mu.Unlock()
-				}
-			}
-			// Per-front whole-chain retry: a multi-front exit
-			// measures through the selector default (first
-			// front); if that front is dead the whole chain
-			// showed timeout even though other checked fronts
-			// work. Retry each checked front alone (real whole
-			// chain each time) until one passes.
-			for j, n := range coreNodes {
-				fronts := chainFronts[n.Name]
-				if len(fronts) < 2 || coreResults[j].DelayMs > 0 {
-					continue
-				}
-				for _, f := range fronts {
-					one := map[string][]*node.Node{n.Name: {f}}
-					r, rerr := a.runDelayCore(ctx, []*node.Node{n}, one,
-						serverIP, delayTestURL, timeoutMs, 1,
-						func(res delay.Result) { emit(res, false) })
-					if rerr == "" && len(r) == 1 && r[0].DelayMs > 0 {
-						coreResults[j] = r[0]
-						results[coreIdx[j]] = r[0]
-						a.mu.Lock()
-						a.logLocked(fmt.Sprintf(
-							"delay test chain retry: %s ok via front %s (%dms)",
-							n.Name, f.Name, r[0].DelayMs))
-						a.mu.Unlock()
-						break
-					}
-				}
-			}
-		}
-	}
+		})
 	a.mu.Lock()
 	a.logLocked(fmt.Sprintf(
-		"delay test method: tcp-ping=%d core-url=%d (auto-judged per protocol, TCP failures retried via core)",
-		len(tcpIdx), len(coreIdx)))
+		"delay test method: tcp-ping=%d core-url=0 (all nodes TCP, concurrency=%d timeout=%dms)",
+		len(nodes), concurrency, timeoutMs))
 	a.mu.Unlock()
 	a.logDelaySummary(nodes, results)
 	a.recordDelays(results)

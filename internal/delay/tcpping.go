@@ -239,8 +239,8 @@ func TestTcpAll(ctx context.Context, targets []TcpTarget,
 	if concurrency <= 0 {
 		concurrency = DefaultConcurrency
 	}
-	if concurrency > 20 {
-		concurrency = 20
+	if concurrency > 50 { // TCP connects are cheap; core URL tests stay capped at 20
+		concurrency = 50
 	}
 	if concurrency > len(targets) {
 		concurrency = len(targets)
