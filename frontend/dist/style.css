@@ -1410,3 +1410,6 @@ textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 .groupCapsuleMenu:hover{opacity:1}
 .groupCapsule.disabledGroupCapsule{opacity:.55}
 #groupEditPanel .row input[type="text"]{flex:1;min-width:0}
+
+/* 底部中间今日流量数值下移加粗（Liu）：中间卡无图标，数值与标题拉开并加粗放大 */
+#bottomTraffic { margin-top: 14px; font-size: 15px; font-weight: 700; color: var(--text); }
