@@ -2144,7 +2144,7 @@ function renderEditFields(f) {
     wrap.appendChild(editFieldRow("fFlow", selectInput("efFlow", f.flow || "",
       [["", t("secNone")], ["xtls-rprx-vision", "xtls-rprx-vision"]])));
     wrap.appendChild(editFieldRow("fPacketEncoding", selectInput("efPacketEncoding", f.packetEncoding || "",
-      [["", t("secNone")], ["xudp", "xudp"], ["packet", "packet"]])));
+      [["", t("secNone")], ["xudp", "xudp"], ["packet", "packet"], ["packetaddr", "packetaddr"]])));
   }
   if (proto === "trojan" || proto === "hysteria2" || proto === "anytls") {
     wrap.appendChild(editFieldRow("fPassword", textInput("efPassword", f.password, true)));
@@ -2166,7 +2166,7 @@ function renderEditFields(f) {
   if (proto === "vless" || proto === "trojan" || proto === "anytls") {
     wrap.appendChild(sectionTitle("secTransport"));
     const transport = selectInput("efTransport", f.transport || "tcp",
-      [["tcp", "tcp"], ["ws", "ws"], ["grpc", "grpc"], ["http", "http"], ["httpupgrade", "httpupgrade"]]);
+      [["tcp", "tcp"], ["ws", "ws"], ["grpc", "grpc"], ["http", "http"], ["h2", "h2"], ["httpupgrade", "httpupgrade"], ["quic", "quic"]]);
     wrap.appendChild(editFieldRow("fTransport", transport));
     const hostRow = editFieldRow("fHost", textInput("efHost", f.host));
     const pathRow = editFieldRow("fPath", textInput("efPath", f.path));
@@ -2199,7 +2199,7 @@ function renderEditFields(f) {
     const alpnRow = editFieldRow("fAlpn", textInput("efAlpn", f.alpn));
     const fpRow = editFieldRow("fFp", selectInput("efFp", f.fp || "",
       [["", t("secNone")], ["chrome", "chrome"], ["firefox", "firefox"], ["safari", "safari"],
-       ["edge", "edge"], ["ios", "ios"], ["android", "android"], ["random", "random"], ["randomized", "randomized"]]));
+       ["edge", "edge"], ["ios", "ios"], ["android", "android"], ["360", "360"], ["qq", "qq"], ["random", "random"], ["randomized", "randomized"]]));
     const pbkRow = editFieldRow("fPublicKey", textInput("efPublicKey", f.publicKey, true));
     const sidRow = editFieldRow("fShortId", textInput("efShortId", f.shortId));
     const insecureWrap = document.createElement("label");

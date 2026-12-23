@@ -137,6 +137,7 @@ type sbOutbound struct {
 			QueryServerName string     `json:"query_server_name"`
 		} `json:"ech"`
 		UTLS *struct {
+			Enabled     *bool  `json:"enabled"`
 			Fingerprint string `json:"fingerprint"`
 		} `json:"utls"`
 		Reality *struct {
@@ -146,9 +147,13 @@ type sbOutbound struct {
 		} `json:"reality"`
 	} `json:"tls"`
 	Obfs *struct {
-		Type     string `json:"type"`
-		Password string `json:"password"`
+		Type          string `json:"type"`
+		Password      string `json:"password"`
+		MinPacketSize int    `json:"min_packet_size"`
+		MaxPacketSize int    `json:"max_packet_size"`
 	} `json:"obfs"`
+	HopIntervalMax      string          `json:"hop_interval_max"`
+	BBRProfile          string          `json:"bbr_profile"`
 	UpMbps              int             `json:"up_mbps"`
 	DownMbps            int             `json:"down_mbps"`
 	ServerPorts         stringList      `json:"server_ports"`
@@ -220,7 +225,7 @@ func sbToLink(o sbOutbound) (string, error) {
 		adv.GRPCPingTimeout = normalizeDuration(o.Transport.PingTimeout)
 		adv.GRPCPermitWithoutStream = o.Transport.PermitWithoutStream
 		if len(o.Transport.Host) > 0 {
-			q.Set("host", o.Transport.Host[0])
+			q.Set("host", strings.Join([]string(o.Transport.Host), ","))
 		}
 		for k, v := range o.Transport.Headers {
 			if strings.EqualFold(k, "host") {
@@ -251,7 +256,7 @@ func sbToLink(o sbOutbound) (string, error) {
 		if len(o.TLS.ALPN) > 0 {
 			q.Set("alpn", strings.Join(o.TLS.ALPN, ","))
 		}
-		if o.TLS.UTLS != nil && o.TLS.UTLS.Fingerprint != "" {
+		if o.TLS.UTLS != nil && o.TLS.UTLS.Fingerprint != "" && (o.TLS.UTLS.Enabled == nil || *o.TLS.UTLS.Enabled) {
 			q.Set("fp", o.TLS.UTLS.Fingerprint)
 		}
 		if o.TLS.Insecure {
@@ -298,6 +303,12 @@ func sbToLink(o sbOutbound) (string, error) {
 	}
 	adv.ServerPorts = []string(o.ServerPorts)
 	adv.HopInterval = normalizeDuration(o.HopInterval)
+	adv.HopIntervalMax = normalizeDuration(o.HopIntervalMax)
+	adv.BBRProfile = normalizeBBRProfile(o.BBRProfile)
+	if o.Obfs != nil {
+		adv.ObfsMinPacketSize = o.Obfs.MinPacketSize
+		adv.ObfsMaxPacketSize = o.Obfs.MaxPacketSize
+	}
 	adv.Network = []string(o.Network)
 	adv.DisableMTUDiscovery = o.DisableMTUDiscovery
 	if o.UDPOverTCP != nil && o.UDPOverTCP.Enabled {
@@ -351,7 +362,7 @@ func sbToLink(o sbOutbound) (string, error) {
 		return "hysteria2://" + url.PathEscape(o.Password) + "@" + host + "?" + q.Encode() + "#" + url.PathEscape(name), nil
 	case "socks", "http":
 		user := ""
-		if o.Username != "" {
+		if o.Username != "" || o.Password != "" {
 			user = url.PathEscape(o.Username)
 			if o.Password != "" {
 				user += ":" + url.PathEscape(o.Password)
@@ -627,7 +638,7 @@ func clashToLink(m map[string]string) (string, error) {
 	// Transport headers from whichever opts block carries them.
 	headers := map[string]string{}
 	for k, v := range m {
-		for _, prefix := range []string{"ws-opts.headers.", "http-opts.headers.", "httpupgrade-opts.headers.", "h2-opts.headers."} {
+		for _, prefix := range []string{"ws-opts.headers.", "http-opts.headers.", "httpupgrade-opts.headers.", "h2-opts.headers.", "headers."} {
 			if strings.HasPrefix(k, prefix) {
 				headers[strings.TrimPrefix(k, prefix)] = v
 			}
@@ -755,10 +766,15 @@ func clashToLink(m map[string]string) (string, error) {
 			q.Set("encryption", v)
 		}
 		return "vless://" + m["uuid"] + "@" + host + "?" + q.Encode() + "#" + esc, nil
-	case "trojan":
-		return "trojan://" + url.PathEscape(m["password"]) + "@" + host + "?" + q.Encode() + "#" + esc, nil
-	case "anytls":
-		return "anytls://" + url.PathEscape(m["password"]) + "@" + host + "?" + q.Encode() + "#" + esc, nil
+	case "trojan", "anytls":
+		if v := get("reality-opts.public-key", "public-key"); v != "" {
+			q.Set("security", "reality")
+			q.Set("pbk", v)
+			if sid := get("reality-opts.short-id", "short-id"); sid != "" {
+				q.Set("sid", sid)
+			}
+		}
+		return proto + "://" + url.PathEscape(m["password"]) + "@" + host + "?" + q.Encode() + "#" + esc, nil
 	case "hysteria2", "hy2":
 		if v := get("obfs"); v != "" {
 			q.Set("obfs", v)
@@ -777,10 +793,22 @@ func clashToLink(m map[string]string) (string, error) {
 		if v := get("hop-interval", "hop_interval"); v != "" {
 			q.Set("hop_interval", v)
 		}
+		if v := get("hop-interval-max", "hop_interval_max"); v != "" {
+			q.Set("hop_interval_max", v)
+		}
+		if v := get("obfs-min-packet-size"); v != "" {
+			q.Set("obfs-min-packet-size", v)
+		}
+		if v := get("obfs-max-packet-size"); v != "" {
+			q.Set("obfs-max-packet-size", v)
+		}
+		if v := get("bbr-profile", "bbr_profile"); v != "" {
+			q.Set("bbr_profile", v)
+		}
 		return "hysteria2://" + url.PathEscape(m["password"]) + "@" + host + "?" + q.Encode() + "#" + esc, nil
 	case "socks5", "socks", "http":
 		user := ""
-		if m["username"] != "" {
+		if m["username"] != "" || m["password"] != "" {
 			user = url.PathEscape(m["username"])
 			if m["password"] != "" {
 				user += ":" + url.PathEscape(m["password"])
@@ -792,6 +820,9 @@ func clashToLink(m map[string]string) (string, error) {
 			scheme = "socks"
 			if truthy(get("udp")) {
 				q.Set("network", "tcp,udp")
+			}
+			if truthy(get("udp-over-tcp", "udp_over_tcp")) {
+				q.Set("udp_over_tcp", "1")
 			}
 		}
 		if proto == "http" && truthy(get("tls")) {

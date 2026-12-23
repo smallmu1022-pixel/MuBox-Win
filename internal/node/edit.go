@@ -226,7 +226,8 @@ func (n *Node) Fields() EditFields {
 }
 
 var validTransports = map[string]bool{
-	"tcp": true, "ws": true, "grpc": true, "http": true, "httpupgrade": true,
+	"tcp": true, "ws": true, "grpc": true, "http": true, "h2": true,
+	"httpupgrade": true, "quic": true,
 }
 
 var validFingerprints = map[string]bool{
@@ -264,7 +265,7 @@ func (n *Node) ValidateEdit(f EditFields) error {
 			return fmt.Errorf("Flow 无效: %s（仅空或 xtls-rprx-vision）", f.Flow)
 		}
 		switch f.PacketEncoding {
-		case "", "xudp", "packet":
+		case "", "xudp", "packet", "packetaddr":
 		default:
 			return fmt.Errorf("包编码无效: %s（仅空、xudp 或 packet）", f.PacketEncoding)
 		}
@@ -384,6 +385,23 @@ func (n *Node) ApplyEdit(f EditFields) error {
 		}
 	}
 	security := strings.ToLower(strings.TrimSpace(f.Security))
+	if (n.Protocol == "trojan" || n.Protocol == "anytls") && n.Security == "reality" && security != "reality" {
+		// Editor form cannot express Reality for these protocols;
+		// preserving beats silently downgrading to plain TLS.
+		security = "reality"
+		if f.PublicKey == "" {
+			f.PublicKey = n.PublicKey
+		}
+		if f.ShortID == "" {
+			f.ShortID = n.ShortID
+		}
+		if f.SNI == "" {
+			f.SNI = n.SNI
+		}
+		if f.FP == "" {
+			f.FP = n.FP
+		}
+	}
 	switch n.Protocol {
 	case "vless":
 		set("flow", f.Flow)
@@ -398,7 +416,11 @@ func (n *Node) ApplyEdit(f EditFields) error {
 		}
 		q.Del("security")
 	case "trojan", "anytls", "hysteria2":
-		q.Del("security") // TLS is implicit for these protocols
+		if security == "reality" {
+			q.Set("security", "reality")
+		} else {
+			q.Del("security") // TLS is implicit for these protocols
+		}
 	case "socks":
 		q.Del("security")
 	}
@@ -463,8 +485,21 @@ func (n *Node) ApplyEdit(f EditFields) error {
 	// the whole set canonically; an all-zero form is an old editor
 	// that never saw them, so the stored params stay untouched
 	// instead of being wiped by the rebuild.
-	if n.Protocol != "socks" && f.advancedTouched() {
-		f.advancedNode().encodeAdvancedParams(q)
+	if f.advancedTouched() {
+		adv := f.advancedNode()
+		// Fields the editor form does not carry must survive the
+		// canonical rewrite, not be wiped by alias deletion
+		// (HY2 port hopping was lost this way).
+		adv.ServerPorts = n.ServerPorts
+		adv.HopInterval = n.HopInterval
+		adv.HopIntervalMax = n.HopIntervalMax
+		adv.ObfsMinPacketSize = n.ObfsMinPacketSize
+		adv.ObfsMaxPacketSize = n.ObfsMaxPacketSize
+		adv.BBRProfile = n.BBRProfile
+		adv.DisableMTUDiscovery = n.DisableMTUDiscovery
+		adv.Network = n.Network
+		adv.UDPOverTCP = n.UDPOverTCP
+		adv.encodeAdvancedParams(q)
 	}
 	u.RawQuery = q.Encode()
 	parsed, err := ParseLink(u.String())

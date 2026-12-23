@@ -451,6 +451,14 @@ func (n *Node) encodeAdvancedParams(q url.Values) {
 	}
 	set("server_ports", strings.Join(n.ServerPorts, ","))
 	set("hop_interval", n.HopInterval)
+	set("hop_interval_max", n.HopIntervalMax)
+	if n.ObfsMinPacketSize > 0 {
+		q.Set("obfs-min-packet-size", strconv.Itoa(n.ObfsMinPacketSize))
+	}
+	if n.ObfsMaxPacketSize > 0 {
+		q.Set("obfs-max-packet-size", strconv.Itoa(n.ObfsMaxPacketSize))
+	}
+	set("bbr_profile", n.BBRProfile)
 	if n.DisableMTUDiscovery {
 		q.Set("disable_mtu_discovery", "1")
 	}
@@ -492,6 +500,9 @@ var advancedParamAliases = []string{
 	"headers", "extra_headers", "method", "http_method",
 	"mport", "server_ports", "serverPorts", "hop_interval", "hop-interval", "hopInterval",
 	"disable_mtu_discovery", "disable-mtu-discovery", "network",
+	"hop_interval_max", "hop-interval-max", "hopIntervalMax",
+	"obfs-min-packet-size", "obfs_min_packet_size",
+	"obfs-max-packet-size", "obfs_max_packet_size", "bbr_profile", "bbr-profile",
 	"uot", "udp_over_tcp", "udp-over-tcp",
 	"ed", "eh", "early-data", "maxEarlyData", "max_early_data", "max-early-data",
 	"earlyDataHeaderName", "early_data_header_name", "early-data-header-name",

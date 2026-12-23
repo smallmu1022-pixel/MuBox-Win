@@ -64,6 +64,10 @@ type Node struct {
 	// not listen on at all — HY2 timeout while Android works.
 	ServerPorts         []string
 	HopInterval         string
+	HopIntervalMax      string
+	ObfsMinPacketSize   int
+	ObfsMaxPacketSize   int
+	BBRProfile          string
 	DisableMTUDiscovery bool
 	// Network restricts the outbound network list (hysteria2/socks).
 	Network []string
@@ -323,8 +327,10 @@ func ParseLink(raw string) (*Node, error) {
 		n.Encryption = strings.TrimSpace(q.Get("encryption"))
 	case "trojan", "hysteria2", "anytls":
 		n.Password = user
-		if pass != "" {
+		if pass != "" && user != "" {
 			n.Password = user + ":" + pass
+		} else if pass != "" {
+			n.Password = pass
 		}
 		if n.Password == "" {
 			// Some panels carry the credential in ?auth= instead
@@ -349,14 +355,28 @@ func ParseLink(raw string) (*Node, error) {
 	if s := strings.ToLower(q.Get("security")); s != "" {
 		n.Security = s
 	}
-	n.SNI = firstNonEmpty(q.Get("sni"), q.Get("peer"))
+	n.SNI = firstNonEmpty(q.Get("sni"), q.Get("peer"), q.Get("servername"), q.Get("server_name"), q.Get("serverName"))
 	n.FP = q.Get("fp")
 	if a := q.Get("alpn"); a != "" {
-		n.ALPN = strings.Split(a, ",")
+		n.ALPN = splitList(a)
 	}
 	n.Insecure = truthy(q.Get("allowInsecure")) || truthy(q.Get("insecure")) ||
 		truthy(q.Get("allow_insecure")) || truthy(q.Get("skip-cert-verify")) ||
 		truthy(q.Get("skip_cert_verify"))
+	if n.Security == "xtls" {
+		n.Security = "tls" // Xray-era spelling; sing-box has no xtls security
+	}
+	switch n.Security {
+	case "none", "tls", "reality":
+	default:
+		return nil, fmt.Errorf("不支持的 security: %s（节点 %s）", n.Security, n.Name)
+	}
+	if n.Protocol == "socks" && n.Security != "none" {
+		return nil, fmt.Errorf("Win 版 SOCKS 不支持 %s 加密层（节点 %s），不会静默明文连接", n.Security, n.Name)
+	}
+	if n.Protocol == "hysteria2" && n.Security == "reality" {
+		return nil, fmt.Errorf("Hysteria2 不支持 Reality（节点 %s）", n.Name)
+	}
 	n.PublicKey = q.Get("pbk")
 	n.ShortID = q.Get("sid")
 	if n.Security == "reality" && n.PublicKey == "" {
@@ -378,17 +398,32 @@ func ParseLink(raw string) (*Node, error) {
 		strings.Contains(strings.ToLower(q.Get("extra")), "xhttpsettings") {
 		return nil, fmt.Errorf("Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
 	}
+	switch n.Transport {
+	case "tcp", "ws", "grpc", "http", "h2", "httpupgrade", "quic":
+	default:
+		return nil, fmt.Errorf("Win 版不支持 %s 传输（节点 %s），不会静默降级 TCP", n.Transport, n.Name)
+	}
+	if n.Transport != "tcp" && n.Protocol != "vless" && n.Protocol != "trojan" {
+		return nil, fmt.Errorf("%s 节点不支持 %s 传输（节点 %s），不会静默忽略", strings.ToUpper(n.Protocol), n.Transport, n.Name)
+	}
 	n.Host = q.Get("host")
 	n.Path = firstNonEmpty(q.Get("path"), q.Get("proxy_path"))
 	n.ServiceName = firstNonEmpty(q.Get("serviceName"), q.Get("servicename"), q.Get("sn"))
+	if n.Transport == "grpc" && n.ServiceName == "" && n.Path != "" {
+		n.ServiceName = strings.TrimPrefix(n.Path, "/")
+	}
 	n.parseAdvanced(q)
 	n.splitEarlyDataPath()
 	if n.Protocol == "hysteria2" {
 		n.Security = "tls"
 		n.Obfs = q.Get("obfs")
 		n.ObfsPassword = firstNonEmpty(q.Get("obfs-password"), q.Get("obfs_password"))
-		n.UpMbps = atoiLoose(firstNonEmpty(q.Get("upmbps"), q.Get("up_mbps"), q.Get("up")))
-		n.DownMbps = atoiLoose(firstNonEmpty(q.Get("downmbps"), q.Get("down_mbps"), q.Get("down")))
+		n.UpMbps = leadingInt(firstNonEmpty(q.Get("upmbps"), q.Get("up_mbps"), q.Get("up")))
+		n.DownMbps = leadingInt(firstNonEmpty(q.Get("downmbps"), q.Get("down_mbps"), q.Get("down")))
+		n.HopIntervalMax = normalizeDuration(firstNonEmpty(q.Get("hop_interval_max"), q.Get("hop-interval-max"), q.Get("hopIntervalMax")))
+		n.ObfsMinPacketSize = atoiLoose(firstNonEmpty(q.Get("obfs-min-packet-size"), q.Get("obfs_min_packet_size")))
+		n.ObfsMaxPacketSize = atoiLoose(firstNonEmpty(q.Get("obfs-max-packet-size"), q.Get("obfs_max_packet_size")))
+		n.BBRProfile = normalizeBBRProfile(firstNonEmpty(q.Get("bbr_profile"), q.Get("bbr-profile")))
 		n.ServerPorts = splitList(firstNonEmpty(q.Get("mport"), q.Get("server_ports"), q.Get("serverPorts")))
 		n.HopInterval = normalizeDuration(firstNonEmpty(q.Get("hop_interval"), q.Get("hop-interval"), q.Get("hopInterval")))
 		n.DisableMTUDiscovery = truthy(q.Get("disable_mtu_discovery")) || truthy(q.Get("disable-mtu-discovery"))
@@ -400,7 +435,7 @@ func ParseLink(raw string) (*Node, error) {
 	}
 	if n.Protocol == "socks" {
 		if v := strings.TrimSpace(q.Get("version")); v != "" {
-			n.SocksVersion = v
+			n.SocksVersion = v // invalid values normalize to 5 in Outbound
 		}
 		n.UDPOverTCP = truthy(q.Get("uot")) || truthy(q.Get("udp_over_tcp")) || truthy(q.Get("udp-over-tcp"))
 	}
@@ -419,10 +454,12 @@ func ParseLink(raw string) (*Node, error) {
 			}
 		}
 	}
-	if n.Protocol == "anytls" || n.Protocol == "trojan" {
+	if (n.Protocol == "anytls" || n.Protocol == "trojan") && n.Security != "reality" {
 		n.Security = "tls"
 	}
-	if n.Protocol == "vless" && n.FP == "" && (n.Security == "tls" || n.Security == "reality") {
+	if n.FP == "" && (n.Security == "reality" || (n.Protocol == "vless" && n.Security == "tls")) {
+		// Reality requires uTLS in the kernel; no fp = whole
+		// config rejected, not just this node.
 		n.FP = "chrome"
 	}
 	return n, nil
@@ -556,7 +593,10 @@ func normalizeFlow(flow string) string {
 	if strings.Contains(strings.ToLower(flow), "xtls-rprx-vision") {
 		return "xtls-rprx-vision"
 	}
-	return flow
+	// sing-box accepts only xtls-rprx-vision; Xray-only flows
+	// (xtls-rprx-direct etc.) passed through reject the whole
+	// kernel config. Dropping flow still connects without splice.
+	return ""
 }
 
 // HasVLESSEncryption reports whether this node requires VLESS
@@ -627,6 +667,14 @@ func normalizeVLESSEncryption(raw string) (string, bool) {
 	return strings.Join(parts, "."), true
 }
 
+func normalizeBBRProfile(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "conservative", "standard", "aggressive":
+		return strings.ToLower(strings.TrimSpace(v))
+	}
+	return ""
+}
+
 // Outbound renders the sing-box outbound object for this node.
 func (n *Node) Outbound(tag string) map[string]any {
 	out := map[string]any{
@@ -678,7 +726,20 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["down_mbps"] = n.DownMbps
 		}
 		if n.Obfs != "" {
-			out["obfs"] = map[string]any{"type": n.Obfs, "password": n.ObfsPassword}
+			obfs := map[string]any{"type": n.Obfs, "password": n.ObfsPassword}
+			if n.ObfsMinPacketSize > 0 {
+				obfs["min_packet_size"] = n.ObfsMinPacketSize
+			}
+			if n.ObfsMaxPacketSize > 0 {
+				obfs["max_packet_size"] = n.ObfsMaxPacketSize
+			}
+			out["obfs"] = obfs
+		}
+		if n.HopIntervalMax != "" {
+			out["hop_interval_max"] = n.HopIntervalMax
+		}
+		if n.BBRProfile != "" {
+			out["bbr_profile"] = n.BBRProfile
 		}
 		if len(n.ServerPorts) > 0 {
 			out["server_ports"] = n.ServerPorts
@@ -728,7 +789,7 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["udp_over_tcp"] = map[string]any{"enabled": true}
 		}
 	case "http":
-		if n.Username != "" {
+		if n.Username != "" || n.Password != "" {
 			out["username"] = n.Username
 			if n.Password != "" {
 				out["password"] = n.Password
@@ -959,7 +1020,7 @@ func (n *Node) transportOptions() map[string]any {
 	case "http", "h2":
 		tr := map[string]any{"type": "http"}
 		if n.Host != "" {
-			tr["host"] = []string{n.Host}
+			tr["host"] = splitList(n.Host)
 		}
 		if n.Path != "" {
 			tr["path"] = normPath(n.Path)
