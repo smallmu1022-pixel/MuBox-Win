@@ -91,6 +91,7 @@ type App struct {
 	fronts           *frontcache.Cache
 	stopPoll         chan struct{}
 	quitting         bool
+	exitOnce         sync.Once      // real-exit watchdog, armed once
 	pendingImp       *pendingImport // fetched import awaiting save confirmation
 	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
 }
@@ -143,6 +144,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	}
 	a.mu.Unlock()
 	if quitting {
+		a.armExitWatchdog()
 		return false // allow close: real exit path
 	}
 	runtime.WindowHide(ctx)
@@ -173,14 +175,40 @@ func (a *App) HideToTray() {
 		return
 	}
 	if quitting || !closeToTray {
-		a.mu.Lock()
-		a.quitting = true
-		a.mu.Unlock()
-		runtime.Quit(a.ctx)
+		a.quitApp()
 		return
 	}
 	runtime.WindowHide(a.ctx)
 	trimMemoryAsync()
+}
+
+// quitApp is the one real-exit path (tray 退出, or window X with
+// close-to-tray off): stop the core so TUN/routes/system proxy
+// are restored, then quit. The watchdog is armed FIRST: if core
+// Close or Wails shutdown hangs, the process still truly exits
+// within 3s instead of lingering in Task Manager after the
+// window is gone (Liu: APP关闭进程没真关闭， 2026-12-23).
+func (a *App) quitApp() {
+	a.mu.Lock()
+	a.quitting = true
+	ctx := a.ctx
+	a.mu.Unlock()
+	a.armExitWatchdog()
+	a.Disconnect()
+	if ctx != nil {
+		runtime.Quit(ctx)
+	} else {
+		os.Exit(0)
+	}
+}
+
+func (a *App) armExitWatchdog() {
+	a.exitOnce.Do(func() {
+		go func() {
+			time.Sleep(3 * time.Second)
+			os.Exit(0)
+		}()
+	})
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -1161,15 +1189,7 @@ func (a *App) runTray() {
 					a.Reconnect() // tray node switch truly changes exit
 				}
 			case id == trayQuit:
-				// Real exit: stop the core first so TUN/routes are
-				// restored, then allow the window to close.
-				a.mu.Lock()
-				a.quitting = true
-				a.mu.Unlock()
-				a.Disconnect()
-				if a.ctx != nil {
-					runtime.Quit(a.ctx)
-				}
+				a.quitApp()
 			}
 		},
 		OnDoubleClick: func() {
