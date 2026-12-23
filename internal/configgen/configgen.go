@@ -158,8 +158,8 @@ type Options struct {
 	// proxy). BackupDNS must then be a valid https DoH URL.
 	BackupDNSEnabled bool
 	BackupDNS        string
-	// DNSStrategy: prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only;
-	// empty = prefer_ipv4. Applies to dns.strategy and the route
+	// DNSStrategy: ipv4_only|ipv6_only (优先 IPv4/IPv6 已删除);
+	// empty = ipv4_only. Applies to dns.strategy and the route
 	// default_domain_resolver alike.
 	DNSStrategy string
 	// DelayTestURL is the front urltest probe URL; empty = gstatic
@@ -224,12 +224,12 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	}
 	strategy := strings.ToLower(strings.TrimSpace(opts.DNSStrategy))
 	if strategy == "" {
-		strategy = "prefer_ipv4"
+		strategy = "ipv4_only"
 	}
 	switch strategy {
-	case "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only":
+	case "ipv4_only", "ipv6_only":
 	default:
-		return nil, fmt.Errorf("DNS 策略无效: %s（应为 prefer_ipv4/prefer_ipv6/ipv4_only/ipv6_only）", opts.DNSStrategy)
+		return nil, fmt.Errorf("DNS 策略无效: %s（应为 ipv4_only/ipv6_only）", opts.DNSStrategy)
 	}
 	// Backup / effective remote DNS are validated strictly: a typo
 	// must surface here, not as a silently substituted resolver.
@@ -565,9 +565,8 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"auto_detect_interface": true,
 		// The resolver follows the same strategy as dns.strategy:
 		// pinning it to ipv4_only would silently contradict an
-		// ipv6_only/prefer_ipv6 setting for node-server domains
-		// (and break v6-only node servers), while prefer_ipv4
-		// still tries IPv4 first exactly as before.
+		// ipv6_only setting for node-server domains (and break
+		// v6-only node servers).
 		"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": strategy},
 	}
 	if len(ruleSetDefs) > 0 {
@@ -731,7 +730,7 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 			{"type": "https", "tag": "dns-bootstrap", "server": "223.5.5.5", "path": "/dns-query"},
 			{"type": "https", "tag": "direct-dns", "server": "223.5.5.5", "path": "/dns-query"},
 		},
-		"final": "direct-dns", "strategy": "prefer_ipv4",
+		"final": "direct-dns", "strategy": "ipv4_only",
 		"disable_cache": false, "timeout": "10s",
 	}
 
@@ -751,7 +750,7 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 			},
 			"final":                   "direct",
 			"auto_detect_interface":   true,
-			"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": "prefer_ipv4"},
+			"default_domain_resolver": map[string]any{"server": "dns-bootstrap", "strategy": "ipv4_only"},
 		},
 		"experimental": map[string]any{
 			"cache_file": map[string]any{"enabled": false, "store_fakeip": false},

@@ -34,8 +34,6 @@ const (
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
 	DNSStrategyAuto         = "auto"
-	DNSStrategyPreferIPv4   = "prefer_ipv4"
-	DNSStrategyPreferIPv6   = "prefer_ipv6"
 	DNSStrategyIPv4Only     = "ipv4_only"
 	DNSStrategyIPv6Only     = "ipv6_only"
 )
@@ -99,7 +97,7 @@ type Settings struct {
 	SubUpdateTimeoutSec int    `json:"subUpdateTimeoutSec"`
 	BackupDNSEnabled    bool   `json:"backupDnsEnabled"` // Android default on
 	BackupDNS           string `json:"backupDns"`
-	DNSStrategy         string `json:"dnsStrategy"` // auto|prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
+	DNSStrategy         string `json:"dnsStrategy"` // auto|ipv4_only|ipv6_only
 	DelayTestURL        string `json:"delayTestUrl"`
 	// Alignment round (Android parity).
 	TakeoverMode   string       `json:"takeoverMode"` // tun|proxy|system
@@ -255,7 +253,7 @@ func (s *Settings) Normalize() {
 	}
 	s.DNSStrategy = strings.ToLower(strings.TrimSpace(s.DNSStrategy))
 	switch s.DNSStrategy {
-	case DNSStrategyAuto, DNSStrategyPreferIPv4, DNSStrategyPreferIPv6, DNSStrategyIPv4Only, DNSStrategyIPv6Only:
+	case DNSStrategyAuto, DNSStrategyIPv4Only, DNSStrategyIPv6Only:
 	default:
 		s.DNSStrategy = DefaultDNSStrategy
 	}

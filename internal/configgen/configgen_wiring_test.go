@@ -249,7 +249,7 @@ func TestEffectiveRemoteDNS(t *testing.T) {
 
 func TestDNSStrategy(t *testing.T) {
 	exit := testNode(t)
-	for _, strategy := range []string{"prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"} {
+	for _, strategy := range []string{"ipv4_only", "ipv6_only"} {
 		raw, err := Generate(exit, Options{TUNEnabled: true, DNSStrategy: strategy})
 		if err != nil {
 			t.Fatal(err)
@@ -263,16 +263,16 @@ func TestDNSStrategy(t *testing.T) {
 			t.Fatalf("resolver must follow strategy %s: %v", strategy, resolver)
 		}
 	}
-	// Empty = prefer_ipv4 in both places (no silent ipv4_only pin).
+	// Empty = ipv4_only in both places (default 仅 IPv4).
 	raw, err := Generate(exit, Options{TUNEnabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := decode(t, raw)
 	resolver := cfg["route"].(map[string]any)["default_domain_resolver"].(map[string]any)
-	if cfg["dns"].(map[string]any)["strategy"] != "prefer_ipv4" ||
-		resolver["strategy"] != "prefer_ipv4" {
-		t.Fatalf("default strategy must be prefer_ipv4 everywhere: %v %v",
+	if cfg["dns"].(map[string]any)["strategy"] != "ipv4_only" ||
+		resolver["strategy"] != "ipv4_only" {
+		t.Fatalf("default strategy must be ipv4_only everywhere: %v %v",
 			cfg["dns"], resolver)
 	}
 	if _, err := Generate(exit, Options{TUNEnabled: true, DNSStrategy: "ipv5"}); err == nil ||
@@ -282,7 +282,7 @@ func TestDNSStrategy(t *testing.T) {
 	// ipv4_only (what "auto" resolves to) must carry an explicit
 	// first-position AAAA interception rule — empty NOERROR, ahead
 	// of the smart geosite-cn direct rule — so no AAAA answer can
-	// reach Windows. prefer_ipv4 must not intercept.
+	// reach Windows. Deleted prefer_* strategies must error.
 	raw, err = Generate(exit, Options{
 		TUNEnabled: true, Smart: true, DNSStrategy: "ipv4_only",
 		RuleSets: DefaultRuleSets(nil),
@@ -299,12 +299,10 @@ func TestDNSStrategy(t *testing.T) {
 	if len(qt) != 1 || qt[0] != "AAAA" || first["action"] != "predefined" || first["rcode"] != "NOERROR" {
 		t.Fatalf("first DNS rule must intercept AAAA with empty NOERROR, got %v", first)
 	}
-	raw, err = Generate(exit, Options{TUNEnabled: true, DNSStrategy: "prefer_ipv4"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), `"AAAA"`) {
-		t.Fatalf("prefer_ipv4 must not intercept AAAA: %s", raw)
+	for _, gone := range []string{"prefer_ipv4", "prefer_ipv6"} {
+		if _, err := Generate(exit, Options{TUNEnabled: true, DNSStrategy: gone}); err == nil {
+			t.Fatalf("deleted strategy %s must error", gone)
+		}
 	}
 	// ipv6_only mirrors the interception for A queries.
 	raw, err = Generate(exit, Options{TUNEnabled: true, DNSStrategy: "ipv6_only"})

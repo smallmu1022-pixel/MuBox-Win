@@ -9,7 +9,7 @@ import "net"
 // hung with no error while IPv4 DNS/Telegram flowed (Liu log
 // 2026-12-23 13:44, Edge to [2620:1ec:33::11]:443 repeated).
 // Android's VPN has no IPv6 address, so it never hit this.
-// Manual strategies (incl. prefer_ipv4/prefer_ipv6) pass through.
+// Manual strategies (ipv4_only/ipv6_only) pass through.
 // The previous auto=prefer_ipv6 on any machine with a global
 // IPv6 address sent airport front domains to IPv6 addresses
 // that reset the connection (Liu log 2026-12-23: front TCP to

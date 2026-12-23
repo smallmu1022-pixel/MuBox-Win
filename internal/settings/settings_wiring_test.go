@@ -93,9 +93,9 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 		t.Fatalf("invalid values must normalise: %+v", bad)
 	}
 
-	neg := Settings{SubUpdateTimeoutSec: -5, DNSStrategy: " Prefer_IPv6 "}
+	neg := Settings{SubUpdateTimeoutSec: -5, DNSStrategy: " IPv6_Only "}
 	neg.Normalize()
-	if neg.SubUpdateTimeoutSec != 30 || neg.DNSStrategy != "prefer_ipv6" {
+	if neg.SubUpdateTimeoutSec != 30 || neg.DNSStrategy != "ipv6_only" {
 		t.Fatalf("negative timeout / strategy case wrong: %+v", neg)
 	}
 
