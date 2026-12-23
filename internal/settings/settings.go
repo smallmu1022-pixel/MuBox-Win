@@ -534,7 +534,6 @@ func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.No
 		names = s.FrontNamesFor(exit.Name)
 	}
 	var fronts []*node.Node
-	skippedEncryption := 0
 	for _, name := range names {
 		n, err := FindNode(nodes, name)
 		if err != nil {
@@ -543,17 +542,7 @@ func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.No
 		if exit != nil && n == exit {
 			return nil, fmt.Errorf("链式前置不能与出口是同一节点: %s", name)
 		}
-		// Win kernel cannot dial VLESS Encryption fronts; one such
-		// front must not kill the whole config/chain. Skip it and
-		// chain through the remaining checked fronts.
-		if n.HasVLESSEncryption() {
-			skippedEncryption++
-			continue
-		}
 		fronts = append(fronts, n)
-	}
-	if len(names) > 0 && len(fronts) == 0 && skippedEncryption > 0 {
-		return nil, fmt.Errorf("勾选的前置均为 VLESS Encryption 节点，Win 内核暂不支持，请改勾 Hysteria2 或无加密的 VLESS/Trojan 前置（不会静默直连）")
 	}
 	return fronts, nil
 }

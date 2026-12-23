@@ -34,15 +34,10 @@ type Node struct {
 	Flow           string // vless
 	PacketEncoding string // vless: ""|xudp|packet
 	// Encryption is VLESS Encryption (mlkem768x25519plus...);
-	// "" or "none" means off. It is parsed and stored so node
-	// data round-trips, but the Win kernel (upstream sing-box
-	// 1.15.0-beta.4) has no such outbound field — Android's
-	// kernel carries a private patch for it. Emitting it makes
-	// the kernel reject the WHOLE config (unknown field
-	// "encryption"), killing every node incl. SOCKS chains
-	// whose fronts are encryption VLESS nodes (Liu device
-	// report 2026-12-23). Outbound therefore never emits it,
-	// and callers must gate encryption nodes explicitly.
+	// "" or "none" means off. The Win kernel carries the
+	// client half ported into slim/kernel-slim.patch
+	// (protocol/vless/encryption, GPL-3.0, via sing-box-lx /
+	// starifly), so Outbound emits it like Android.
 	Encryption string
 
 	Security string // reality|tls|none
@@ -565,7 +560,7 @@ func normalizeFlow(flow string) string {
 }
 
 // HasVLESSEncryption reports whether this node requires VLESS
-// Encryption, which the Win kernel cannot dial (see Encryption).
+// Encryption (see Encryption).
 func (n *Node) HasVLESSEncryption() bool {
 	if n == nil || n.Protocol != "vless" {
 		return false
@@ -585,10 +580,11 @@ func (n *Node) Outbound(tag string) map[string]any {
 	switch n.Protocol {
 	case "vless":
 		out["uuid"] = n.UUID
-		// Never emit "encryption": upstream sing-box rejects the
-		// whole config on the unknown field. Encryption nodes are
-		// gated by callers (explicit error / front filtering).
-		if !n.HasVLESSEncryption() && n.Flow != "" {
+		if n.HasVLESSEncryption() {
+			out["encryption"] = strings.TrimSpace(n.Encryption)
+			// Vision flow is mutually exclusive with the
+			// encryption layer (Android OutboundFixer rule).
+		} else if n.Flow != "" {
 			out["flow"] = n.Flow
 		}
 		if pe := normalizePacketEncoding(n.PacketEncoding); pe != "" {

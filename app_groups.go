@@ -914,10 +914,6 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		}
 		needsCore := delay.NeedsCoreTest(n.Protocol, n.Transport) ||
 			len(chainFronts[n.Name]) > 0
-		if needsCore && n.HasVLESSEncryption() {
-			preErr[i] = "Win 内核暂不支持 VLESS Encryption 节点"
-			continue
-		}
 		if needsCore {
 			coreIdx = append(coreIdx, i)
 		} else {

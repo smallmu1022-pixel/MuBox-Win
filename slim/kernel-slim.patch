@@ -544,3 +544,1000 @@ index 6738e41..889956c 100644
  
  	registerQUICServices(registry)
  	registerDERPService(registry)
+diff --git a/option/vless.go b/option/vless.go
+--- a/option/vless.go
++++ b/option/vless.go
+@@ -17,9 +17,14 @@
+ type VLESSOutboundOptions struct {
+ 	DialerOptions
+ 	ServerOptions
+-	UUID    string      `json:"uuid"`
+-	Flow    string      `json:"flow,omitempty"`
+-	Network NetworkList `json:"network,omitempty"`
++	UUID string `json:"uuid"`
++	Flow string `json:"flow,omitempty"`
++	// Encryption enables the VLESS post-quantum encryption layer
++	// (mlkem768x25519plus), inside VLESS beneath the transport.
++	// Empty or "none" leaves it off. MuBox: client half ported
++	// from sing-box-lx (GPL-3.0, via starifly/sing-box).
++	Encryption string      `json:"encryption,omitempty"`
++	Network    NetworkList `json:"network,omitempty"`
+ 	OutboundTLSOptionsContainer
+ 	Multiplex      *OutboundMultiplexOptions `json:"multiplex,omitempty"`
+ 	Transport      *V2RayTransportOptions    `json:"transport,omitempty"`
+diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
+--- a/protocol/vless/outbound.go
++++ b/protocol/vless/outbound.go
+@@ -12,6 +12,7 @@
+ 	C "github.com/sagernet/sing-box/constant"
+ 	"github.com/sagernet/sing-box/log"
+ 	"github.com/sagernet/sing-box/option"
++	"github.com/sagernet/sing-box/protocol/vless/encryption"
+ 	"github.com/sagernet/sing-box/transport/v2ray"
+ 	"github.com/sagernet/sing-vmess/packetaddr"
+ 	"github.com/sagernet/sing-vmess/vless"
+@@ -46,6 +47,7 @@
+ 	transport       adapter.V2RayClientTransport
+ 	packetAddr      bool
+ 	xudp            bool
++	encryption      *encryption.ClientInstance
+ }
+ 
+ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VLESSOutboundOptions) (adapter.Outbound, error) {
+@@ -96,6 +98,16 @@
+ 			return nil, E.New("unknown packet encoding: ", *options.PacketEncoding)
+ 		}
+ 	}
++	if options.Encryption != "" && options.Encryption != "none" {
++		encryptionConfig, err := parseClientEncryption(options.Encryption)
++		if err != nil {
++			return nil, E.Cause(err, "parse encryption")
++		}
++		outbound.encryption = &encryption.ClientInstance{}
++		if err := outbound.encryption.Init(encryptionConfig.keys, encryptionConfig.xorMode, encryptionConfig.seconds, encryptionConfig.padding); err != nil {
++			return nil, E.Cause(err, "initialize encryption")
++		}
++	}
+ 	outbound.client, err = vless.NewClient(options.UUID, options.Flow, logger)
+ 	if err != nil {
+ 		return nil, err
+@@ -206,6 +218,10 @@
+ 	} else {
+ 		conn, err = h.dialer.DialContext(ctx, N.NetworkTCP, h.serverAddr)
+ 	}
++	if err != nil {
++		return nil, err
++	}
++	conn, err = h.wrapEncryption(ctx, conn)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -252,6 +268,10 @@
+ 		common.Close(conn)
+ 		return nil, err
+ 	}
++	conn, err = h.wrapEncryption(ctx, conn)
++	if err != nil {
++		return nil, err
++	}
+ 	if h.xudp {
+ 		return h.client.DialEarlyXUDPPacketConn(conn, destination)
+ 	} else if h.packetAddr {
+diff --git a/protocol/vless/mubox_encryption.go b/protocol/vless/mubox_encryption.go
+new file mode 100644
+--- /dev/null
++++ b/protocol/vless/mubox_encryption.go
+@@ -0,0 +1,207 @@
++package vless
++
++// lx: parsing for the VLESS `encryption` spec string (SPEC 032). Kept in its own
++// file so the upstream-owned outbound.go carries only the two-line wiring, and a
++// future upstream implementation of this feature conflicts there rather than in
++// the parser.
++
++import (
++	"context"
++	"encoding/base64"
++	"net"
++	"strings"
++	"sync/atomic"
++	"time"
++
++	"github.com/sagernet/sing/common"
++	E "github.com/sagernet/sing/common/exceptions"
++)
++
++// wrapEncryption performs the post-quantum handshake over an already-dialed
++// conn, returning it unchanged when the layer is not configured. It sits above
++// the transport/TLS and below the vless client, which stays unaware of it.
++// A failed handshake closes the conn: the caller only propagates the error.
++//
++// lx: 050 — Handshake takes a bare net.Conn (the wire format is fixed by SPEC
++// 032 and upstream Xray, so it grows no context parameter) and internally writes
++// fragmented padding with sleeps in between. On a half-alive node those writes
++// block forever, which is how URL tests turned into goroutines that outlived the
++// box. The dial deadline is therefore applied to the conn for the duration of
++// the handshake and cleared afterwards, so the caller's context governs it.
++//
++// WRITE side only, deliberately. A read deadline would cost correctness: an XHTTP
++// read deadline is one-shot (it closes the late-bound download body, and clearing
++// it cannot reopen that), so a handshake that overran the dial deadline but still
++// succeeded would hand back a conn whose download side is already dead. SetDeadline
++// covers both directions, hence the narrower call. The read side is bounded by
++// guardHandshake instead, which closes the conn only on the failure path.
++func (h *vlessDialer) wrapEncryption(ctx context.Context, conn net.Conn) (net.Conn, error) {
++	if h.encryption == nil {
++		return conn, nil
++	}
++	if deadline, ok := ctx.Deadline(); ok {
++		if err := conn.SetWriteDeadline(deadline); err == nil {
++			defer conn.SetWriteDeadline(time.Time{})
++		}
++	}
++	finish := guardHandshake(ctx, conn)
++	encryptedConn, err := h.encryption.Handshake(conn)
++	if !finish() {
++		// The guard won the race and owns the conn: it closed it, which is what
++		// unblocked the handshake. Whatever Handshake returned rides on a dead
++		// conn, so drop it without closing — closing here would race the guard.
++		return nil, E.Cause(ctx.Err(), "encryption handshake")
++	}
++	if err != nil {
++		common.Close(conn)
++		return nil, E.Cause(err, "encryption handshake")
++	}
++	return encryptedConn, nil
++}
++
++// guardHandshake bounds the READ side of the handshake by the dial context and
++// returns a finish func reporting whether the handshake, not the guard, won.
++//
++// lx: 050 — Handshake ends in a blocking io.ReadFull for the server's reply. On a
++// node that accepts the connection and then says nothing that read never returns:
++// a bare TCP conn has no read deadline of its own, and on XHTTP the response body
++// is late-bound, so Read parks before there is even anything to time out. Nothing
++// above can intervene, because the conn has not been handed up yet — the caller is
++// still inside DialContext. That is how a URL test against a half-alive node turned
++// into a goroutine holding its outbound forever, outliving the box it belonged to.
++//
++// Closing the conn is the only lever that reaches a parked read, so the guard owns
++// the conn until the handshake returns. The claim is atomic in both directions: a
++// handshake that completes at the instant the context dies still wins and keeps its
++// conn, and a guard that fires first reports a dead conn rather than a result that
++// merely looks healthy.
++//
++// This is NOT the dial-context watchdog SPEC 077 removed. That one lived inside the
++// transport and kept listening after DialContext returned, which broke every pooled
++// consumer (the DNS pool cancels the dial context the moment dial returns, by the
++// net.Dialer contract). This guard is stopped before wrapEncryption returns, so it
++// cannot observe a cancellation that arrives after the dial — the contract of SPEC
++// 077 §2 holds unchanged.
++func guardHandshake(ctx context.Context, conn net.Conn) func() bool {
++	done := ctx.Done()
++	if done == nil {
++		return func() bool { return true }
++	}
++	var claimed atomic.Bool
++	finished := make(chan struct{})
++	go func() {
++		select {
++		case <-done:
++			if claimed.CompareAndSwap(false, true) {
++				common.Close(conn)
++			}
++		case <-finished:
++		}
++	}()
++	return func() bool {
++		won := claimed.CompareAndSwap(false, true)
++		close(finished)
++		return won
++	}
++}
++
++// encryptionPrefix is the only handshake method that exists today.
++const encryptionPrefix = "mlkem768x25519plus"
++
++// xorMode selects how the layer looks on the wire: AEAD headers shaped like
++// TLSv1.3 (native), XOR-ed by public key (xorpub), or fully random.
++const (
++	xorModeNative uint32 = 0
++	xorModeXorPub uint32 = 1
++	xorModeRandom uint32 = 2
++)
++
++// keyLenX25519 and keyLenMLKEM768 are the two accepted public-key sizes; a
++// segment decoding to anything else is a malformed key rather than padding.
++const (
++	keyLenX25519   = 32
++	keyLenMLKEM768 = 1184
++)
++
++// paddingSegmentMaxLen bounds how long a segment may be and still be read as a
++// padding block. Keys are base64 of 32 or 1184 bytes, so they are always longer;
++// padding blocks look like "100-111-1111".
++const paddingSegmentMaxLen = 20
++
++type clientEncryptionConfig struct {
++	keys    [][]byte
++	xorMode uint32
++	seconds uint32
++	padding string
++}
++
++// parseClientEncryption reads the spec string:
++//
++//	mlkem768x25519plus.<native|xorpub|random>.<0rtt|1rtt>[.<padding>…].<key>[.<key>…]
++//
++// Errors name the offending segment so a bad config fails at check/start time
++// with something actionable, rather than silently failing to connect later.
++func parseClientEncryption(raw string) (clientEncryptionConfig, error) {
++	var cfg clientEncryptionConfig
++	raw = strings.TrimSpace(raw)
++	if raw == "" {
++		return cfg, E.New("empty encryption string")
++	}
++	parts := strings.Split(raw, ".")
++	if len(parts) < 4 {
++		return cfg, E.New("invalid encryption string: expected at least method.appearance.rtt.key, got ", len(parts), " segments")
++	}
++	if parts[0] != encryptionPrefix {
++		return cfg, E.New("unsupported encryption method: ", parts[0], " (only ", encryptionPrefix, " exists)")
++	}
++	switch parts[1] {
++	case "native":
++		cfg.xorMode = xorModeNative
++	case "xorpub":
++		cfg.xorMode = xorModeXorPub
++	case "random":
++		cfg.xorMode = xorModeRandom
++	default:
++		return cfg, E.New("unknown encryption appearance: ", parts[1], " (expected native|xorpub|random)")
++	}
++	switch parts[2] {
++	case "0rtt":
++		cfg.seconds = 1
++	case "1rtt":
++		cfg.seconds = 0
++	default:
++		return cfg, E.New("unknown encryption RTT mode: ", parts[2], " (expected 0rtt|1rtt)")
++	}
++
++	// Remaining segments are padding blocks first, then keys. Once a key is seen
++	// the padding phase is over — that is how the reference implementation tells
++	// the two apart, since both are dot-separated and otherwise unlabelled.
++	paddingPhase := true
++	var paddingParts []string
++	for _, segment := range parts[3:] {
++		segment = strings.TrimSpace(segment)
++		if segment == "" {
++			return cfg, E.New("empty segment in encryption string")
++		}
++		if paddingPhase && len(segment) < paddingSegmentMaxLen {
++			paddingParts = append(paddingParts, segment)
++			continue
++		}
++		data, err := base64.RawURLEncoding.DecodeString(segment)
++		if err != nil {
++			return cfg, E.New("invalid encryption key (not base64url): ", segment)
++		}
++		if len(data) != keyLenX25519 && len(data) != keyLenMLKEM768 {
++			return cfg, E.New("invalid encryption key length: ", len(data), " (expected ", keyLenX25519, " or ", keyLenMLKEM768, ")")
++		}
++		cfg.keys = append(cfg.keys, data)
++		paddingPhase = false
++	}
++	if len(cfg.keys) == 0 {
++		return cfg, E.New("no encryption keys in encryption string")
++	}
++	if len(paddingParts) > 0 {
++		cfg.padding = strings.Join(paddingParts, ".")
++	}
++	return cfg, nil
++}
+diff --git a/protocol/vless/encryption/client.go b/protocol/vless/encryption/client.go
+new file mode 100644
+--- /dev/null
++++ b/protocol/vless/encryption/client.go
+@@ -0,0 +1,219 @@
++// Package encryption implements the VLESS `encryption` layer
++// (mlkem768x25519plus) — a post-quantum handshake that sits inside VLESS,
++// beneath the transport and independent of TLS.
++//
++// lx: ported from the sing-box fork at github.com/starifly/sing-box
++// (protocol/vless/encryption), which carries the same GPL-3.0 license and the
++// same upstream base as this tree. Client side only: this fork is
++// client-focused, so the server half (`decryption`) was deliberately not taken.
++// Local helpers that replace its common/xray/{cpuid,crypto} imports live in
++// lx_support.go. See SPECS/TASKS/032-VLESS_ENCRYPTION_MLKEM768.
++package encryption
++
++import (
++	"crypto/cipher"
++	"crypto/ecdh"
++	"crypto/mlkem"
++	"crypto/rand"
++	"io"
++	"net"
++	"sync"
++	"time"
++
++	E "github.com/sagernet/sing/common/exceptions"
++	"lukechampine.com/blake3"
++)
++
++type ClientInstance struct {
++	NfsPKeys      []any
++	NfsPKeysBytes [][]byte
++	Hash32s       [][32]byte
++	RelaysLength  int
++	XorMode       uint32
++	Seconds       uint32
++	PaddingLens   [][3]int
++	PaddingGaps   [][3]int
++
++	RWLock sync.RWMutex
++	Expire time.Time
++	PfsKey []byte
++	Ticket []byte
++}
++
++func (i *ClientInstance) Init(nfsPKeysBytes [][]byte, xorMode, seconds uint32, padding string) (err error) {
++	if i.NfsPKeys != nil {
++		return E.New("already initialized")
++	}
++	l := len(nfsPKeysBytes)
++	if l == 0 {
++		return E.New("empty nfsPKeysBytes")
++	}
++	i.NfsPKeys = make([]any, l)
++	i.NfsPKeysBytes = nfsPKeysBytes
++	i.Hash32s = make([][32]byte, l)
++	for j, k := range nfsPKeysBytes {
++		if len(k) == 32 {
++			if i.NfsPKeys[j], err = ecdh.X25519().NewPublicKey(k); err != nil {
++				return
++			}
++			i.RelaysLength += 32 + 32
++		} else {
++			if i.NfsPKeys[j], err = mlkem.NewEncapsulationKey768(k); err != nil {
++				return
++			}
++			i.RelaysLength += 1088 + 32
++		}
++		i.Hash32s[j] = blake3.Sum256(k)
++	}
++	i.RelaysLength -= 32
++	i.XorMode = xorMode
++	i.Seconds = seconds
++	return ParsePadding(padding, &i.PaddingLens, &i.PaddingGaps)
++}
++
++func (i *ClientInstance) Handshake(conn net.Conn) (*CommonConn, error) {
++	if i.NfsPKeys == nil {
++		return nil, E.New("uninitialized")
++	}
++	c := NewCommonConn(conn, hasAESGCMHardware)
++
++	ivAndRealysLength := 16 + i.RelaysLength
++	pfsKeyExchangeLength := 18 + 1184 + 32 + 16
++	paddingLength, paddingLens, paddingGaps := CreatePadding(i.PaddingLens, i.PaddingGaps)
++	clientHello := make([]byte, ivAndRealysLength+pfsKeyExchangeLength+paddingLength)
++
++	iv := clientHello[:16]
++	rand.Read(iv)
++	relays := clientHello[16:ivAndRealysLength]
++	var nfsKey []byte
++	var lastCTR cipher.Stream
++	for j, k := range i.NfsPKeys {
++		index := 32
++		if k, ok := k.(*ecdh.PublicKey); ok {
++			privateKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
++			copy(relays, privateKey.PublicKey().Bytes())
++			var err error
++			nfsKey, err = privateKey.ECDH(k)
++			if err != nil {
++				return nil, err
++			}
++		}
++		if k, ok := k.(*mlkem.EncapsulationKey768); ok {
++			var ciphertext []byte
++			nfsKey, ciphertext = k.Encapsulate()
++			copy(relays, ciphertext)
++			index = 1088
++		}
++		if i.XorMode > 0 { // this xor can (others can't) be recovered by client's config, revealing an X25519 public key / ML-KEM-768 ciphertext, that's why "native" values
++			NewCTR(i.NfsPKeysBytes[j], iv).XORKeyStream(relays, relays[:index]) // make X25519 public key / ML-KEM-768 ciphertext distinguishable from random bytes
++		}
++		if lastCTR != nil {
++			lastCTR.XORKeyStream(relays, relays[:32]) // make this relay irreplaceable
++		}
++		if j == len(i.NfsPKeys)-1 {
++			break
++		}
++		lastCTR = NewCTR(nfsKey, iv)
++		lastCTR.XORKeyStream(relays[index:], i.Hash32s[j+1][:])
++		relays = relays[index+32:]
++	}
++	nfsAEAD := NewAEAD(iv, nfsKey, c.UseAES)
++
++	if i.Seconds > 0 {
++		i.RWLock.RLock()
++		if time.Now().Before(i.Expire) {
++			c.Client = i
++			c.UnitedKey = append(i.PfsKey, nfsKey...) // different unitedKey for each connection
++			nfsAEAD.Seal(clientHello[:ivAndRealysLength], nil, EncodeLength(32), nil)
++			nfsAEAD.Seal(clientHello[:ivAndRealysLength+18], nil, i.Ticket, nil)
++			i.RWLock.RUnlock()
++			c.PreWrite = clientHello[:ivAndRealysLength+18+32]
++			c.AEAD = NewAEAD(clientHello[ivAndRealysLength+18:ivAndRealysLength+18+32], c.UnitedKey, c.UseAES)
++			if i.XorMode == 2 {
++				c.Conn = NewXorConn(conn, NewCTR(c.UnitedKey, iv), nil, len(c.PreWrite), 16)
++			}
++			return c, nil
++		}
++		i.RWLock.RUnlock()
++	}
++
++	pfsKeyExchange := clientHello[ivAndRealysLength : ivAndRealysLength+pfsKeyExchangeLength]
++	nfsAEAD.Seal(pfsKeyExchange[:0], nil, EncodeLength(pfsKeyExchangeLength-18), nil)
++	mlkem768DKey, _ := mlkem.GenerateKey768()
++	x25519SKey, _ := ecdh.X25519().GenerateKey(rand.Reader)
++	pfsPublicKey := append(mlkem768DKey.EncapsulationKey().Bytes(), x25519SKey.PublicKey().Bytes()...)
++	nfsAEAD.Seal(pfsKeyExchange[:18], nil, pfsPublicKey, nil)
++
++	padding := clientHello[ivAndRealysLength+pfsKeyExchangeLength:]
++	nfsAEAD.Seal(padding[:0], nil, EncodeLength(paddingLength-18), nil)
++	nfsAEAD.Seal(padding[:18], nil, padding[18:paddingLength-16], nil)
++
++	paddingLens[0] = ivAndRealysLength + pfsKeyExchangeLength + paddingLens[0]
++	for i, l := range paddingLens { // sends padding in a fragmented way, to create variable traffic pattern, before inner VLESS flow takes control
++		if l > 0 {
++			if _, err := conn.Write(clientHello[:l]); err != nil {
++				return nil, err
++			}
++			clientHello = clientHello[l:]
++		}
++		if len(paddingGaps) > i {
++			time.Sleep(paddingGaps[i])
++		}
++	}
++
++	encryptedPfsPublicKey := make([]byte, 1088+32+16)
++	if _, err := io.ReadFull(conn, encryptedPfsPublicKey); err != nil {
++		return nil, err
++	}
++	nfsAEAD.Open(encryptedPfsPublicKey[:0], MaxNonce, encryptedPfsPublicKey, nil)
++	mlkem768Key, err := mlkem768DKey.Decapsulate(encryptedPfsPublicKey[:1088])
++	if err != nil {
++		return nil, err
++	}
++	peerX25519PKey, err := ecdh.X25519().NewPublicKey(encryptedPfsPublicKey[1088 : 1088+32])
++	if err != nil {
++		return nil, err
++	}
++	x25519Key, err := x25519SKey.ECDH(peerX25519PKey)
++	if err != nil {
++		return nil, err
++	}
++	pfsKey := make([]byte, 32+32) // no more capacity
++	copy(pfsKey, mlkem768Key)
++	copy(pfsKey[32:], x25519Key)
++	c.UnitedKey = append(pfsKey, nfsKey...)
++	c.AEAD = NewAEAD(pfsPublicKey, c.UnitedKey, c.UseAES)
++	c.PeerAEAD = NewAEAD(encryptedPfsPublicKey[:1088+32], c.UnitedKey, c.UseAES)
++
++	encryptedTicket := make([]byte, 32)
++	if _, err := io.ReadFull(conn, encryptedTicket); err != nil {
++		return nil, err
++	}
++	if _, err := c.PeerAEAD.Open(encryptedTicket[:0], nil, encryptedTicket, nil); err != nil {
++		return nil, err
++	}
++	seconds := DecodeLength(encryptedTicket)
++
++	if i.Seconds > 0 && seconds > 0 {
++		i.RWLock.Lock()
++		i.Expire = time.Now().Add(time.Duration(seconds) * time.Second)
++		i.PfsKey = pfsKey
++		i.Ticket = encryptedTicket[:16]
++		i.RWLock.Unlock()
++	}
++
++	encryptedLength := make([]byte, 18)
++	if _, err := io.ReadFull(conn, encryptedLength); err != nil {
++		return nil, err
++	}
++	if _, err := c.PeerAEAD.Open(encryptedLength[:0], nil, encryptedLength, nil); err != nil {
++		return nil, err
++	}
++	length := DecodeLength(encryptedLength[:2])
++	c.PeerPadding = make([]byte, length) // important: allows server sends padding slowly, eliminating 1-RTT's traffic pattern
++
++	if i.XorMode == 2 {
++		c.Conn = NewXorConn(conn, NewCTR(c.UnitedKey, iv), NewCTR(c.UnitedKey, encryptedTicket[:16]), 0, length)
++	}
++	return c, nil
++}
+diff --git a/protocol/vless/encryption/common.go b/protocol/vless/encryption/common.go
+new file mode 100644
+--- /dev/null
++++ b/protocol/vless/encryption/common.go
+@@ -0,0 +1,289 @@
++// lx: ported from github.com/starifly/sing-box (GPL-3.0, same upstream base).
++// See SPECS/TASKS/032-VLESS_ENCRYPTION_MLKEM768.
++package encryption
++
++import (
++	"bytes"
++	"crypto/aes"
++	"crypto/cipher"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++
++	E "github.com/sagernet/sing/common/exceptions"
++	"golang.org/x/crypto/chacha20poly1305"
++	"lukechampine.com/blake3"
++)
++
++var OutBytesPool = sync.Pool{
++	New: func() any {
++		return make([]byte, 5+8192+16)
++	},
++}
++
++type CommonConn struct {
++	net.Conn
++	UseAES      bool
++	Client      *ClientInstance
++	UnitedKey   []byte
++	PreWrite    []byte
++	AEAD        *AEAD
++	PeerAEAD    *AEAD
++	PeerPadding []byte
++	rawInput    bytes.Buffer
++	input       bytes.Reader
++}
++
++func NewCommonConn(conn net.Conn, useAES bool) *CommonConn {
++	return &CommonConn{
++		Conn:   conn,
++		UseAES: useAES,
++	}
++}
++
++func (c *CommonConn) Write(b []byte) (int, error) {
++	if len(b) == 0 {
++		return 0, nil
++	}
++	outBytes := OutBytesPool.Get().([]byte)
++	defer OutBytesPool.Put(outBytes)
++	for n := 0; n < len(b); {
++		b := b[n:]
++		if len(b) > 8192 {
++			b = b[:8192] // for avoiding another copy() in peer's Read()
++		}
++		n += len(b)
++		headerAndData := outBytes[:5+len(b)+16]
++		EncodeHeader(headerAndData, len(b)+16)
++		max := false
++		if bytes.Equal(c.AEAD.Nonce[:], MaxNonce) {
++			max = true
++		}
++		c.AEAD.Seal(headerAndData[:5], nil, b, headerAndData[:5])
++		if max {
++			c.AEAD = NewAEAD(headerAndData, c.UnitedKey, c.UseAES)
++		}
++		if c.PreWrite != nil {
++			headerAndData = append(c.PreWrite, headerAndData...)
++			c.PreWrite = nil
++		}
++		if _, err := c.Conn.Write(headerAndData); err != nil {
++			return 0, err
++		}
++	}
++	return len(b), nil
++}
++
++func (c *CommonConn) Read(b []byte) (int, error) {
++	if len(b) == 0 {
++		return 0, nil
++	}
++	if c.PeerAEAD == nil { // client's 0-RTT
++		serverRandom := make([]byte, 16)
++		if _, err := io.ReadFull(c.Conn, serverRandom); err != nil {
++			return 0, err
++		}
++		c.PeerAEAD = NewAEAD(serverRandom, c.UnitedKey, c.UseAES)
++		if xorConn, ok := c.Conn.(*XorConn); ok {
++			xorConn.PeerCTR = NewCTR(c.UnitedKey, serverRandom)
++		}
++	}
++	if c.PeerPadding != nil { // client's 1-RTT
++		if _, err := io.ReadFull(c.Conn, c.PeerPadding); err != nil {
++			return 0, err
++		}
++		if _, err := c.PeerAEAD.Open(c.PeerPadding[:0], nil, c.PeerPadding, nil); err != nil {
++			return 0, err
++		}
++		c.PeerPadding = nil
++	}
++	if c.input.Len() > 0 {
++		return c.input.Read(b)
++	}
++	peerHeader := [5]byte{}
++	if _, err := io.ReadFull(c.Conn, peerHeader[:]); err != nil {
++		return 0, err
++	}
++	l, err := DecodeHeader(peerHeader[:]) // l: 17~17000
++	if err != nil {
++		if c.Client != nil && errors.Is(err, ErrInvalidHeader) { // client's 0-RTT
++			c.Client.RWLock.Lock()
++			if bytes.HasPrefix(c.UnitedKey, c.Client.PfsKey) {
++				c.Client.Expire = time.Now() // expired
++			}
++			c.Client.RWLock.Unlock()
++			return 0, E.New("new handshake needed")
++		}
++		return 0, err
++	}
++	c.Client = nil
++	if c.rawInput.Cap() < l {
++		c.rawInput.Grow(l) // no need to use sync.Pool, because we are always reading
++	}
++	peerData := c.rawInput.Bytes()[:l]
++	if _, err := io.ReadFull(c.Conn, peerData); err != nil {
++		return 0, err
++	}
++	dst := peerData[:l-16]
++	if len(dst) <= len(b) {
++		dst = b[:len(dst)] // avoids another copy()
++	}
++	var newAEAD *AEAD
++	if bytes.Equal(c.PeerAEAD.Nonce[:], MaxNonce) {
++		newAEAD = NewAEAD(append(peerHeader[:], peerData...), c.UnitedKey, c.UseAES)
++	}
++	_, err = c.PeerAEAD.Open(dst[:0], nil, peerData, peerHeader[:])
++	if newAEAD != nil {
++		c.PeerAEAD = newAEAD
++	}
++	if err != nil {
++		return 0, err
++	}
++	if len(dst) > len(b) {
++		c.input.Reset(dst[copy(b, dst):])
++		dst = b // for len(dst)
++	}
++	return len(dst), nil
++}
++
++// Upstream returns the underlying connection, allowing Vision to unwrap and access the TLS connection
++func (c *CommonConn) Upstream() any {
++	return c.Conn
++}
++
++type AEAD struct {
++	cipher.AEAD
++	Nonce [12]byte
++}
++
++func NewAEAD(ctx, key []byte, useAES bool) *AEAD {
++	k := make([]byte, 32)
++	blake3.DeriveKey(k, string(ctx), key)
++	var aead cipher.AEAD
++	if useAES {
++		block, _ := aes.NewCipher(k)
++		aead, _ = cipher.NewGCM(block)
++	} else {
++		aead, _ = chacha20poly1305.New(k)
++	}
++	return &AEAD{AEAD: aead}
++}
++
++func (a *AEAD) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
++	if nonce == nil {
++		nonce = IncreaseNonce(a.Nonce[:])
++	}
++	return a.AEAD.Seal(dst, nonce, plaintext, additionalData)
++}
++
++func (a *AEAD) Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error) {
++	if nonce == nil {
++		nonce = IncreaseNonce(a.Nonce[:])
++	}
++	return a.AEAD.Open(dst, nonce, ciphertext, additionalData)
++}
++
++func IncreaseNonce(nonce []byte) []byte {
++	for i := range 12 {
++		nonce[11-i]++
++		if nonce[11-i] != 0 {
++			break
++		}
++	}
++	return nonce
++}
++
++var MaxNonce = bytes.Repeat([]byte{255}, 12)
++
++func EncodeLength(l int) []byte {
++	return []byte{byte(l >> 8), byte(l)}
++}
++
++func DecodeLength(b []byte) int {
++	return int(b[0])<<8 | int(b[1])
++}
++
++func EncodeHeader(h []byte, l int) {
++	h[0] = 23
++	h[1] = 3
++	h[2] = 3
++	h[3] = byte(l >> 8)
++	h[4] = byte(l)
++}
++
++var ErrInvalidHeader = errors.New("invalid header")
++
++func DecodeHeader(h []byte) (l int, err error) {
++	l = int(h[3])<<8 | int(h[4])
++	if h[0] != 23 || h[1] != 3 || h[2] != 3 {
++		l = 0
++	}
++	if l < 17 || l > 17000 { // TODO: TLSv1.3 max length
++		err = fmt.Errorf("%w: %v", ErrInvalidHeader, h[:5]) // DO NOT CHANGE: relied by client's Read()
++	}
++	return
++}
++
++func ParsePadding(padding string, paddingLens, paddingGaps *[][3]int) (err error) {
++	if padding == "" {
++		return
++	}
++	maxLen := 0
++	for i, s := range strings.Split(padding, ".") {
++		x := strings.Split(s, "-")
++		if len(x) < 3 || x[0] == "" || x[1] == "" || x[2] == "" {
++			return E.New("invalid padding lenth/gap parameter: " + s)
++		}
++		y := [3]int{}
++		if y[0], err = strconv.Atoi(x[0]); err != nil {
++			return
++		}
++		if y[1], err = strconv.Atoi(x[1]); err != nil {
++			return
++		}
++		if y[2], err = strconv.Atoi(x[2]); err != nil {
++			return
++		}
++		if i == 0 && (y[0] < 100 || y[1] < 18+17 || y[2] < 18+17) {
++			return E.New("first padding length must not be smaller than 35")
++		}
++		if i%2 == 0 {
++			*paddingLens = append(*paddingLens, y)
++			maxLen += max(y[1], y[2])
++		} else {
++			*paddingGaps = append(*paddingGaps, y)
++		}
++	}
++	if maxLen > 18+65535 {
++		return E.New("total padding length must not be larger than 65553")
++	}
++	return
++}
++
++func CreatePadding(paddingLens, paddingGaps [][3]int) (length int, lens []int, gaps []time.Duration) {
++	if len(paddingLens) == 0 {
++		paddingLens = [][3]int{{100, 111, 1111}, {50, 0, 3333}}
++		paddingGaps = [][3]int{{75, 0, 111}}
++	}
++	for _, y := range paddingLens {
++		l := 0
++		if y[0] >= int(randBetween(0, 100)) {
++			l = int(randBetween(int64(y[1]), int64(y[2])))
++		}
++		lens = append(lens, l)
++		length += l
++	}
++	for _, y := range paddingGaps {
++		g := 0
++		if y[0] >= int(randBetween(0, 100)) {
++			g = int(randBetween(int64(y[1]), int64(y[2])))
++		}
++		gaps = append(gaps, time.Duration(g)*time.Millisecond)
++	}
++	return
++}
+diff --git a/protocol/vless/encryption/lx_support.go b/protocol/vless/encryption/lx_support.go
+new file mode 100644
+--- /dev/null
++++ b/protocol/vless/encryption/lx_support.go
+@@ -0,0 +1,36 @@
++package encryption
++
++// lx: local replacements for the two tiny helpers the upstream reference kept in
++// its own `common/xray/{cpuid,crypto}` packages. Vendoring those wholesale would
++// drag in a large Xray-compat tree for ~20 lines of logic, so the pieces this
++// package actually uses live here instead.
++
++import (
++	"crypto/rand"
++	"math/big"
++	"runtime"
++
++	"golang.org/x/sys/cpu"
++)
++
++// hasAESGCMHardware reports whether the CPU accelerates AES-GCM. The handshake
++// picks AES-GCM over ChaCha20-Poly1305 when it does, matching what the peer
++// expects to negotiate. Kept in sync with crypto/tls/cipher_suites.go.
++var hasAESGCMHardware = (cpu.X86.HasAES && cpu.X86.HasPCLMULQDQ) ||
++	(cpu.ARM64.HasAES && cpu.ARM64.HasPMULL) ||
++	(cpu.S390X.HasAES && cpu.S390X.HasAESCBC && cpu.S390X.HasGHASH) ||
++	runtime.GOARCH == "ppc64" || runtime.GOARCH == "ppc64le"
++
++// randBetween returns a uniform random value in [from, to). Used for the
++// padding/delay ranges, which are cosmetic on the wire but must not be
++// predictable, hence crypto/rand rather than math/rand.
++func randBetween(from int64, to int64) int64 {
++	if from == to {
++		return from
++	}
++	if from > to {
++		from, to = to, from
++	}
++	bigInt, _ := rand.Int(rand.Reader, big.NewInt(to-from))
++	return from + bigInt.Int64()
++}
+diff --git a/protocol/vless/encryption/lx_vision.go b/protocol/vless/encryption/lx_vision.go
+new file mode 100644
+--- /dev/null
++++ b/protocol/vless/encryption/lx_vision.go
+@@ -0,0 +1,38 @@
++package encryption
++
++// lx: SPEC 105 — let flow `xtls-rprx-vision` run on top of this layer.
++//
++// Vision in sing-vmess finds the TLS conn beneath it through a private registry
++// that only knows crypto/tls and utls, so a *CommonConn was rejected with
++// "not a valid supported TLS connection". Xray treats CommonConn like a TLS
++// conn: Vision reads its input/rawInput fields, and direct copy goes to the
++// conn beneath the encryption layer (proxy.UnwrapRawConn). One registry entry
++// gives sing-vmess the same view.
++
++import (
++	"net"
++	"reflect"
++	"unsafe"
++
++	"github.com/sagernet/sing-vmess/vless"
++	N "github.com/sagernet/sing/common/network"
++)
++
++// Importing vless above runs its init first, so the entry lands after the
++// built-in crypto/tls and utls ones.
++var _ = vless.FlowVision
++
++//go:linkname visionTLSRegistry github.com/sagernet/sing-vmess/vless.tlsRegistry
++var visionTLSRegistry []func(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer unsafe.Pointer)
++
++func init() {
++	visionTLSRegistry = append(visionTLSRegistry, castVisionConn)
++}
++
++func castVisionConn(conn net.Conn) (loaded bool, netConn net.Conn, reflectType reflect.Type, reflectPointer unsafe.Pointer) {
++	commonConn, loaded := N.CastReader[*CommonConn](conn)
++	if !loaded {
++		return
++	}
++	return true, commonConn.Conn, reflect.TypeOf(commonConn).Elem(), unsafe.Pointer(commonConn)
++}
+diff --git a/protocol/vless/encryption/xor.go b/protocol/vless/encryption/xor.go
+new file mode 100644
+--- /dev/null
++++ b/protocol/vless/encryption/xor.go
+@@ -0,0 +1,99 @@
++// lx: ported from github.com/starifly/sing-box (GPL-3.0, same upstream base).
++// See SPECS/TASKS/032-VLESS_ENCRYPTION_MLKEM768.
++package encryption
++
++import (
++	"crypto/aes"
++	"crypto/cipher"
++	"net"
++
++	"lukechampine.com/blake3"
++)
++
++func NewCTR(key, iv []byte) cipher.Stream {
++	k := make([]byte, 32)
++	blake3.DeriveKey(k, "VLESS", key) // avoids using key directly
++	block, _ := aes.NewCipher(k)
++	return cipher.NewCTR(block, iv)
++}
++
++type XorConn struct {
++	net.Conn
++	CTR       cipher.Stream
++	PeerCTR   cipher.Stream
++	OutSkip   int
++	OutHeader []byte
++	InSkip    int
++	InHeader  []byte
++}
++
++func NewXorConn(conn net.Conn, ctr, peerCTR cipher.Stream, outSkip, inSkip int) *XorConn {
++	return &XorConn{
++		Conn:      conn,
++		CTR:       ctr,
++		PeerCTR:   peerCTR,
++		OutSkip:   outSkip,
++		OutHeader: make([]byte, 0, 5), // important
++		InSkip:    inSkip,
++		InHeader:  make([]byte, 0, 5), // important
++	}
++}
++
++func (c *XorConn) Write(b []byte) (int, error) {
++	if len(b) == 0 {
++		return 0, nil
++	}
++	for p := b; ; {
++		if len(p) <= c.OutSkip {
++			c.OutSkip -= len(p)
++			break
++		}
++		p = p[c.OutSkip:]
++		c.OutSkip = 0
++		need := 5 - len(c.OutHeader)
++		if len(p) < need {
++			c.OutHeader = append(c.OutHeader, p...)
++			c.CTR.XORKeyStream(p, p)
++			break
++		}
++		c.OutSkip, _ = DecodeHeader(append(c.OutHeader, p[:need]...))
++		c.OutHeader = c.OutHeader[:0]
++		c.CTR.XORKeyStream(p[:need], p[:need])
++		p = p[need:]
++	}
++	if _, err := c.Conn.Write(b); err != nil {
++		return 0, err
++	}
++	return len(b), nil
++}
++
++func (c *XorConn) Read(b []byte) (int, error) {
++	if len(b) == 0 {
++		return 0, nil
++	}
++	n, err := c.Conn.Read(b)
++	for p := b[:n]; ; {
++		if len(p) <= c.InSkip {
++			c.InSkip -= len(p)
++			break
++		}
++		p = p[c.InSkip:]
++		c.InSkip = 0
++		need := 5 - len(c.InHeader)
++		if len(p) < need {
++			c.PeerCTR.XORKeyStream(p, p)
++			c.InHeader = append(c.InHeader, p...)
++			break
++		}
++		c.PeerCTR.XORKeyStream(p[:need], p[:need])
++		c.InSkip, _ = DecodeHeader(append(c.InHeader, p[:need]...))
++		c.InHeader = c.InHeader[:0]
++		p = p[need:]
++	}
++	return n, err
++}
++
++// Upstream returns the underlying connection, allowing Vision to unwrap and access the TLS connection
++func (c *XorConn) Upstream() any {
++	return c.Conn
++}

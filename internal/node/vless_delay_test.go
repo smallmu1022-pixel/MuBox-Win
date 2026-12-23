@@ -17,19 +17,17 @@ func TestVlessVisionFlowVariantNormalized(t *testing.T) {
 	}
 }
 
-// Win kernel (upstream sing-box beta.4) has no "encryption"
-// outbound field: emitting it rejects the WHOLE config
-// (unknown field "encryption", Liu 2026-12-23 — VLESS, SOCKS
-// chain and airport nodes all dead). Parse/store must retain
-// the value, outbound must never emit it, flow still drops.
-func TestVlessEncryptionNotEmittedAndDropsFlow(t *testing.T) {
+// Win kernel carries the VLESS encryption client half
+// (slim/kernel-slim.patch): outbound emits "encryption",
+// flow drops (mutually exclusive, Android rule).
+func TestVlessEncryptionEmittedAndDropsFlow(t *testing.T) {
 	n := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.PUB&security=tls&sni=example.com&flow=xtls-rprx-vision&type=tcp#JP")
 	if !n.HasVLESSEncryption() {
 		t.Fatal("encryption not retained on node")
 	}
 	out := n.Outbound("test-0")
-	if _, has := out["encryption"]; has {
-		t.Fatalf("encryption must never reach kernel config: %v", out)
+	if out["encryption"] != "mlkem768x25519plus.native.0rtt.PUB" {
+		t.Fatalf("encryption must reach kernel config: %v", out)
 	}
 	if _, hasFlow := out["flow"]; hasFlow {
 		t.Fatalf("flow must drop when encryption is on: %v", out)

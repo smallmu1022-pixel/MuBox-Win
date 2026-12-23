@@ -212,11 +212,9 @@ func TestSelfDirectTunOnlyAndCoreLogOutput(t *testing.T) {
 	}
 }
 
-// Regression (Liu 2026-12-23): an encryption VLESS front made the
-// kernel reject the whole config (unknown field "encryption"),
-// so VLESS/SOCKS/airport all failed. Generated JSON must never
-// contain the field; encryption exit/front errors explicitly.
-func TestEncryptionNeverInGeneratedConfig(t *testing.T) {
+// VLESS encryption client half is in the Win kernel patch:
+// encryption exit/front/delay configs generate with the field.
+func TestEncryptionInGeneratedConfig(t *testing.T) {
 	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#uk-socks")
 	hy2 := mustParse(t, "hysteria2://pass@example.com:443?sni=example.com#hy2-front")
 	raw, err := Generate(exit, Options{TUNEnabled: true, Fronts: []*node.Node{hy2}})
@@ -227,18 +225,19 @@ func TestEncryptionNeverInGeneratedConfig(t *testing.T) {
 		t.Fatalf("encryption leaked into config: %s", raw)
 	}
 	enc := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.PUB&security=tls&sni=example.com#enc")
-	if _, err := Generate(enc, Options{}); err == nil {
-		t.Fatal("encryption exit must error explicitly")
+	raw, err = Generate(enc, Options{})
+	if err != nil || !strings.Contains(string(raw), `"encryption": "mlkem768x25519plus.native.0rtt.PUB"`) {
+		t.Fatalf("encryption exit config: %v %s", err, raw)
 	}
-	if _, err := Generate(exit, Options{Fronts: []*node.Node{enc}}); err == nil {
-		t.Fatal("encryption front must error explicitly at configgen")
+	raw, err = Generate(exit, Options{Fronts: []*node.Node{enc}})
+	if err != nil || !strings.Contains(string(raw), `"encryption"`) {
+		t.Fatalf("encryption front config: %v %s", err, raw)
 	}
-	// Delay config: encryption node present must not poison JSON.
 	raw, _, err = GenerateDelayTest([]*node.Node{enc, hy2}, 19091)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), `"encryption"`) {
-		t.Fatalf("encryption leaked into delay config: %s", raw)
+	if !strings.Contains(string(raw), `"encryption"`) {
+		t.Fatalf("encryption missing from delay config: %s", raw)
 	}
 }

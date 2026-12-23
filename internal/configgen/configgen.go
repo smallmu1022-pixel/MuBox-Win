@@ -206,9 +206,6 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	if exit.Transport == "xhttp" || exit.Transport == "splithttp" {
 		return nil, fmt.Errorf("Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
 	}
-	if exit.HasVLESSEncryption() {
-		return nil, fmt.Errorf("节点 %s 使用 VLESS Encryption，Win 内核暂不支持，请改选无加密节点或 Hysteria2", exit.Name)
-	}
 	for _, f := range opts.Fronts {
 		if f == nil {
 			return nil, fmt.Errorf("链式前置节点为空（引用已失效，不会静默直连）")
@@ -216,16 +213,10 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		if f == exit {
 			return nil, fmt.Errorf("链式前置不能与出口是同一节点: %s", f.Name)
 		}
-		if f.HasVLESSEncryption() {
-			return nil, fmt.Errorf("链式前置 %s 使用 VLESS Encryption，Win 内核暂不支持，请改勾其他前置", f.Name)
-		}
 	}
 	for _, pe := range opts.ProcessExits {
 		if pe.Node == nil {
 			return nil, fmt.Errorf("进程 %s 的指定出口节点为空（引用已失效，不会静默直连）", pe.Process)
-		}
-		if pe.Node.HasVLESSEncryption() {
-			return nil, fmt.Errorf("进程 %s 的指定出口 %s 使用 VLESS Encryption，Win 内核暂不支持，请改选其他出口", pe.Process, pe.Node.Name)
 		}
 	}
 	if opts.MixedPort == 0 {
