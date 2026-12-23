@@ -19,12 +19,15 @@ import (
 	"sync"
 )
 
-// DefaultSizes are the ICO sizes Windows picks from. The tray slot
-// is 16px at 100% scaling and grows in 4px steps (20/24/28/32/36/
-// 40/44/48 at 125%-300%), so every step is embedded: an exact-size
-// entry is picked instead of bitmap-scaling a neighbour, which is
-// what made the tray cat look blurry. Explorer uses 64/128/256.
-var DefaultSizes = []int{16, 20, 24, 28, 32, 36, 40, 44, 48, 64, 128, 256}
+// DefaultSizes are the ICO sizes Windows picks from for the exe /
+// desktop / taskbar icon. Explorer desktop slots are 32/48/96/256
+// at 100% scaling and grow with DPI (48px medium becomes 60/72/96
+// at 125%/150%/200%), so every common step is embedded: an
+// exact-size entry is picked instead of bitmap-scaling a neighbour,
+// which is what made the desktop cat look blurry (Liu: 桌面图标
+// 显示问题). 56/72/80/96 were missing, so scaled desktops fell
+// back to scaling the pale 64/128 entries.
+var DefaultSizes = []int{16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96, 128, 256}
 
 // TraySizes are the sizes embedded in the tray ICO: every tray step
 // plus 56/64 so the shell can downscale from 2x the slot size.
@@ -72,10 +75,30 @@ func originalCat() image.Image {
 // restores the outline. Connected: green ring + green dot bottom
 // right. Disconnected: slate disc + grey ring, cat kept bright.
 func Draw(size int, connected bool) *image.RGBA {
+	return draw(size, connected, false)
+}
+
+// DrawApp renders the static exe/desktop/taskbar icon. Unlike the
+// tray icon it carries no connected-state ring or dot (a desktop
+// shortcut cannot show live state, and the ring/dot only ate space
+// and cluttered the cat at 32-96px). Every size gets the tight
+// disc crop and the saturated-blue disc, not just <=48: desktop
+// medium icons at 125%-200% scaling pick the 64/72/96 entries,
+// which used to be the pale white-on-pale-blue artwork with stray
+// wifi arcs outside the ring, so the shortcut cat washed out
+// (Liu: 桌面图标还是看不清). The face sits upper-centre, clear of
+// the shortcut-arrow overlay in the bottom-left corner.
+func DrawApp(size int) *image.RGBA {
+	return draw(size, true, true)
+}
+
+func draw(size int, connected, app bool) *image.RGBA {
 	if size < 1 {
 		size = 1
 	}
-	small := size <= 48
+	// App icons always use the tight/high-contrast treatment;
+	// status (tray) icons only at tray sizes.
+	small := app || size <= 48
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	src := originalCat()
 	if src == nil {
@@ -151,9 +174,13 @@ func Draw(size int, connected bool) *image.RGBA {
 				A: clamp255(a),
 			}
 			if small {
-				c = smallContrast(c, connected)
+				if app && size > 128 {
+					c = appContrastLarge(c)
+				} else {
+					c = smallContrast(c, connected)
+				}
 			}
-			if !connected && c.A > 0 {
+			if !connected && !app && c.A > 0 {
 				grey := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
 				// Small sizes: gentle desaturation only. The old
 				// heavy dim turned the disconnected tray icon into
@@ -171,7 +198,54 @@ func Draw(size int, connected bool) *image.RGBA {
 		}
 	}
 	if small {
-		unsharp(img, 0.85)
+		// Full unsharp at tray/desktop-small sizes, gentler at
+		// desktop-large sizes where area averaging softens less.
+		amount := 0.85
+		if size > 48 {
+			amount = 0.5
+		}
+		if size > 128 {
+			amount = 0.3
+		}
+		unsharp(img, amount)
+	}
+	if app {
+		// Static desktop icon: clip glow/arc remnants outside the
+		// disc, but no status ring/dot. The clip radius is 0.955,
+		// not 1.0: without the tray ring covering it, the artwork's
+		// chromatic glow fringe at the disc rim showed as coloured
+		// speckles on the desktop. Alpha fades over the outer 3%
+		// so the rim stays anti-aliased instead of jagged.
+		disc := img.RGBAAt(size/2, size/16)
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				px := (float64(x)+0.5)/float64(size)*2 - 1
+				py := (float64(y)+0.5)/float64(size)*2 - 1
+				r := math.Hypot(px, py)
+				if r > 0.955 {
+					img.SetRGBA(x, y, color.RGBA{})
+					continue
+				}
+				if r <= 0.88 {
+					continue
+				}
+				c := img.RGBAAt(x, y)
+				// Rim band: repaint glow-fringe pixels (greenish
+				// halo at the artwork's bottom/left rim) with the
+				// disc colour, preserving the white cat and its
+				// dark outline where they reach the rim.
+				whiteCat := c.R > 200 && c.G > 200 && c.B > 200
+				darkOutline := c.R < 90 && c.G < 90 && c.B < 90
+				if !whiteCat && !darkOutline {
+					c.R, c.G, c.B = disc.R, disc.G, disc.B
+				}
+				if r > 0.925 {
+					c.A = clamp255(float64(c.A) * (0.955 - r) / 0.03)
+				}
+				img.SetRGBA(x, y, c)
+			}
+		}
+		return img
 	}
 	// Status ring + dot over the original artwork. Ring/dot are
 	// thicker at tray sizes so they survive 16px.
@@ -251,6 +325,28 @@ func smallContrast(c color.RGBA, connected bool) color.RGBA {
 	return c
 }
 
+// appContrastLarge is the gentler disc deepening for desktop-large
+// sizes (>128, Explorer large/extra-large and appicon.png): the
+// pale disc still goes clearly blue so the white cat reads on a
+// light desktop, but without the full small-size saturation or
+// alpha hardening, which look harsh at 256px.
+func appContrastLarge(c color.RGBA) color.RGBA {
+	if int(c.B) > int(c.R)+14 && int(c.G) > int(c.R)+5 && c.R > 110 {
+		c.R = clamp255(float64(c.R) * 0.45)
+		c.G = clamp255(float64(c.G) * 0.70)
+		c.B = clamp255(float64(c.B) * 0.98)
+		return c
+	}
+	grey := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+	adj := func(v uint8) uint8 {
+		f := grey + (float64(v)-grey)*1.08
+		f = 128 + (f-128)*1.10
+		return clamp255(f)
+	}
+	c.R, c.G, c.B = adj(c.R), adj(c.G), adj(c.B)
+	return c
+}
+
 // unsharp applies an unsharp mask (out = c + amount*(c - blur3x3))
 // to the colour channels of opaque pixels, restoring the cat
 // outline that area-averaging softens at 16-48px.
@@ -313,10 +409,34 @@ func PNG(size int, connected bool) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// AppPNG renders the static desktop/exe icon as PNG bytes.
+func AppPNG(size int) ([]byte, error) {
+	if size < 1 || size > 4096 {
+		return nil, fmt.Errorf("图标尺寸无效: %d", size)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, DrawApp(size)); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // ICO renders a multi-size Windows .ico (PNG-compressed entries,
 // supported since Vista) for the given sizes; empty sizes means
 // DefaultSizes.
 func ICO(connected bool, sizes []int) ([]byte, error) {
+	return ico(sizes, func(size int) ([]byte, error) { return PNG(size, connected) })
+}
+
+// AppICO renders the static desktop/exe .ico (no status ring/dot,
+// saturated disc at every size); empty sizes means DefaultSizes.
+// This is the icon Wails embeds into MuBox.exe, so it is what the
+// desktop shortcut, taskbar and Start menu show.
+func AppICO(sizes []int) ([]byte, error) {
+	return ico(sizes, AppPNG)
+}
+
+func ico(sizes []int, render func(int) ([]byte, error)) ([]byte, error) {
 	if len(sizes) == 0 {
 		sizes = DefaultSizes
 	}
@@ -325,7 +445,7 @@ func ICO(connected bool, sizes []int) ([]byte, error) {
 		if size < 1 || size > 256 {
 			return nil, fmt.Errorf("ICO 尺寸无效: %d（应为 1-256）", size)
 		}
-		data, err := PNG(size, connected)
+		data, err := render(size)
 		if err != nil {
 			return nil, err
 		}

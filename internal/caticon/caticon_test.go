@@ -103,11 +103,11 @@ func TestConnectedRingDiffers(t *testing.T) {
 // working tree; wails then embeds the cat into MuBox.exe (desktop /
 // taskbar / start menu) and the NSIS installer picks up icon.ico.
 func TestGenerateBuildIcons(t *testing.T) {
-	pngData, err := PNG(1024, true)
+	pngData, err := AppPNG(1024)
 	if err != nil {
 		t.Fatal(err)
 	}
-	icoData, err := ICO(true, nil)
+	icoData, err := AppICO(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,5 +177,58 @@ func TestOriginalCatEmbedded(t *testing.T) {
 	centre := img.RGBAAt(128, 150)
 	if centre.A == 0 || centre.R < 200 || centre.G < 200 || centre.B < 200 {
 		t.Fatalf("centre should be white cat body: %v", centre)
+	}
+}
+
+// TestDesktopIconContrast locks the desktop/exe icon treatment
+// (Liu: 桌面图标显示问题): the 64/96/128 entries Explorer picks
+// for scaled desktop icons must be the saturated-blue disc, not
+// the pale white-on-pale artwork; no green status ring/dot; the
+// scaled-desktop sizes 56/72/80/96 are embedded so Windows does
+// not bitmap-scale a neighbour.
+func TestDesktopIconContrast(t *testing.T) {
+	for _, size := range []int{32, 48, 64, 96, 128} {
+		img := DrawApp(size)
+		// Top-centre sits on the disc above the cat's ears.
+		disc := img.RGBAAt(size/2, size/16)
+		if disc.A == 0 || !(int(disc.B) > int(disc.R)+40 && disc.R < 140) {
+			t.Fatalf("size %d disc should be saturated blue: %v", size, disc)
+		}
+		// No green status ring: topmost centre pixel must not be
+		// green-dominant like the tray connected ring.
+		top := img.RGBAAt(size/2, 1)
+		if int(top.G) > int(top.R)+30 && int(top.G) > int(top.B)+30 {
+			t.Fatalf("size %d desktop icon must not carry the green ring: %v", size, top)
+		}
+		// Corners clipped transparent (no wifi-arc remnants).
+		if corner := img.RGBAAt(0, 0); corner.A != 0 {
+			t.Fatalf("size %d corner must be transparent: %v", size, corner)
+		}
+		if corner := img.RGBAAt(size-1, 0); corner.A != 0 {
+			t.Fatalf("size %d top-right corner must be transparent (arcs clipped): %v", size, corner)
+		}
+		// Cat centre stays white.
+		centre := img.RGBAAt(size/2, size*58/100)
+		if centre.R < 190 || centre.G < 190 || centre.B < 190 {
+			t.Fatalf("size %d cat centre should stay white: %v", size, centre)
+		}
+	}
+	for _, want := range []int{32, 48, 56, 64, 72, 80, 96, 128, 256} {
+		found := false
+		for _, s := range DefaultSizes {
+			if s == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("DefaultSizes missing desktop size %d: %v", want, DefaultSizes)
+		}
+	}
+	data, err := AppICO(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := int(binary.LittleEndian.Uint16(data[4:6])); count != len(DefaultSizes) {
+		t.Fatalf("AppICO count = %d, want %d", count, len(DefaultSizes))
 	}
 }
