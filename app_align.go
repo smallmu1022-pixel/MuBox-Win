@@ -137,15 +137,75 @@ func (a *App) DNSQueryDiag(host string) string {
 	return fmt.Sprintf("%s → %s（%d ms）", host, strings.Join(addrs, ", "), elapsed)
 }
 
-// applyAutoStartLocked syncs the HKCU Run entry with the setting.
-func (a *App) applyAutoStartLocked() {
+// launchedByAutoStart reports a scheduled-task logon launch
+// (--autostart): tray-resident, never auto-connect.
+func launchedByAutoStart() bool {
+	for _, arg := range os.Args[1:] {
+		if arg == winreg.AutoStartArg {
+			return true
+		}
+	}
+	return false
+}
+
+// applyAutoStartLocked syncs logon start with the settings:
+//   - 开机自启不连接 on: highest-privilege scheduled task (no UAC
+//     at logon, tray, no auto-connect), HKCU Run entry removed so
+//     the two never double-launch.
+//   - only 开机自启 on: plain HKCU Run entry (UAC prompt at logon,
+//     the manifest requires administrator for TUN), task removed.
+//   - both off: task and Run entry removed.
+//
+// Unchanged state is skipped so generic settings saves do not
+// shell out to schtasks every time; the first call after launch
+// always syncs, so an upgraded/moved exe repoints the task.
+func (a *App) applyAutoStartLocked() error {
 	exe, err := os.Executable()
 	if err != nil {
-		return
+		return err
 	}
-	if err := winreg.SetAutoStart(a.settings.AutoStart, exe); err != nil {
-		a.logLocked("autostart registry error: " + err.Error())
+	mode := "off"
+	switch {
+	case a.settings.AutoStartNoConnect:
+		mode = "task"
+	case a.settings.AutoStart:
+		mode = "run"
 	}
+	key := mode + "|" + exe
+	if key == a.autoStartApplied {
+		return nil
+	}
+	switch mode {
+	case "task":
+		if err := winreg.SetAutoStartTask(true, exe); err != nil {
+			a.logLocked("autostart task error: " + err.Error())
+			return err
+		}
+		if err := winreg.SetAutoStart(false, exe); err != nil {
+			a.logLocked("autostart registry error: " + err.Error())
+			return err
+		}
+	case "run":
+		if err := winreg.SetAutoStartTask(false, exe); err != nil {
+			a.logLocked("autostart task error: " + err.Error())
+			return err
+		}
+		if err := winreg.SetAutoStart(true, exe); err != nil {
+			a.logLocked("autostart registry error: " + err.Error())
+			return err
+		}
+	default:
+		if err := winreg.SetAutoStartTask(false, exe); err != nil {
+			a.logLocked("autostart task error: " + err.Error())
+			return err
+		}
+		if err := winreg.SetAutoStart(false, exe); err != nil {
+			a.logLocked("autostart registry error: " + err.Error())
+			return err
+		}
+	}
+	a.autoStartApplied = key
+	return nil
 }
 
 func customRulesForConfig(in []settings.CustomRule) []configgen.CustomRule {

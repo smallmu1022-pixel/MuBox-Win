@@ -86,6 +86,7 @@ const I18N = {
     fillSubUrl: "请先填写订阅地址。", fetchingSub: "正在拉取订阅…",
     addSubUnsupported: "此构建不支持添加订阅。", fillImport: "请先粘贴节点链接。",
     autoConnect: "自动连接", autoConnectSub: "启动应用后自动连接上次节点",
+    autoStartNoConnect: "开机自启不连接", autoStartNoConnectSub: "登录后以管理员权限静默驻托盘、不自动连接，打开不再弹授权",
     closeToTray: "关闭窗口最小化到托盘", closeToTraySub: "点窗口关闭按钮时隐藏到系统托盘，连接保持",
     proxyPort: "代理端口", proxyPortSub: "本地 Mixed 代理端口，改动需重连",
     allowLan: "允许来自局域网的连接", allowLanSub: "代理端口监听局域网地址",
@@ -253,6 +254,7 @@ const I18N = {
     addSubUnsupported: "This build does not support adding subscriptions.",
     fillImport: "Paste node links first.",
     autoConnect: "Auto Connect", autoConnectSub: "Connect to the last node on startup",
+    autoStartNoConnect: "Start at Logon Without Connecting", autoStartNoConnectSub: "Starts elevated in the tray at logon without connecting; no UAC prompt when opening",
     closeToTray: "Close to Tray", closeToTraySub: "Closing the window hides it to the system tray; connection stays up",
     proxyPort: "Proxy Port", proxyPortSub: "Local mixed proxy port; reconnect to apply",
     allowLan: "Allow LAN Connections", allowLanSub: "Listen on LAN addresses for the proxy port",
@@ -502,6 +504,8 @@ function normalizeSettings(s) {
   s.healthIntervalSec = num(s.healthIntervalSec, 60);
   s.collapsedGroups = Array.isArray(s.collapsedGroups) ? s.collapsedGroups : [];
   s.autoStart = bool(s.autoStart, false);
+  s.autoStartNoConnect = bool(s.autoStartNoConnect, false);
+  if (s.autoStartNoConnect) s.autoStart = true;
   s.startMinimized = bool(s.startMinimized, false);
   // 规则集五件套；兼容旧 cn 键：新键缺失时 geosite-cn / geoip-cn 同取 cn 值
   const rs = (s.ruleSets && typeof s.ruleSets === "object") ? s.ruleSets : {};
@@ -1541,7 +1545,19 @@ bindText("localDns", "localDns");
 bindText("remoteDns", "remoteDns");
 bindSwitch("dnsCache", "dnsCache");
 bindSwitch("autoCheckUpdate", "autoCheckUpdate");
-bindSwitch("autoStart", "autoStart");
+// 开机自启不连接 implies 开机自启; turning 开机自启 off clears it.
+$("autoStart").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.autoStart = $("autoStart").checked;
+  if (!settings.autoStart) { settings.autoStartNoConnect = false; $("autoStartNoConnect").checked = false; }
+  await saveSettings();
+});
+$("autoStartNoConnect").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.autoStartNoConnect = $("autoStartNoConnect").checked;
+  if (settings.autoStartNoConnect) { settings.autoStart = true; $("autoStart").checked = true; }
+  await saveSettings();
+});
 bindSwitch("startMinimized", "startMinimized");
 $("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
 $("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
@@ -1659,6 +1675,7 @@ function syncSettingsUI() {
   $("dnsStrategy").value = settings.dnsStrategy;
   $("takeoverMode").value = settings.takeoverMode;
   $("autoStart").checked = settings.autoStart;
+  $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;
   $("dnsTimeoutSec").value = String(settings.dnsTimeoutSec);
   $("customRulesText").value = (settings.customRules || []).map((r) => r.type + ":" + r.value + ":" + r.outbound).join("\n");

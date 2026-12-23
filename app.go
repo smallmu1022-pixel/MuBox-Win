@@ -62,31 +62,32 @@ type ImportSummary struct {
 
 // App holds application state and exposes methods to the frontend.
 type App struct {
-	ctx         context.Context
-	mu          sync.Mutex
-	nodes       []*node.Node
-	groups      []group.Group
-	subs        []string
-	delays      map[string]int
-	delayCancel context.CancelFunc
-	speedUp     int64
-	speedDown   int64
-	lastUp      int64
-	lastDown    int64
-	lastPoll    time.Time
-	exitIP      string
-	connectedAt int64
-	selected    int
-	engine      core.Engine
-	settings    settings.Settings
-	activeMode  string
-	activeChain []string
-	dnsNote     string // backup-DNS switch note for the connect message
-	traffic     *traffic.Tracker
-	fronts      *frontcache.Cache
-	stopPoll    chan struct{}
-	quitting    bool
-	pendingImp  *pendingImport // fetched import awaiting save confirmation
+	ctx              context.Context
+	mu               sync.Mutex
+	nodes            []*node.Node
+	groups           []group.Group
+	subs             []string
+	delays           map[string]int
+	delayCancel      context.CancelFunc
+	speedUp          int64
+	speedDown        int64
+	lastUp           int64
+	lastDown         int64
+	lastPoll         time.Time
+	exitIP           string
+	connectedAt      int64
+	selected         int
+	engine           core.Engine
+	settings         settings.Settings
+	activeMode       string
+	activeChain      []string
+	dnsNote          string // backup-DNS switch note for the connect message
+	traffic          *traffic.Tracker
+	fronts           *frontcache.Cache
+	stopPoll         chan struct{}
+	quitting         bool
+	pendingImp       *pendingImport // fetched import awaiting save confirmation
+	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
 }
 
 func NewApp() *App {
@@ -105,8 +106,11 @@ func (a *App) startup(ctx context.Context) {
 	go a.runTray()
 	go a.autoUpdateLoop()
 	go a.healthLoop()
-	a.applyAutoStartLocked()
-	if a.settings.StartMinimized && a.ctx != nil {
+	_ = a.applyAutoStartLocked()
+	// Scheduled-task logon launch (--autostart): resident in tray,
+	// never auto-connect, even if 自动连接 is on (Liu: 开机自启不连接).
+	autoStartLaunch := launchedByAutoStart()
+	if (a.settings.StartMinimized || autoStartLaunch) && a.ctx != nil {
 		runtime.WindowHide(a.ctx)
 	}
 	if a.settings.AutoCheckUpdate {
@@ -117,7 +121,7 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}()
 	}
-	if a.settings.AutoConnect && a.selected >= 0 {
+	if a.settings.AutoConnect && !autoStartLaunch && a.selected >= 0 {
 		go func() { _ = a.Connect() }()
 	}
 }
@@ -313,7 +317,9 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	}
 	a.settings = s
 	a.saveSettingsLocked()
-	a.applyAutoStartLocked()
+	if err := a.applyAutoStartLocked(); err != nil {
+		return a.statusLocked("开机自启设置失败：" + err.Error())
+	}
 	// No bottom status text on save (Liu: 清除底部字样); pending
 	// changes still take effect on reconnect, the dashboard shows the
 	// reconnect button when the mode differs from the running core.

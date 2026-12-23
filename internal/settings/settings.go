@@ -100,7 +100,12 @@ type Settings struct {
 	CustomRules    []CustomRule `json:"customRules"`
 	DNSTimeoutSec  int          `json:"dnsTimeoutSec"` // 3|5|10
 	AutoStart      bool         `json:"autoStart"`
-	StartMinimized bool         `json:"startMinimized"`
+	// AutoStartNoConnect: logon start via a highest-privilege
+	// scheduled task (no UAC prompt), resident in tray, and never
+	// auto-connect on that launch (Liu: 开机自启不连接). Implies
+	// AutoStart; Normalize enforces the coupling.
+	AutoStartNoConnect bool `json:"autoStartNoConnect"`
+	StartMinimized     bool `json:"startMinimized"`
 	// Remaining-projects round.
 	CustomRuleSets     []CustomRuleSet `json:"customRuleSets"`
 	Combos             []Combo         `json:"combos"`
@@ -165,6 +170,9 @@ func Default() Settings {
 // Normalize fills defaults for zero values from older files and
 // canonicalises process names (trimmed, lower-cased, de-duplicated).
 func (s *Settings) Normalize() {
+	if s.AutoStartNoConnect {
+		s.AutoStart = true // 开机自启不连接 implies 开机自启
+	}
 	if s.Mode != ModeSmart {
 		s.Mode = ModeGlobal
 	}

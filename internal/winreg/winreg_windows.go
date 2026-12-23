@@ -7,6 +7,8 @@ package winreg
 
 import (
 	"fmt"
+	"os/exec"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -76,6 +78,36 @@ func SetAutoStart(enabled bool, exePath string) error {
 		return nil
 	}
 	return setString(h, "MuBox", fmt.Sprintf("%q", exePath))
+}
+
+// runSchtasks runs schtasks.exe without flashing a console window.
+func runSchtasks(args ...string) error {
+	cmd := exec.Command("schtasks.exe", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("schtasks %s: %s", strings.Join(args, " "), msg)
+	}
+	return nil
+}
+
+// SetAutoStartTask creates/removes the highest-privilege logon
+// scheduled task for 开机自启不连接. Creating it requires the
+// elevation MuBox already runs with (TUN manifest); afterwards
+// logon starts MuBox elevated in the tray with no UAC prompt.
+// Removing an absent task is not an error.
+func SetAutoStartTask(enabled bool, exePath string) error {
+	if enabled {
+		return runSchtasks(CreateAutoStartTaskArgs(exePath)...)
+	}
+	if err := runSchtasks(QueryAutoStartTaskArgs()...); err != nil {
+		return nil // task absent: nothing to remove
+	}
+	return runSchtasks(DeleteAutoStartTaskArgs()...)
 }
 
 // SetSystemProxy points the Windows system proxy at the local mixed
