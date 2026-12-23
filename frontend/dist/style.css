@@ -1802,3 +1802,45 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .textInputWide { flex-basis: 190px; }
 #crsUrl { flex-basis: 160px; }
 #routeTestTarget, #routeTestProcess, #dnsQueryHost { flex-basis: 140px; }
+
+/* 服务器配置全部收缩集中（Liu 2026-12-23 截图：字段还是大、占满
+   整页）。根因：此前三列层写的是 .editFields/.editField 类名，
+   JS renderEditFields 实际生成 #manualEditFields + .fieldRow，
+   三列从未生效，面板一直是双列大字段。本层按真实选择器落：
+   字段真三列（616 内容宽内每列约 193px）、标签/输入/分区标题
+   全收一档、前置双列行再收、保存行贴紧；顺序与字段不变，
+   底部仍只留保存。VLESS+Reality 可见 14 字段约 5 行 + 3 分区
+   标题，面板纵向明显缩短，链式前置不用滚很久才看得到。 */
+#manualEditPanel { padding: 8px 10px; margin-bottom: 8px; }
+#manualEditPanel h2 { font-size: 13px; margin: 0 0 4px; }
+#manualEditFields {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 8px;
+}
+#manualEditFields .editSectionTitle {
+  grid-column: 1 / -1; font-size: 11.5px; margin: 5px 0 0;
+  padding-top: 4px;
+}
+#manualEditFields .fieldRow { margin: 0; gap: 1px; font-size: 11px; min-width: 0; }
+#manualEditFields .fieldRow label { font-size: 11px; line-height: 1.25; }
+#manualEditFields .fieldRow input, #manualEditFields .fieldRow select {
+  padding: 3px 7px; font-size: 12px; border-radius: 7px;
+  min-height: 0; min-width: 0; width: 100%; box-sizing: border-box;
+}
+#manualEditFields .secretWrap { gap: 4px; min-width: 0; }
+#manualEditFields .eyeBtn { padding: 2px 6px; font-size: 11px; }
+#manualEditPanel > .fieldRow { margin: 5px 0 0; gap: 3px; font-size: 11.5px; }
+#manualEditPanel .candidateGroups { gap: 4px; margin: 2px 0 4px; }
+#manualEditPanel .candidateGroupCapsule { padding: 2px 8px; font-size: 11.5px; }
+#manualEditPanel .candidateList {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px; max-height: 186px; padding: 3px;
+}
+#manualEditPanel .candidateRow { padding: 2px 6px; gap: 5px; }
+#manualEditPanel .candidateRow .cName { font-size: 11.5px; line-height: 1.25; }
+#manualEditPanel .candidateRow .cSub { font-size: 10px; line-height: 1.25; }
+#manualEditPanel .candidateRow .circleCheck { width: 15px; height: 15px; font-size: 10px; }
+#manualEditPanel .candidateRow .flagIcon { width: 16px; height: 11px; }
+#manualEditPanel .candidateCount { font-size: 11px; padding: 3px 2px 0; }
+#manualEditPanel .manualEditActions { margin-top: 5px; }
+#manualEditPanel .manualEditActions button { padding: 5px 16px; font-size: 12.5px; }
