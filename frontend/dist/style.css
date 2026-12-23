@@ -1763,3 +1763,19 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 #page-dashboard .bottomCellTitle { font-size: 13.5px; }
 #bottomTraffic { margin-top: 10px; }
 #page-dashboard .homeFoot { margin-top: 6px; min-height: 0; }
+
+/* 主界面按预览优化（Liu 2026-12-23 确认 opt4 预览）：
+   配置/节点胶囊下移、猫下移不与胶囊重叠、信息卡下移、
+   底部三卡贴下边边角。做法：仪表盘 min-height 用满内容区
+   （600 - 标题栏30 - 内容上下内边距20 = 550），底部三卡
+   落到内容区底边（距窗底约 10px）；胶囊行上边距 10→18px；
+   猫区顶部内边距加大，猫随 flex 居中整体下移，与配置胶囊
+   拉开距离；信息卡随底部贴边整体下移约 30px。顺序不变，
+   连接/未连接一屏不滚动。 */
+#page-dashboard.active { min-height: calc(100vh - 50px); }
+#page-dashboard .capsuleRow { margin-top: 18px; }
+#page-dashboard .catWrap { padding: 14px 0 2px; }
+#page-dashboard .chainSlot { margin-bottom: 10px; }
+#page-dashboard .homeBottomBar { margin-top: 12px; }
+#page-dashboard .homeFoot { margin-top: 0; min-height: 0; }
+#page-dashboard .homeFoot:has(> button:not([hidden])) { margin-top: 6px; }
