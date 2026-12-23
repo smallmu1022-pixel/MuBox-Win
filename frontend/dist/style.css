@@ -1577,7 +1577,6 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 #logView { max-height: 360px; }
 
 /* 备份与恢复 / 关于应用 */
-#backupText { height: 74px; }
 #page-about .infoRow { padding: 5px 2px; font-size: 12.5px; }
 #page-about .infoRow a { word-break: break-all; text-align: right; }
 #page-about .infoRow .smallBtn { white-space: nowrap; }

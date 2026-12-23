@@ -150,9 +150,8 @@ const I18N = {
     logNoMatch: "（没有匹配的日志行）", logCleared: "运行日志已清空。",
     logClearedLocal: "显示已清空（此构建后端不支持清空日志，点「查看」可能重新读到旧日志）。",
     exportBackup: "导出备份", exportBackupHint: "只含节点与订阅，设置 / 规则 / 主题不受影响。",
-    importBackup: "导入备份", importBackupHint: "粘贴备份内容恢复节点与订阅。",
-    backupTextPh: "恢复备份时把备份内容粘贴到这里",
-    backupExported: "备份已导出（仅节点与订阅）", fillBackup: "请先粘贴备份内容。",
+    importBackup: "导入备份", importBackupHint: "选择备份文件恢复节点与订阅。",
+    backupExported: "备份已导出（仅节点与订阅）",
     appProduct: "产品", appVersion: "应用版本", appCompany: "公司", appLicense: "许可证", kernelVersion: "内核版本",
     aboutDescLabel: "说明", aboutDesc: "基于 Sing-box 内核构建", aboutAddrLabel: "地址",
     checkUpdate: "检查更新", checkingUpdate: "检查中…",
@@ -319,10 +318,8 @@ const I18N = {
     logNoMatch: "(No matching log lines)", logCleared: "Running log cleared.",
     logClearedLocal: "Display cleared (this build's backend cannot clear the log; View may read the old log again).",
     exportBackup: "Export Backup", exportBackupHint: "Nodes and subscriptions only; settings / rules / theme are unaffected.",
-    importBackup: "Import Backup", importBackupHint: "Paste backup content to restore nodes and subscriptions.",
-    backupTextPh: "Paste backup content here to restore",
+    importBackup: "Import Backup", importBackupHint: "Choose a backup file to restore nodes and subscriptions.",
     backupExported: "Backup exported (nodes and subscriptions only)",
-    fillBackup: "Paste backup content first.",
     appProduct: "Product", appVersion: "App Version", appCompany: "Company", appLicense: "License", kernelVersion: "Core Version",
     aboutDescLabel: "About", aboutDesc: "Built on the Sing-box core", aboutAddrLabel: "Address",
     checkUpdate: "Check for Updates", checkingUpdate: "Checking…",
@@ -1956,16 +1953,6 @@ $("clearLog").onclick = () => run(async () => {
 /* ---------- 备份与恢复 ---------- */
 // Native save dialog (WebView2 Blob downloads / hidden file inputs
 // do not reliably open; Liu: 导入备份无法开启).
-$("exportBackup").onclick = () => run(async () => {
-  setMessage(hasMethod("ExportBackupToFile") ? await App().ExportBackupToFile() : "当前版本不支持文件导出");
-});
-$("importBackupBtn").onclick = () => run(async () => {
-  const text = $("backupText").value.trim();
-  if (!text) { setMessage(t("fillBackup")); return; }
-  showResult(await App().ImportBackup(text));
-  $("backupText").value = "";
-  await refresh();
-});
 
 /* ---------- 自建节点编辑面板（节点页内嵌） ---------- */
 let editingNodeId = "";
@@ -2786,7 +2773,7 @@ $("exportBackupFile").onclick = () => run(async () => {
 });
 $("importBackupFileBtn").onclick = () => run(async () => {
   if (!window.confirm("从文件导入备份将覆盖当前节点与订阅，继续？")) return;
-  if (!hasMethod("ImportBackupFromFile")) { setMessage("当前版本不支持文件导入，请粘贴备份内容导入"); return; }
+  if (!hasMethod("ImportBackupFromFile")) { setMessage("当前版本不支持文件导入"); return; }
   showResult(await App().ImportBackupFromFile());
   await refresh();
 });
