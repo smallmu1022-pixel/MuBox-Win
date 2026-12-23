@@ -1118,3 +1118,20 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
   #manualEditFields { grid-template-columns: minmax(0, 1fr); }
   #manualEditPanel .candidateList { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 四排节点卡防重叠（Liu：标准窗口四排字体重叠）：按钮不收缩不换行、
+   名称/副行省略、当前标记只留 ✓、卡内紧凑；窄窗口四排自动降双排防挤压。 */
+.nodeRow .smallBtn { flex: 0 0 auto; white-space: nowrap; word-break: keep-all; }
+.nodeRow .nSub { overflow: hidden; text-overflow: ellipsis; }
+#page-nodes.nodeLayout4 .nodeList { gap: 6px; }
+#page-nodes.nodeLayout4 .nodeRow { padding: 7px 8px; gap: 6px; overflow: hidden; }
+#page-nodes.nodeLayout4 .nodeRow .flagIcon { width: 18px; height: 12px; }
+#page-nodes.nodeLayout4 .nodeRow .nText { overflow: hidden; }
+#page-nodes.nodeLayout4 .nodeRow .nName { font-size: 13px; }
+#page-nodes.nodeLayout4 .nodeRow .nSub { font-size: 11px; }
+#page-nodes.nodeLayout4 .nodeRow .curMark { font-size: 0; flex: 0 0 auto; }
+#page-nodes.nodeLayout4 .nodeRow .curMark::after { content: "✓"; font-size: 13px; }
+#page-nodes.nodeLayout4 .nodeRow .smallBtn { padding: 3px 6px; font-size: 12px; }
+@media (max-width: 980px) {
+  #page-nodes.nodeLayout4 .nodeList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
