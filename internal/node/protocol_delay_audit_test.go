@@ -41,7 +41,10 @@ func TestHysteria2PortHopping(t *testing.T) {
 	n := mustParse(t, "hysteria2://pass@example.com:443?mport=20000-30000&hop_interval=30&up_mbps=50&down_mbps=100&skip-cert-verify=1&disable_mtu_discovery=1#x")
 	out := n.Outbound("test-0")
 	ports, ok := out["server_ports"].([]string)
-	if !ok || len(ports) != 1 || ports[0] != "20000-30000" {
+	// sing-box wants "start:end"; the link dash form made the
+	// kernel reject the outbound ("bad port range", Liu log
+	// 2026-12-23, all HY2 delay tests failed at core creation).
+	if !ok || len(ports) != 1 || ports[0] != "20000:30000" {
 		t.Fatalf("server_ports = %v", out["server_ports"])
 	}
 	if out["hop_interval"] != "30s" || out["up_mbps"] != 50 || out["down_mbps"] != 100 {

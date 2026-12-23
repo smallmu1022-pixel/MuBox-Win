@@ -667,6 +667,37 @@ func normalizeVLESSEncryption(raw string) (string, bool) {
 	return strings.Join(parts, "."), true
 }
 
+// normalizeServerPorts converts link-style port ranges
+// ("60000-65530", as panels emit in mport=) to the sing-box
+// form ("60000:65530"). Passing the dash form through made the
+// kernel reject the whole outbound ("bad port range:
+// 60000-65530", Liu log 2026-12-23: all 13 HY2 delay tests
+// failed at core creation). Invalid entries are dropped rather
+// than poisoning the config; a single port stays as-is.
+func normalizeServerPorts(in []string) []string {
+	var out []string
+	for _, entry := range in {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		sep := strings.IndexAny(entry, "-:")
+		if sep < 0 {
+			if p, err := strconv.Atoi(entry); err == nil && p >= 1 && p <= 65535 {
+				out = append(out, entry)
+			}
+			continue
+		}
+		start, err1 := strconv.Atoi(strings.TrimSpace(entry[:sep]))
+		end, err2 := strconv.Atoi(strings.TrimSpace(entry[sep+1:]))
+		if err1 != nil || err2 != nil || start < 1 || end > 65535 || start > end {
+			continue
+		}
+		out = append(out, strconv.Itoa(start)+":"+strconv.Itoa(end))
+	}
+	return out
+}
+
 func normalizeBBRProfile(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "conservative", "standard", "aggressive":
@@ -686,16 +717,23 @@ func (n *Node) Outbound(tag string) map[string]any {
 	switch n.Protocol {
 	case "vless":
 		out["uuid"] = n.UUID
-		if enc, ok := normalizeVLESSEncryption(n.Encryption); ok {
+		enc, encrypted := normalizeVLESSEncryption(n.Encryption)
+		if encrypted {
 			out["encryption"] = enc
 		}
-		if n.Flow != "" {
-			// Keep Vision flow on top of the encryption layer:
-			// the Win kernel patch carries lx_vision for exactly
-			// this combo, and dropping flow left the server's
-			// response seed addons unconsumed in the stream —
-			// chain SOCKS handshake then read 18 (seed addons
-			// header) as the SOCKS version (Liu log 2026-12-23).
+		if n.Flow != "" && !encrypted {
+			// Vision flow is NOT sent on top of the encryption
+			// layer. sing-vmess's VisionConn assumes a TLS conn
+			// beneath it; over the encryption CommonConn the
+			// response seed addons leak into the payload stream
+			// (chain SOCKS handshake read 18, the seed addons
+			// header, as the SOCKS version; airport direct TLS
+			// was corrupted the same way — Liu log 2026-12-23
+			// 13:16, probe HTTPS passing was not proof). Plain
+			// VLESS over the encryption layer is the working
+			// combination; the kernel additionally strips any
+			// response addons the server still sends. Flow is
+			// kept in the stored node, only not emitted here.
 			out["flow"] = n.Flow
 		}
 		if pe := normalizePacketEncoding(n.PacketEncoding); pe != "" {
@@ -741,8 +779,8 @@ func (n *Node) Outbound(tag string) map[string]any {
 		if n.BBRProfile != "" {
 			out["bbr_profile"] = n.BBRProfile
 		}
-		if len(n.ServerPorts) > 0 {
-			out["server_ports"] = n.ServerPorts
+		if ports := normalizeServerPorts(n.ServerPorts); len(ports) > 0 {
+			out["server_ports"] = ports
 		}
 		if n.HopInterval != "" {
 			out["hop_interval"] = n.HopInterval

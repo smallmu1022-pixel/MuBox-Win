@@ -30,15 +30,16 @@ diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
  	"github.com/sagernet/sing-box/transport/v2ray"
  	"github.com/sagernet/sing-vmess/packetaddr"
  	"github.com/sagernet/sing-vmess/vless"
-@@ -46,6 +47,7 @@
+@@ -46,6 +47,8 @@
  	transport       adapter.V2RayClientTransport
  	packetAddr      bool
  	xudp            bool
 +	encryption      *encryption.ClientInstance
++	flow            string
  }
  
  func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VLESSOutboundOptions) (adapter.Outbound, error) {
-@@ -96,6 +98,17 @@
+@@ -96,6 +99,18 @@
  			return nil, E.New("unknown packet encoding: ", *options.PacketEncoding)
  		}
  	}
@@ -47,6 +48,7 @@ diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
 +		// not kill the whole box; treat it as off. The app layer
 +		// filters these too; this is the kernel-side belt.
 +		if encryptionConfig, err := parseClientEncryption(options.Encryption); err == nil {
++			outbound.flow = options.Flow
 +			outbound.encryption = &encryption.ClientInstance{}
 +			if err := outbound.encryption.Init(encryptionConfig.keys, encryptionConfig.xorMode, encryptionConfig.seconds, encryptionConfig.padding); err != nil {
 +				return nil, E.Cause(err, "initialize encryption")
@@ -56,7 +58,7 @@ diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
  	outbound.client, err = vless.NewClient(options.UUID, options.Flow, logger)
  	if err != nil {
  		return nil, err
-@@ -206,6 +219,10 @@
+@@ -206,6 +221,10 @@
  	} else {
  		conn, err = h.dialer.DialContext(ctx, N.NetworkTCP, h.serverAddr)
  	}
@@ -67,7 +69,7 @@ diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
  	if err != nil {
  		return nil, err
  	}
-@@ -252,6 +269,10 @@
+@@ -252,6 +271,10 @@
  		common.Close(conn)
  		return nil, err
  	}
@@ -82,7 +84,7 @@ diff --git a/protocol/vless/mubox_encryption.go b/protocol/vless/mubox_encryptio
 new file mode 100644
 --- /dev/null
 +++ b/protocol/vless/mubox_encryption.go
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,253 @@
 +package vless
 +
 +// lx: parsing for the VLESS `encryption` spec string (SPEC 032). Kept in its own
@@ -93,6 +95,7 @@ new file mode 100644
 +import (
 +	"context"
 +	"encoding/base64"
++	"io"
 +	"net"
 +	"strings"
 +	"sync/atomic"
@@ -141,7 +144,52 @@ new file mode 100644
 +		common.Close(conn)
 +		return nil, E.Cause(err, "encryption handshake")
 +	}
++	if h.flow == "" {
++		// MuBox: an encryption server may still send response
++		// seed addons even without Vision flow; sing-vmess's
++		// plain Conn does not consume them, so they leak into
++		// the payload (chain SOCKS read 18 as its version,
++		// Liu log 2026-12-23). Strip them below the VLESS
++		// client. With flow set, VisionConn owns the seed.
++		return &responseAddonStripConn{Conn: encryptedConn}, nil
++	}
 +	return encryptedConn, nil
++}
++
++// responseAddonStripConn rewrites the first VLESS response
++// header [version][addonLen][addons...] to [version][0],
++// dropping the addons, and passes the rest of the stream
++// through untouched.
++type responseAddonStripConn struct {
++	net.Conn
++	headerDone bool
++	pending    []byte
++}
++
++func (c *responseAddonStripConn) Read(b []byte) (int, error) {
++	if len(c.pending) > 0 {
++		n := copy(b, c.pending)
++		c.pending = c.pending[n:]
++		return n, nil
++	}
++	if c.headerDone {
++		return c.Conn.Read(b)
++	}
++	var header [2]byte
++	if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
++		return 0, err
++	}
++	c.headerDone = true
++	if header[0] == 0 && header[1] > 0 {
++		if _, err := io.CopyN(io.Discard, c.Conn, int64(header[1])); err != nil {
++			return 0, err
++		}
++		header[1] = 0
++	}
++	c.pending = header[:]
++	n := copy(b, c.pending)
++	c.pending = c.pending[n:]
++	return n, nil
 +}
 +
 +// guardHandshake bounds the READ side of the handshake by the dial context and
