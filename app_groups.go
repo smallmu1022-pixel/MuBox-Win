@@ -258,11 +258,71 @@ func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	}
 }
 
+// RenameGroup renames any group, including the built-in 自建节点
+// group and custom groups (Liu: 订阅分组包括自建节点都可以改名）.
+func (a *App) RenameGroup(id, name string) Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	out, err := group.RenameGroup(a.groups, id, name)
+	if err != nil {
+		return a.statusLocked(err.Error())
+	}
+	a.groups = out
+	// Keep node Source labels in step with the new group name.
+	if g, ok := a.groupByIDLocked(id); ok {
+		for _, n := range a.nodes {
+			if n.GroupID == id && n.Source != "" {
+				n.Source = g.Name
+			}
+		}
+		return a.statusLocked("分组已改名为「" + g.Name + "」")
+	}
+	return a.statusLocked("分组不存在")
+}
+
+// PreviewImportText previews pasted node links without saving, so
+// the confirm dialog can offer the target-group choice (existing
+// group or a new group) before anything persists.
+func (a *App) PreviewImportText(text string) ImportPreview {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ImportPreview{Errors: []string{"请先粘贴节点链接"}}
+	}
+	res := node.ParseImport(text)
+	if len(res.Nodes) == 0 {
+		msg := "没有可导入的节点"
+		if len(res.Errors) > 0 {
+			msg += "：" + strings.Join(res.Errors, "；")
+		}
+		return ImportPreview{Errors: []string{msg}}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	opts := subscriptionOptions{preResolve: true, server: group.PreResolveCloudflare}
+	manualName := "自建节点"
+	for _, g := range a.groups {
+		if g.ID == group.ManualGroupID {
+			manualName = g.Name
+			opts = subscriptionOptions{g.AutoUpdate, g.PreResolveEnabled(), g.PreResolveServerChoice(), g.DNSOverrideEnabled()}
+		}
+	}
+	token := fmt.Sprintf("imp-%d", time.Now().UnixNano())
+	a.pendingImp = &pendingImport{token: token, kind: "text", name: manualName, text: text}
+	return ImportPreview{
+		Token: token, Kind: "text", Name: manualName,
+		NodeCount: len(res.Nodes), Skipped: res.Skipped, Errors: res.Errors,
+		DNSPreResolve: opts.preResolve, AutoUpdate: opts.autoUpdate,
+		DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
+	}
+}
+
 // ConfirmImportPreview saves a previewed import with the user's
 // DNS 预解析 choice: checked saves the per-subscription toggle on
 // and pre-resolves all node domains in the background; unchecked
 // saves it off (the 配置管理 group menu reflects the same state).
-func (a *App) ConfirmImportPreview(token string, autoUpdate, dnsPreResolve bool, dnsServer string, dnsOverride bool) ImportSummary {
+func (a *App) ConfirmImportPreview(token string, autoUpdate, dnsPreResolve bool, dnsServer string, dnsOverride bool, targetGroupID, newGroupName string) ImportSummary {
 	opts := subscriptionOptions{autoUpdate, dnsPreResolve, group.NormalizePreResolveServer(dnsServer), dnsOverride}
 	a.mu.Lock()
 	pending := a.pendingImp
@@ -272,28 +332,50 @@ func (a *App) ConfirmImportPreview(token string, autoUpdate, dnsPreResolve bool,
 	}
 	a.pendingImp = nil
 	if pending.kind == "text" {
-		// Clipboard node links land in 自建节点; the checkbox choice
-		// is stored on that group and honoured immediately.
+		// Node links land in the group chosen in the confirm dialog:
+		// an existing group, or a newly created custom group when
+		// newGroupName is set. Empty target = built-in manual group
+		// (legacy callers). The options choice is stored on the
+		// target group and honoured immediately.
 		a.ensureManualLocked()
+		targetID := strings.TrimSpace(targetGroupID)
+		if strings.TrimSpace(newGroupName) != "" {
+			ng, err := group.NewCustomGroup(a.groups, newGroupName)
+			if err != nil {
+				a.mu.Unlock()
+				return ImportSummary{Errors: []string{err.Error()}}
+			}
+			a.groups = append(a.groups, ng)
+			targetID = ng.ID
+		}
+		if targetID == "" {
+			targetID = group.ManualGroupID
+		}
+		target, ok := a.groupByIDLocked(targetID)
+		if !ok {
+			a.mu.Unlock()
+			return ImportSummary{Errors: []string{"目标分组不存在，请重新选择分组"}}
+		}
 		for i := range a.groups {
-			if a.groups[i].ID == group.ManualGroupID {
+			if a.groups[i].ID == targetID {
 				a.groups[i].SetPreResolveEnabled(opts.preResolve)
 				a.groups[i].DNSPreResolveServer = opts.server
 				a.groups[i].SetDNSOverride(opts.dnsOverride)
 			}
 		}
+		a.saveNodesLocked()
 		a.mu.Unlock()
-		sum := a.importText(pending.text, "")
+		sum := a.importTextToGroup(pending.text, "", targetID)
 		if sum.Added > 0 {
-			sum.Message = fmt.Sprintf("剪贴板导入完成：成功 %d 个节点", sum.Added)
+			sum.Message = fmt.Sprintf("导入完成：成功 %d 个节点到分组「%s」", sum.Added, target.Name)
 			if sum.Skipped > 0 {
 				sum.Message += fmt.Sprintf("，跳过 %d 个（重复/信息节点）", sum.Skipped)
 			}
 			if opts.preResolve {
-				go a.preResolveGroup(group.ManualGroupID)
+				go a.preResolveGroup(targetID)
 			}
-		} else {
-			sum.Message = "剪贴板导入失败：没有可导入的节点"
+		} else if len(sum.Errors) == 0 {
+			sum.Message = "导入失败：没有可导入的节点"
 		}
 		return sum
 	}
@@ -550,7 +632,7 @@ func (a *App) DeleteGroup(id string) Status {
 		a.selected = 0
 	}
 	a.saveNodesLocked()
-	return a.statusLocked("已删除订阅分组「" + name + "」")
+	return a.statusLocked("已删除分组「" + name + "」")
 }
 
 // ---------- selection by id / fastest ----------

@@ -72,8 +72,8 @@ const I18N = {
     testDone: "测速完成。", testCancelled: "已取消测速。", fastestUnsupported: "此构建不支持选最快。",
     testingProgress: "测速中 {done} / {total}",
     addSub: "添加订阅", subNamePh: "订阅名称，如 顺畅网络", subUrlPh: "订阅地址 https://...",
-    importLinks: "导入链接", importTextPh: "粘贴节点链接（一行一个），导入到自建节点",
-    importBtn: "导入到自建节点", emptyGroups: "暂无分组，点右上角＋添加订阅或导入链接。",
+    importLinks: "导入链接", importTextPh: "粘贴节点链接（一行一个），下一步选择导入分组",
+    importBtn: "导入", targetGroup: "导入到分组", newGroup: "＋ 新建分组", newGroupNamePh: "新分组名称", renameGroup: "改名", emptyGroups: "暂无分组，点右上角＋添加订阅或导入链接。",
     badgeDisabled: "已禁用", subKind: "订阅", expireAt: "到期 {date}",
     selfBuiltMeta: "自建节点 · 剪贴板导入", updatedAt: "更新于 {time}",
     editSubNamePh: "订阅名称", save: "保存", groupMenuAria: "分组菜单",
@@ -235,8 +235,8 @@ const I18N = {
     fastestUnsupported: "This build does not support picking the fastest node.",
     testingProgress: "Testing {done} / {total}",
     addSub: "Add Subscription", subNamePh: "Subscription name", subUrlPh: "Subscription URL https://...",
-    importLinks: "Import Links", importTextPh: "Paste node links (one per line) into My Nodes",
-    importBtn: "Import to My Nodes", emptyGroups: "No groups yet. Tap + at the top right to add a subscription or import links.",
+    importLinks: "Import Links", importTextPh: "Paste node links (one per line), then choose the target group",
+    importBtn: "Import", targetGroup: "Import to group", newGroup: "+ New group", newGroupNamePh: "New group name", renameGroup: "Rename", emptyGroups: "No groups yet. Tap + at the top right to add a subscription or import links.",
     badgeDisabled: "Disabled", subKind: "Subscription", expireAt: "Expires {date}",
     selfBuiltMeta: "My Nodes · clipboard import", updatedAt: "Updated {time}",
     editSubNamePh: "Subscription name", save: "Save", groupMenuAria: "Group menu",
@@ -998,7 +998,8 @@ function renderNodes() {
     const ul = document.createElement("ul");
     ul.className = "nodeList";
     for (const n of sortNodes(items)) {
-      const isManual = n.groupId === "manual";
+      const grpOfNode = groups.find((g) => g.id === (n.groupId || "manual"));
+      const isManual = !grpOfNode || grpOfNode.kind !== "subscription";
       const li = document.createElement("li");
       li.className = "nodeRow" + (n.selected ? " selected" : "") + (n.disabled ? " disabled" : "");
       const nameEl = document.createElement("span");
@@ -1334,8 +1335,16 @@ function renderGroups() {
     saveBtn.className = "primaryBtn";
     saveBtn.textContent = t("save");
     const editOptions = buildOptionsControls(g);
+    if (!isSub) { editUrl.hidden = true; editOptions.el.hidden = true; }
     editForm.dataset.groupId = g.id;
     saveBtn.onclick = () => run(async () => {
+      if (!isSub) {
+        // 自建/自定义分组改名 (Liu: 包括自建节点都可以改名)
+        if (!hasMethod("RenameGroup")) { setMessage(t("editSubUnsupported")); return; }
+        renderStatus(await App().RenameGroup(g.id, editName.value.trim()));
+        await refresh();
+        return;
+      }
       if (!hasMethod("EditSubscription") || !hasMethod("SetGroupOptions")) {
         setMessage(t("editSubUnsupported")); return;
       }
@@ -1413,7 +1422,17 @@ function renderGroups() {
         renderStatus(await App().DeleteGroup(g.id));
         await refresh();
       }, true);
+      addMenuItem(t("renameGroup"), async () => { editForm.hidden = false; editName.focus(); });
     } else {
+      addMenuItem(t("renameGroup"), async () => { editForm.hidden = false; editName.focus(); });
+      if (g.id !== "manual") {
+        addMenuItem(t("menuDelete"), async () => {
+          if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
+          if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
+          renderStatus(await App().DeleteGroup(g.id));
+          await refresh();
+        }, true);
+      }
       const hint = document.createElement("div");
       hint.className = "menuHint";
       hint.textContent = t("selfBuiltMenuHint");
@@ -1442,10 +1461,14 @@ $("addSubBtn").onclick = () => run(async () => {
 $("importBtn").onclick = () => run(async () => {
   const text = $("importText").value.trim();
   if (!text) { setMessage(t("fillImport")); return; }
-  showResult(await App().ImportText(text));
-  $("importText").value = "";
+  if (!hasMethod("PreviewImportText")) { setMessage(t("importPreviewUnsupported")); return; }
+  const preview = await App().PreviewImportText(text);
+  if (!preview || !preview.token) {
+    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
+    return;
+  }
   $("importOverlay").hidden = true;
-  await refresh();
+  openImportPreview(preview, () => { $("importText").value = ""; });
 });
 
 /* ---------- 设置控件绑定（连接与启动 / 路由 / DNS / 关于） ---------- */
@@ -2439,12 +2462,35 @@ function readOptionsDialog() {
     dnsOverride: $("optDnsOverride").checked,
   };
 }
+function fillImportTargetGroups() {
+  const sel = $("importTargetGroup");
+  sel.textContent = "";
+  for (const g of groups) {
+    const opt = document.createElement("option");
+    opt.value = g.id;
+    opt.textContent = g.name;
+    sel.appendChild(opt);
+  }
+  const opt = document.createElement("option");
+  opt.value = "__new__";
+  opt.textContent = t("newGroup");
+  sel.appendChild(opt);
+  sel.value = groups.some((g) => g.id === "manual") ? "manual" : (groups[0] ? groups[0].id : "__new__");
+  $("importNewGroupName").hidden = sel.value !== "__new__";
+  $("importNewGroupName").value = "";
+}
+$("importTargetGroup").onchange = () => {
+  $("importNewGroupName").hidden = $("importTargetGroup").value !== "__new__";
+  if (!$("importNewGroupName").hidden) $("importNewGroupName").focus();
+};
 function openImportPreview(preview, onSaved) {
   groupOptionsId = "";
   importPreviewToken = preview.token || "";
   importPreviewDone = onSaved || null;
   $("importPreviewTitle").textContent = t("confirmSaveImport");
   $("optAutoUpdateRow").hidden = preview.kind === "text";
+  $("importTargetRow").hidden = preview.kind !== "text";
+  if (preview.kind === "text") fillImportTargetGroups();
   $("importPreviewInfo").textContent = t(
     preview.existing ? "importPreviewExisting" : "importPreviewInfo",
     { name: preview.name || "", n: preview.nodeCount || 0 });
@@ -2461,6 +2507,7 @@ function openGroupOptions(g) {
   groupOptionsId = g.id;
   $("importPreviewTitle").textContent = t("subOptions");
   $("optAutoUpdateRow").hidden = false;
+  $("importTargetRow").hidden = true;
   $("importPreviewInfo").textContent = g.name || "";
   setOptionsDialog(g.autoUpdate, g.dnsPreResolve, g.dnsPreResolveServer, g.dnsOverride);
   $("importPreviewError").textContent = "";
@@ -2505,8 +2552,11 @@ $("importPreviewSaveBtn").onclick = () => run(async () => {
   const token = importPreviewToken;
   const done = importPreviewDone;
   closeImportPreview(false);
+  const targetSel = $("importTargetGroup").value;
+  const newName = targetSel === "__new__" ? $("importNewGroupName").value.trim() : "";
   const res = await App().ConfirmImportPreview(
-    token, opts.autoUpdate, opts.dnsPreResolve, opts.server, opts.dnsOverride);
+    token, opts.autoUpdate, opts.dnsPreResolve, opts.server, opts.dnsOverride,
+    targetSel === "__new__" ? "" : targetSel, newName);
   if (done) done();
   await refresh();
   if (res) showResult(res);

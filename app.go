@@ -175,15 +175,25 @@ func (a *App) ImportText(text string) ImportSummary {
 }
 
 func (a *App) importText(text, source string) ImportSummary {
+	return a.importTextToGroup(text, source, group.ManualGroupID)
+}
+
+// importTextToGroup imports node links into the chosen target group
+// (single-node import group choice); unknown group is an explicit
+// error, never a silent fall-back to 自建节点.
+func (a *App) importTextToGroup(text, source, groupID string) ImportSummary {
 	res := node.ParseImport(text)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ensureManualLocked()
+	if _, ok := a.groupByIDLocked(groupID); !ok {
+		return ImportSummary{Errors: []string{"目标分组不存在，请重新选择分组"}, Total: len(a.nodes)}
+	}
 	added := 0
 	for _, n := range res.Nodes {
 		n.Source = source
-		n.GroupID = group.ManualGroupID
-		if a.nodeExistsLocked(n.ID(), group.ManualGroupID) {
+		n.GroupID = groupID
+		if a.nodeExistsLocked(n.ID(), groupID) {
 			res.Skipped++
 			continue
 		}

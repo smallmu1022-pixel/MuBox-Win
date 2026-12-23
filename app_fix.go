@@ -52,8 +52,16 @@ type ManualNodeEdit struct {
 	Candidates []ManualNodeCandidate `json:"candidates"`
 }
 
-func isManualNode(n *node.Node) bool {
-	return n.GroupID == group.ManualGroupID || n.GroupID == ""
+// isManualNode: built-in manual group, legacy empty group, or a
+// custom (manual-kind) group — all hand-imported, editable and
+// chain-front capable. Subscription nodes stay read-only.
+// Caller holds a.mu (or the node list is otherwise stable).
+func (a *App) isManualNode(n *node.Node) bool {
+	if n.GroupID == group.ManualGroupID || n.GroupID == "" {
+		return true
+	}
+	g, ok := a.groupByIDLocked(n.GroupID)
+	return ok && g.Kind == group.KindManual
 }
 
 // GetManualNodeEdit returns the editor state for a manual node:
@@ -75,7 +83,7 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 	self := a.nodes[idx]
 	edit.Name = self.Name
 	edit.Fields = self.Fields()
-	if !isManualNode(self) {
+	if !a.isManualNode(self) {
 		return edit
 	}
 	edit.FrontNames = append(edit.FrontNames, a.settings.ChainFronts...)
@@ -87,7 +95,7 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 	// order is preserved within each class.
 	for _, manualClass := range []bool{false, true} {
 		for i, n := range a.nodes {
-			if i == idx || isManualNode(n) != manualClass {
+			if i == idx || a.isManualNode(n) != manualClass {
 				continue
 			}
 			// Information entries （剩余流量/重置/到期） are not real
@@ -176,7 +184,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 		return a.statusLocked("节点不存在")
 	}
 	self := a.nodes[idx]
-	if !isManualNode(self) {
+	if !a.isManualNode(self) {
 		return a.statusLocked("只有自建节点可以编辑，订阅节点请在订阅里管理")
 	}
 	name = strings.TrimSpace(name)
@@ -289,7 +297,7 @@ func (a *App) AddSocksNode(name, server string, port int, username, password str
 	for _, existing := range a.nodes {
 		// Same endpoint+account under a different name is still a
 		// duplicate (the ID differs only because the name does).
-		if isManualNode(existing) && existing.Protocol == "socks" &&
+		if a.isManualNode(existing) && existing.Protocol == "socks" &&
 			existing.Server == n.Server && existing.Port == n.Port &&
 			existing.Username == n.Username && existing.Password == n.Password {
 			return ImportSummary{
