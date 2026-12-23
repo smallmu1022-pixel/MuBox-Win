@@ -34,10 +34,15 @@ type Node struct {
 	Flow           string // vless
 	PacketEncoding string // vless: ""|xudp|packet
 	// Encryption is VLESS Encryption (mlkem768x25519plus...);
-	// "" or "none" means off. Dropping a non-none value (the old
-	// behaviour) makes the server reject every handshake, so the
-	// node connects on Android (which passes it through) but
-	// times out on Win.
+	// "" or "none" means off. It is parsed and stored so node
+	// data round-trips, but the Win kernel (upstream sing-box
+	// 1.15.0-beta.4) has no such outbound field — Android's
+	// kernel carries a private patch for it. Emitting it makes
+	// the kernel reject the WHOLE config (unknown field
+	// "encryption"), killing every node incl. SOCKS chains
+	// whose fronts are encryption VLESS nodes (Liu device
+	// report 2026-12-23). Outbound therefore never emits it,
+	// and callers must gate encryption nodes explicitly.
 	Encryption string
 
 	Security string // reality|tls|none
@@ -559,6 +564,16 @@ func normalizeFlow(flow string) string {
 	return flow
 }
 
+// HasVLESSEncryption reports whether this node requires VLESS
+// Encryption, which the Win kernel cannot dial (see Encryption).
+func (n *Node) HasVLESSEncryption() bool {
+	if n == nil || n.Protocol != "vless" {
+		return false
+	}
+	e := strings.TrimSpace(n.Encryption)
+	return e != "" && !strings.EqualFold(e, "none")
+}
+
 // Outbound renders the sing-box outbound object for this node.
 func (n *Node) Outbound(tag string) map[string]any {
 	out := map[string]any{
@@ -570,12 +585,10 @@ func (n *Node) Outbound(tag string) map[string]any {
 	switch n.Protocol {
 	case "vless":
 		out["uuid"] = n.UUID
-		encryption := strings.TrimSpace(n.Encryption)
-		if encryption != "" && !strings.EqualFold(encryption, "none") {
-			out["encryption"] = encryption
-		} else if n.Flow != "" {
-			// Vision flow and VLESS Encryption are mutually
-			// exclusive; Android drops flow when encryption is on.
+		// Never emit "encryption": upstream sing-box rejects the
+		// whole config on the unknown field. Encryption nodes are
+		// gated by callers (explicit error / front filtering).
+		if !n.HasVLESSEncryption() && n.Flow != "" {
 			out["flow"] = n.Flow
 		}
 		if pe := normalizePacketEncoding(n.PacketEncoding); pe != "" {

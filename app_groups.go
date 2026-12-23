@@ -883,14 +883,18 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	// Chain exit in the test set measures through its checked
 	// fronts (real chained delay), never a direct dial to the exit.
 	chainFronts := map[string][]*node.Node{}
-	for _, n := range nodes {
+	// Per-node pre-errors (e.g. all checked fronts are VLESS
+	// Encryption): only that exit fails, the rest of the group
+	// still measures — failAll here killed the whole group.
+	preErr := map[int]string{}
+	for i, n := range nodes {
 		if len(a.settings.FrontNamesFor(n.Name)) == 0 {
 			continue
 		}
 		fronts, ferr := a.settings.ResolveFronts(a.nodes, n)
 		if ferr != nil {
-			a.mu.Unlock()
-			return failAll(ferr.Error())
+			preErr[i] = ferr.Error()
+			continue
 		}
 		if len(fronts) > 0 {
 			chainFronts[n.Name] = fronts
@@ -905,8 +909,16 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	// ping and distort it (Android dials the physical network).
 	var tcpIdx, coreIdx []int
 	for i, n := range nodes {
-		if delay.NeedsCoreTest(n.Protocol, n.Transport) ||
-			len(chainFronts[n.Name]) > 0 {
+		if _, bad := preErr[i]; bad {
+			continue
+		}
+		needsCore := delay.NeedsCoreTest(n.Protocol, n.Transport) ||
+			len(chainFronts[n.Name]) > 0
+		if needsCore && n.HasVLESSEncryption() {
+			preErr[i] = "Win 内核暂不支持 VLESS Encryption 节点"
+			continue
+		}
+		if needsCore {
 			coreIdx = append(coreIdx, i)
 		} else {
 			tcpIdx = append(tcpIdx, i)
@@ -951,6 +963,12 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 				"id": r.ID, "delayMs": r.DelayMs,
 			})
 		}
+	}
+
+	for i, msg := range preErr {
+		r := delay.Result{ID: nodes[i].ID(), Name: nodes[i].Name, DelayMs: -1, Error: msg}
+		results[i] = r
+		emit(r, true)
 	}
 
 	// TCP ping phase (pre-resolved IP when available: resolution

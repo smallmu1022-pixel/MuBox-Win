@@ -120,3 +120,22 @@ func TestChainFrontsPerExit(t *testing.T) {
 		t.Fatalf("rename key: %v", got)
 	}
 }
+
+// Encryption fronts are skipped (remaining fronts still chain);
+// all-encryption fronts error explicitly instead of killing the
+// whole config with unknown field "encryption".
+func TestResolveFrontsSkipsEncryptionFronts(t *testing.T) {
+	exit := mustNode(t, "socks://u:p@203.0.113.1:1080#uk-exit")
+	enc := mustNode(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.PUB&security=tls&sni=example.com#enc-front")
+	hy2 := mustNode(t, "hysteria2://pass@example.com:443?sni=example.com#hy2-front")
+	s := Settings{}
+	s.SetChainFronts("uk-exit", []string{"enc-front", "hy2-front"})
+	fronts, err := s.ResolveFronts([]*node.Node{exit, enc, hy2}, exit)
+	if err != nil || len(fronts) != 1 || fronts[0].Name != "hy2-front" {
+		t.Fatalf("encryption front must be skipped, hy2 kept: %v %v", fronts, err)
+	}
+	s.SetChainFronts("uk-exit", []string{"enc-front"})
+	if _, err := s.ResolveFronts([]*node.Node{exit, enc, hy2}, exit); err == nil {
+		t.Fatal("all-encryption fronts must error explicitly")
+	}
+}
