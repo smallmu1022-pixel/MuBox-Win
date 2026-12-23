@@ -43,7 +43,46 @@ func TestWS404SingleHostHeader(t *testing.T) {
 		TransportHeaders: map[string]string{"host": "wrong.example.com"}}
 	tr := n.transportOptions()
 	headers, _ := tr["headers"].(map[string]any)
-	if len(headers) != 1 || headers["Host"] != "jp.example.com" {
+	hostCount := 0
+	for k := range headers {
+		if k == "Host" || k == "host" {
+			hostCount++
+		}
+	}
+	if hostCount != 1 || headers["Host"] != "jp.example.com" {
 		t.Fatalf("duplicate host headers: %v", headers)
+	}
+}
+
+// 良心云 WS 404 (Liu log 2026-12-23, 0.2.1): pinned IP fixed, WS
+// upgrade still 404. Android OutboundFixer sends a browser
+// User-Agent on every WS upgrade; Win sent none.
+func TestWSBrowserUserAgentLikeAndroid(t *testing.T) {
+	// No fp -> Firefox UA, empty path -> "/".
+	n, err := ParseLink("vless://00000000-1111-2222-3333-444444444444@cdn.example.net:443?security=tls&type=ws&host=jp.example.com#JP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := n.transportOptions()
+	headers, _ := tr["headers"].(map[string]any)
+	ua, _ := headers["User-Agent"].(string)
+	if ua == "" || tr["path"] != "/" {
+		t.Fatalf("ws UA/path not defaulted like Android: path=%v headers=%v", tr["path"], headers)
+	}
+	// chrome fp -> Chrome UA.
+	n2, err := ParseLink("vless://00000000-1111-2222-3333-444444444444@cdn.example.net:443?security=tls&type=ws&host=jp.example.com&path=%2Fws&fp=chrome#JP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, _ := n2.transportOptions()["headers"].(map[string]any)
+	if ua2, _ := h2["User-Agent"].(string); len(ua2) < 7 || ua2[:7] != "Mozilla" {
+		t.Fatalf("chrome ws UA missing: %v", h2)
+	}
+	// Stored User-Agent is never overwritten.
+	stored := &Node{Protocol: "vless", Transport: "ws", Path: "/ws", Host: "jp.example.com",
+		TransportHeaders: map[string]string{"User-Agent": "Custom/1.0"}}
+	h3, _ := stored.transportOptions()["headers"].(map[string]any)
+	if h3["User-Agent"] != "Custom/1.0" {
+		t.Fatalf("stored UA overwritten: %v", h3)
 	}
 }

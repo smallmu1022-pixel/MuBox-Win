@@ -631,7 +631,14 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if g, ok := a.groupByIDLocked(exit.GroupID); ok {
 		exitOverride = g.DNSOverrideEnabled()
 	}
-	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d", exit.Name, frontNames, exit.Transport, exit.Security, exit.HasVLESSEncryption(), hitExit, exitOverride, len(serverIP), len(jobs)))
+	// WS field presence only (path length, never the path itself):
+	// a 404 upgrade with ws_path_len=0/ws_host=false points at
+	// lost subscription fields, with both present at the vhost.
+	wsDiag := ""
+	if exit.Transport == "ws" {
+		wsDiag = fmt.Sprintf(" ws_path_len=%d ws_host=%v ws_max_early_data=%d", len(exit.Path), exit.Host != "", exit.MaxEarlyData)
+	}
+	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d%s", exit.Name, frontNames, exit.Transport, exit.Security, exit.HasVLESSEncryption(), hitExit, exitOverride, len(serverIP), len(jobs), wsDiag))
 	// Kernel log always lands in core.log: info level when the
 	// running-log switch is on, warn level (errors only) when it
 	// is off. Gating the file on the switch meant a core that

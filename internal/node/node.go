@@ -1064,8 +1064,12 @@ func (n *Node) transportOptions() map[string]any {
 		return map[string]any{"type": "quic"}
 	case "ws":
 		tr := map[string]any{"type": "ws"}
+		// Android always emits a path ("/" when the link carries
+		// none); omitting it leaves the kernel default to chance.
 		if n.Path != "" {
 			tr["path"] = normPath(n.Path)
+		} else {
+			tr["path"] = "/"
 		}
 		headers := extraHeaders(true)
 		if headers == nil {
@@ -1088,6 +1092,26 @@ func (n *Node) transportOptions() map[string]any {
 			host := firstNonEmpty(n.SNI, n.Server)
 			if host != "" && net.ParseIP(host) == nil {
 				headers["Host"] = host
+			}
+		}
+		// Android OutboundFixer adds a browser User-Agent to every
+		// WS upgrade that lacks one; some airport CDN/WAF vhosts
+		// answer the kernel's bare upgrade with 404 (Liu log
+		// 2026-12-23: 良心云 WS node, 80x 404 after the pinned-IP
+		// fix). Mirror Android exactly: Chrome UA when the uTLS
+		// fingerprint mentions chrome, Firefox UA otherwise, and
+		// never overwrite a stored User-Agent.
+		hasUA := false
+		for k := range headers {
+			if strings.EqualFold(k, "user-agent") {
+				hasUA = true
+			}
+		}
+		if !hasUA {
+			if strings.Contains(strings.ToLower(n.FP), "chrome") {
+				headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
+			} else {
+				headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0"
 			}
 		}
 		if len(headers) > 0 {
