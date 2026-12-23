@@ -125,7 +125,7 @@ func TestChainFrontsPerExit(t *testing.T) {
 // carries the client half).
 func TestResolveFrontsKeepsEncryptionFronts(t *testing.T) {
 	exit := mustNode(t, "socks://u:p@203.0.113.1:1080#uk-exit")
-	enc := mustNode(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.PUB&security=tls&sni=example.com#enc-front")
+	enc := mustNode(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&security=tls&sni=example.com#enc-front")
 	hy2 := mustNode(t, "hysteria2://pass@example.com:443?sni=example.com#hy2-front")
 	s := Settings{}
 	s.SetChainFronts("uk-exit", []string{"enc-front", "hy2-front"})

@@ -560,13 +560,71 @@ func normalizeFlow(flow string) string {
 }
 
 // HasVLESSEncryption reports whether this node requires VLESS
-// Encryption (see Encryption).
+// Encryption (see Encryption). Only a syntactically valid
+// mlkem768x25519plus spec counts: panels also emit placeholder
+// single tokens (e.g. "auto", VMess cipher names) on plain
+// VLESS nodes, and passing one through made the kernel reject
+// the whole config at outbound creation ("parse encryption:
+// ... got 1 segments", Liu log 2026-12-23) — every node in
+// the box died, not just that one. Invalid values are treated
+// as off (flow kept), matching how those servers behave.
 func (n *Node) HasVLESSEncryption() bool {
 	if n == nil || n.Protocol != "vless" {
 		return false
 	}
-	e := strings.TrimSpace(n.Encryption)
-	return e != "" && !strings.EqualFold(e, "none")
+	_, ok := normalizeVLESSEncryption(n.Encryption)
+	return ok
+}
+
+// normalizeVLESSEncryption validates an encryption spec the
+// same way the kernel parser does (method.appearance.rtt
+// [padding...].key...) and returns it with base64 padding
+// stripped from key segments (kernel decodes RawURLEncoding;
+// some panels emit padded keys, which previously killed the
+// whole config too).
+func normalizeVLESSEncryption(raw string) (string, bool) {
+	e := strings.TrimSpace(raw)
+	if e == "" || strings.EqualFold(e, "none") {
+		return "", false
+	}
+	parts := strings.Split(e, ".")
+	if len(parts) < 4 || parts[0] != "mlkem768x25519plus" {
+		return "", false
+	}
+	switch parts[1] {
+	case "native", "xorpub", "random":
+	default:
+		return "", false
+	}
+	switch parts[2] {
+	case "0rtt", "1rtt":
+	default:
+		return "", false
+	}
+	keys := 0
+	paddingPhase := true
+	for i, seg := range parts[3:] {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			return "", false
+		}
+		if paddingPhase && len(seg) < 20 {
+			parts[3+i] = seg
+			continue
+		}
+		seg = strings.TrimRight(seg, "=")
+		data, err := base64.RawURLEncoding.DecodeString(seg)
+		if err != nil || (len(data) != 32 && len(data) != 1184) {
+			return "", false
+		}
+		parts[3+i] = seg
+		keys++
+		paddingPhase = false
+	}
+	if keys == 0 {
+		return "", false
+	}
+	return strings.Join(parts, "."), true
 }
 
 // Outbound renders the sing-box outbound object for this node.
@@ -580,8 +638,8 @@ func (n *Node) Outbound(tag string) map[string]any {
 	switch n.Protocol {
 	case "vless":
 		out["uuid"] = n.UUID
-		if n.HasVLESSEncryption() {
-			out["encryption"] = strings.TrimSpace(n.Encryption)
+		if enc, ok := normalizeVLESSEncryption(n.Encryption); ok {
+			out["encryption"] = enc
 			// Vision flow is mutually exclusive with the
 			// encryption layer (Android OutboundFixer rule).
 		} else if n.Flow != "" {

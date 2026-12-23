@@ -224,9 +224,9 @@ func TestEncryptionInGeneratedConfig(t *testing.T) {
 	if strings.Contains(string(raw), `"encryption"`) {
 		t.Fatalf("encryption leaked into config: %s", raw)
 	}
-	enc := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.PUB&security=tls&sni=example.com#enc")
+	enc := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&security=tls&sni=example.com#enc")
 	raw, err = Generate(enc, Options{})
-	if err != nil || !strings.Contains(string(raw), `"encryption": "mlkem768x25519plus.native.0rtt.PUB"`) {
+	if err != nil || !strings.Contains(string(raw), `"encryption": "mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"`) {
 		t.Fatalf("encryption exit config: %v %s", err, raw)
 	}
 	raw, err = Generate(exit, Options{Fronts: []*node.Node{enc}})

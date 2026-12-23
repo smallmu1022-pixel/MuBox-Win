@@ -21,12 +21,12 @@ func TestVlessVisionFlowVariantNormalized(t *testing.T) {
 // (slim/kernel-slim.patch): outbound emits "encryption",
 // flow drops (mutually exclusive, Android rule).
 func TestVlessEncryptionEmittedAndDropsFlow(t *testing.T) {
-	n := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.PUB&security=tls&sni=example.com&flow=xtls-rprx-vision&type=tcp#JP")
+	n := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&security=tls&sni=example.com&flow=xtls-rprx-vision&type=tcp#JP")
 	if !n.HasVLESSEncryption() {
 		t.Fatal("encryption not retained on node")
 	}
 	out := n.Outbound("test-0")
-	if out["encryption"] != "mlkem768x25519plus.native.0rtt.PUB" {
+	if out["encryption"] != "mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" {
 		t.Fatalf("encryption must reach kernel config: %v", out)
 	}
 	if _, hasFlow := out["flow"]; hasFlow {
@@ -40,6 +40,22 @@ func TestVlessEncryptionEmittedAndDropsFlow(t *testing.T) {
 	}
 	if out2["flow"] != "xtls-rprx-vision" {
 		t.Fatalf("flow lost: %v", out2)
+	}
+	// Panel placeholder single tokens (Liu log: HK nodes with a
+	// 1-segment encryption value) must not reach the kernel:
+	// it rejects the whole config and every node dies.
+	for _, bad := range []string{"auto", "aes-128-gcm", "mlkem768x25519plus", "mlkem768x25519plus.native.0rtt.SHORT"} {
+		n3 := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption="+bad+"&security=reality&sni=www.apple.com&pbk=PUBKEY&flow=xtls-rprx-vision&type=tcp#HK")
+		if n3.HasVLESSEncryption() {
+			t.Fatalf("invalid encryption %q must count as off", bad)
+		}
+		out3 := n3.Outbound("test-0")
+		if _, has := out3["encryption"]; has {
+			t.Fatalf("invalid encryption %q must not emit: %v", bad, out3)
+		}
+		if out3["flow"] != "xtls-rprx-vision" {
+			t.Fatalf("flow must survive invalid encryption %q: %v", bad, out3)
+		}
 	}
 }
 
@@ -102,7 +118,7 @@ func TestVlessWsHostHeaderSurvivesIPPinning(t *testing.T) {
 }
 
 func TestVlessEncryptionFromClashAndSingBox(t *testing.T) {
-	yaml := "proxies:\n  - name: JP\n    type: vless\n    server: example.com\n    port: 443\n    uuid: 00000000-1111-2222-3333-444444444444\n    tls: true\n    servername: example.com\n    encryption: mlkem768x25519plus.native.0rtt.PUB\n"
+	yaml := "proxies:\n  - name: JP\n    type: vless\n    server: example.com\n    port: 443\n    uuid: 00000000-1111-2222-3333-444444444444\n    tls: true\n    servername: example.com\n    encryption: mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\n"
 	res, ok := ParseStructuredImport(yaml)
 	if !ok || len(res.Nodes) != 1 {
 		t.Fatalf("clash parse ok=%v nodes=%d errs=%v", ok, len(res.Nodes), res.Errors)
@@ -110,7 +126,7 @@ func TestVlessEncryptionFromClashAndSingBox(t *testing.T) {
 	if res.Nodes[0].Encryption == "" {
 		t.Fatal("clash encryption dropped")
 	}
-	js := `{"outbounds":[{"type":"vless","tag":"JP","server":"example.com","server_port":443,"uuid":"00000000-1111-2222-3333-444444444444","encryption":"mlkem768x25519plus.native.0rtt.PUB","tls":{"enabled":true,"server_name":"example.com"}}]}`
+	js := `{"outbounds":[{"type":"vless","tag":"JP","server":"example.com","server_port":443,"uuid":"00000000-1111-2222-3333-444444444444","encryption":"mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","tls":{"enabled":true,"server_name":"example.com"}}]}`
 	res, ok = ParseStructuredImport(js)
 	if !ok || len(res.Nodes) != 1 {
 		t.Fatalf("sing-box parse ok=%v nodes=%d errs=%v", ok, len(res.Nodes), res.Errors)

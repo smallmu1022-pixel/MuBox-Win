@@ -2,9 +2,16 @@ package settings
 
 import "net"
 
-// EffectiveDNSStrategy resolves "auto" at connect time: a machine
-// with a global IPv6 address prefers IPv6, otherwise IPv4
-// (Android AUTO caliber). Manual strategies pass through.
+// EffectiveDNSStrategy resolves "auto" at connect time.
+// Auto is dual-stack with IPv4 first (prefer_ipv4): both A and
+// AAAA are resolved and IPv6 is used when IPv4 is absent, but
+// node-server domains are not steered onto IPv6 endpoints.
+// The previous auto=prefer_ipv6 on any machine with a global
+// IPv6 address sent airport front domains to IPv6 addresses
+// that reset the connection (Liu log 2026-12-23: front TCP to
+// [2406:...]:443 forcibly closed, chain probe failed, DNS via
+// proxy dead) while the same nodes worked over IPv4. Manual
+// strategies pass through unchanged.
 func (s Settings) EffectiveDNSStrategy() string {
 	if s.DNSStrategy != DNSStrategyAuto {
 		return s.DNSStrategy
@@ -13,9 +20,9 @@ func (s Settings) EffectiveDNSStrategy() string {
 }
 
 func StrategyForIPv6(hasIPv6 bool) string {
-	if hasIPv6 {
-		return DNSStrategyPreferIPv6
-	}
+	// hasIPv6 no longer flips auto to prefer_ipv6 (see above);
+	// kept as a parameter so callers/tests stay explicit.
+	_ = hasIPv6
 	return DNSStrategyPreferIPv4
 }
 

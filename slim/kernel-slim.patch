@@ -584,24 +584,25 @@ diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
  }
  
  func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VLESSOutboundOptions) (adapter.Outbound, error) {
-@@ -96,6 +98,16 @@
+@@ -96,6 +98,17 @@
  			return nil, E.New("unknown packet encoding: ", *options.PacketEncoding)
  		}
  	}
 +	if options.Encryption != "" && options.Encryption != "none" {
-+		encryptionConfig, err := parseClientEncryption(options.Encryption)
-+		if err != nil {
-+			return nil, E.Cause(err, "parse encryption")
-+		}
-+		outbound.encryption = &encryption.ClientInstance{}
-+		if err := outbound.encryption.Init(encryptionConfig.keys, encryptionConfig.xorMode, encryptionConfig.seconds, encryptionConfig.padding); err != nil {
-+			return nil, E.Cause(err, "initialize encryption")
++		// MuBox: an invalid spec (panel placeholder token) must
++		// not kill the whole box; treat it as off. The app layer
++		// filters these too; this is the kernel-side belt.
++		if encryptionConfig, err := parseClientEncryption(options.Encryption); err == nil {
++			outbound.encryption = &encryption.ClientInstance{}
++			if err := outbound.encryption.Init(encryptionConfig.keys, encryptionConfig.xorMode, encryptionConfig.seconds, encryptionConfig.padding); err != nil {
++				return nil, E.Cause(err, "initialize encryption")
++			}
 +		}
 +	}
  	outbound.client, err = vless.NewClient(options.UUID, options.Flow, logger)
  	if err != nil {
  		return nil, err
-@@ -206,6 +218,10 @@
+@@ -206,6 +219,10 @@
  	} else {
  		conn, err = h.dialer.DialContext(ctx, N.NetworkTCP, h.serverAddr)
  	}
@@ -612,7 +613,7 @@ diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
  	if err != nil {
  		return nil, err
  	}
-@@ -252,6 +268,10 @@
+@@ -252,6 +269,10 @@
  		common.Close(conn)
  		return nil, err
  	}
@@ -796,7 +797,7 @@ new file mode 100644
 +	}
 +	switch parts[2] {
 +	case "0rtt":
-+		cfg.seconds = 1
++		cfg.seconds = 0 // MuBox: force 1-RTT; ticket reuse broke chained dials (Liu log 2026-12-23)
 +	case "1rtt":
 +		cfg.seconds = 0
 +	default:
