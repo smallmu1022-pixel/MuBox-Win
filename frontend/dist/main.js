@@ -1195,7 +1195,17 @@ document.addEventListener("click", (ev) => {
 
 function fmtUpdatedAt(v) {
   if (!v) return "";
-  const d = new Date(v);
+  // Backend timestamps are unix seconds (group UpdatedAt, ruleset
+  // ModTime); some callers already converted to milliseconds.
+  // Normalize: numbers below 1e11 are seconds, above are ms.
+  // Without this, seconds fed to Date() render as 1970-01-22.
+  let ms = v;
+  if (typeof v === "number") ms = v < 1e11 ? v * 1000 : v;
+  else if (typeof v === "string" && /^\d+$/.test(v.trim())) {
+    const n = Number(v.trim());
+    ms = n < 1e11 ? n * 1000 : n;
+  }
+  const d = new Date(ms);
   if (isNaN(d.getTime())) return String(v);
   const pad = (x) => String(x).padStart(2, "0");
   return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
