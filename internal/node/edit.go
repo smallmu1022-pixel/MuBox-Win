@@ -499,6 +499,10 @@ func (n *Node) ApplyEdit(f EditFields) error {
 		adv.DisableMTUDiscovery = n.DisableMTUDiscovery
 		adv.Network = n.Network
 		adv.UDPOverTCP = n.UDPOverTCP
+		adv.InitialPacketSize = n.InitialPacketSize
+		adv.UDPOverTCPVersion = n.UDPOverTCPVersion
+		adv.HTTPVersion = n.HTTPVersion
+		adv.HTTPDisableVersionFallback = n.HTTPDisableVersionFallback
 		adv.encodeAdvancedParams(q)
 	}
 	u.RawQuery = q.Encode()

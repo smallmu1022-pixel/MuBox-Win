@@ -69,11 +69,17 @@ type Node struct {
 	ObfsMaxPacketSize   int
 	BBRProfile          string
 	DisableMTUDiscovery bool
+	InitialPacketSize   int // hysteria2 QUIC initial_packet_size
 	// Network restricts the outbound network list (hysteria2/socks).
 	Network []string
 	// SOCKS version from the scheme (4/4a/5) and UDP-over-TCP.
-	SocksVersion string
-	UDPOverTCP   bool
+	SocksVersion      string
+	UDPOverTCP        bool
+	UDPOverTCPVersion int // socks udp_over_tcp.version (1|2)
+	// HTTP outbound version pinning (sing-box http version /
+	// disable_version_fallback); 0 = kernel default.
+	HTTPVersion                int
+	HTTPDisableVersionFallback bool
 
 	// Advanced TLS (see advanced.go). Pins are base64 SHA-256;
 	// certificates are PEM line arrays, as sing-box takes them.
@@ -426,11 +432,18 @@ func ParseLink(raw string) (*Node, error) {
 		n.BBRProfile = normalizeBBRProfile(firstNonEmpty(q.Get("bbr_profile"), q.Get("bbr-profile")))
 		n.ServerPorts = splitList(firstNonEmpty(q.Get("mport"), q.Get("server_ports"), q.Get("serverPorts")))
 		n.HopInterval = normalizeDuration(firstNonEmpty(q.Get("hop_interval"), q.Get("hop-interval"), q.Get("hopInterval")))
-		n.DisableMTUDiscovery = truthy(q.Get("disable_mtu_discovery")) || truthy(q.Get("disable-mtu-discovery"))
+		n.DisableMTUDiscovery = truthy(q.Get("disable_path_mtu_discovery")) || truthy(q.Get("disable-path-mtu-discovery")) ||
+			truthy(q.Get("disable_mtu_discovery")) || truthy(q.Get("disable-mtu-discovery"))
+		n.InitialPacketSize = atoiLoose(firstNonEmpty(q.Get("initial_packet_size"), q.Get("initial-packet-size")))
 	}
-	if n.Protocol == "hysteria2" || n.Protocol == "socks" {
+	if n.Protocol == "hysteria2" || n.Protocol == "socks" ||
+		n.Protocol == "vless" || n.Protocol == "trojan" {
 		if v := strings.TrimSpace(q.Get("network")); v != "" {
-			n.Network = splitList(v)
+			for _, item := range splitList(v) {
+				if item == "tcp" || item == "udp" {
+					n.Network = append(n.Network, item)
+				}
+			}
 		}
 	}
 	if n.Protocol == "socks" {
@@ -438,6 +451,15 @@ func ParseLink(raw string) (*Node, error) {
 			n.SocksVersion = v // invalid values normalize to 5 in Outbound
 		}
 		n.UDPOverTCP = truthy(q.Get("uot")) || truthy(q.Get("udp_over_tcp")) || truthy(q.Get("udp-over-tcp"))
+		n.UDPOverTCPVersion = atoiLoose(firstNonEmpty(q.Get("udp_over_tcp_version"), q.Get("udp-over-tcp-version")))
+		if n.UDPOverTCPVersion > 0 {
+			n.UDPOverTCP = true
+		}
+	}
+	if n.Protocol == "http" {
+		n.HTTPVersion = atoiLoose(firstNonEmpty(q.Get("http_version"), q.Get("version")))
+		n.HTTPDisableVersionFallback = truthy(q.Get("disable_version_fallback")) ||
+			truthy(q.Get("disable-version-fallback"))
 	}
 	if n.Protocol == "vless" && n.Security == "none" {
 		// Many panels omit security=tls on VLESS links. An explicit
@@ -739,8 +761,14 @@ func (n *Node) Outbound(tag string) map[string]any {
 		if pe := normalizePacketEncoding(n.PacketEncoding); pe != "" {
 			out["packet_encoding"] = pe
 		}
+		if len(n.Network) > 0 {
+			out["network"] = n.Network
+		}
 	case "trojan":
 		out["password"] = n.Password
+		if len(n.Network) > 0 {
+			out["network"] = n.Network
+		}
 	case "anytls":
 		out["password"] = n.Password
 		if n.AnyTLSIdleSessionCheckInterval != "" {
@@ -789,7 +817,15 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["network"] = n.Network
 		}
 		if n.DisableMTUDiscovery {
-			out["disable_mtu_discovery"] = true
+			// beta.4 Hysteria2OutboundOptions embeds QUICOptions:
+			// the field is disable_path_mtu_discovery. Emitting
+			// disable_mtu_discovery (hysteria v1 spelling) is an
+			// unknown field and the kernel rejects the WHOLE
+			// config (verified against beta.4 option structs).
+			out["disable_path_mtu_discovery"] = true
+		}
+		if n.InitialPacketSize > 0 {
+			out["initial_packet_size"] = n.InitialPacketSize
 		}
 	case "socks":
 		version := strings.TrimSpace(n.SocksVersion)
@@ -824,7 +860,11 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["network"] = network
 		}
 		if n.UDPOverTCP {
-			out["udp_over_tcp"] = map[string]any{"enabled": true}
+			uot := map[string]any{"enabled": true}
+			if n.UDPOverTCPVersion == 1 || n.UDPOverTCPVersion == 2 {
+				uot["version"] = n.UDPOverTCPVersion
+			}
+			out["udp_over_tcp"] = uot
 		}
 	case "http":
 		if n.Username != "" || n.Password != "" {
@@ -838,6 +878,12 @@ func (n *Node) Outbound(tag string) map[string]any {
 		}
 		if len(n.TransportHeaders) > 0 {
 			out["headers"] = n.TransportHeaders
+		}
+		if n.HTTPVersion >= 1 && n.HTTPVersion <= 3 {
+			out["version"] = n.HTTPVersion
+		}
+		if n.HTTPDisableVersionFallback {
+			out["disable_version_fallback"] = true
 		}
 	}
 	// sing-mux multiplex exists on vless/trojan outbounds (anytls

@@ -89,7 +89,9 @@ func (n *Node) hasAdvanced() bool {
 		n.GRPCPermitWithoutStream ||
 		n.AnyTLSIdleSessionCheckInterval != "" ||
 		n.AnyTLSIdleSessionTimeout != "" || n.AnyTLSMinIdleSession > 0 ||
-		n.AnyTLSClientMetadata != ""
+		n.AnyTLSClientMetadata != "" ||
+		n.InitialPacketSize > 0 || n.UDPOverTCPVersion > 0 ||
+		n.HTTPVersion > 0 || n.HTTPDisableVersionFallback || len(n.Network) > 0
 }
 
 // parseAdvanced fills the advanced fields from share-link query
@@ -460,7 +462,19 @@ func (n *Node) encodeAdvancedParams(q url.Values) {
 	}
 	set("bbr_profile", n.BBRProfile)
 	if n.DisableMTUDiscovery {
-		q.Set("disable_mtu_discovery", "1")
+		q.Set("disable_path_mtu_discovery", "1")
+	}
+	if n.InitialPacketSize > 0 {
+		q.Set("initial_packet_size", strconv.Itoa(n.InitialPacketSize))
+	}
+	if n.UDPOverTCPVersion > 0 {
+		q.Set("udp_over_tcp_version", strconv.Itoa(n.UDPOverTCPVersion))
+	}
+	if n.HTTPVersion > 0 {
+		q.Set("http_version", strconv.Itoa(n.HTTPVersion))
+	}
+	if n.HTTPDisableVersionFallback {
+		q.Set("disable_version_fallback", "1")
 	}
 	set("network", strings.Join(n.Network, ","))
 	if n.UDPOverTCP {
@@ -500,6 +514,10 @@ var advancedParamAliases = []string{
 	"headers", "extra_headers", "method", "http_method",
 	"mport", "server_ports", "serverPorts", "hop_interval", "hop-interval", "hopInterval",
 	"disable_mtu_discovery", "disable-mtu-discovery", "network",
+	"disable_path_mtu_discovery", "disable-path-mtu-discovery",
+	"initial_packet_size", "initial-packet-size",
+	"udp_over_tcp_version", "udp-over-tcp-version",
+	"http_version", "disable_version_fallback", "disable-version-fallback",
 	"hop_interval_max", "hop-interval-max", "hopIntervalMax",
 	"obfs-min-packet-size", "obfs_min_packet_size",
 	"obfs-max-packet-size", "obfs_max_packet_size", "bbr_profile", "bbr-profile",

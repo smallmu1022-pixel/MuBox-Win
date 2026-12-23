@@ -159,10 +159,13 @@ type sbOutbound struct {
 	ServerPorts         stringList      `json:"server_ports"`
 	HopInterval         string          `json:"hop_interval"`
 	Network             stringList      `json:"network"`
-	DisableMTUDiscovery bool            `json:"disable_mtu_discovery"`
+	DisableMTUDiscovery bool            `json:"disable_path_mtu_discovery"`
+	InitialPacketSize   int             `json:"initial_packet_size"`
+	HTTPDisableFallback bool            `json:"disable_version_fallback"`
 	Version             json.RawMessage `json:"version"` // socks: "5" or 5
 	UDPOverTCP          *struct {
 		Enabled bool `json:"enabled"`
+		Version int  `json:"version"`
 	} `json:"udp_over_tcp"`
 }
 
@@ -311,8 +314,19 @@ func sbToLink(o sbOutbound) (string, error) {
 	}
 	adv.Network = []string(o.Network)
 	adv.DisableMTUDiscovery = o.DisableMTUDiscovery
+	adv.InitialPacketSize = o.InitialPacketSize
+	if proto == "http" {
+		// o.Version is the shared raw "version" field (socks
+		// string / http int).
+		var vn int
+		if json.Unmarshal(o.Version, &vn) == nil {
+			adv.HTTPVersion = vn
+		}
+		adv.HTTPDisableVersionFallback = o.HTTPDisableFallback
+	}
 	if o.UDPOverTCP != nil && o.UDPOverTCP.Enabled {
 		adv.UDPOverTCP = true
+		adv.UDPOverTCPVersion = o.UDPOverTCP.Version
 	}
 	adv.AnyTLSIdleSessionCheckInterval = normalizeDuration(o.IdleSessionCheckInterval)
 	adv.AnyTLSIdleSessionTimeout = normalizeDuration(o.IdleSessionTimeout)
@@ -743,6 +757,13 @@ func clashToLink(m map[string]string) (string, error) {
 		"idle-session-timeout", "idle_session_timeout"))
 	adv.AnyTLSMinIdleSession = atoiLoose(get("min-idle-session", "min_idle_session"))
 	adv.AnyTLSClientMetadata = get("client-metadata", "client_metadata")
+	if (proto == "vless" || proto == "trojan") && len(adv.Network) == 0 {
+		if v := strings.ToLower(get("udp")); v == "false" || v == "0" {
+			adv.Network = []string{"tcp"}
+		} else if truthy(v) {
+			adv.Network = []string{"tcp", "udp"}
+		}
+	}
 	adv.encodeAdvancedParams(q)
 	esc := url.PathEscape(name)
 	switch proto {
@@ -805,6 +826,9 @@ func clashToLink(m map[string]string) (string, error) {
 		if v := get("bbr-profile", "bbr_profile"); v != "" {
 			q.Set("bbr_profile", v)
 		}
+		if v := get("initial-packet-size", "initial_packet_size"); v != "" {
+			q.Set("initial_packet_size", v)
+		}
 		return "hysteria2://" + url.PathEscape(m["password"]) + "@" + host + "?" + q.Encode() + "#" + esc, nil
 	case "socks5", "socks", "http":
 		user := ""
@@ -823,6 +847,9 @@ func clashToLink(m map[string]string) (string, error) {
 			}
 			if truthy(get("udp-over-tcp", "udp_over_tcp")) {
 				q.Set("udp_over_tcp", "1")
+			}
+			if v := get("udp-over-tcp-version", "udp_over_tcp_version"); v != "" {
+				q.Set("udp_over_tcp_version", v)
 			}
 		}
 		if proto == "http" && truthy(get("tls")) {

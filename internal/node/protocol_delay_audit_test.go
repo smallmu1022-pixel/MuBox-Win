@@ -50,8 +50,8 @@ func TestHysteria2PortHopping(t *testing.T) {
 	if out["hop_interval"] != "30s" || out["up_mbps"] != 50 || out["down_mbps"] != 100 {
 		t.Fatalf("hop/bandwidth lost: %v", out)
 	}
-	if out["disable_mtu_discovery"] != true {
-		t.Fatalf("disable_mtu_discovery lost: %v", out)
+	if out["disable_path_mtu_discovery"] != true {
+		t.Fatalf("disable_path_mtu_discovery lost: %v", out)
 	}
 	if !n.Insecure {
 		t.Fatal("skip-cert-verify must set insecure")

@@ -163,3 +163,64 @@ func TestAuditEditRoundTripKeepsFields(t *testing.T) {
 		t.Fatalf("edit downgraded trojan reality: raw=%s", tr.Raw)
 	}
 }
+
+// Six-protocol re-audit (Liu, 2026-12-23 evening): generated
+// outbounds were fed to the beta.4 option structs with unknown
+// fields disallowed. Only HY2 failed: disable_mtu_discovery is
+// the hysteria-v1 spelling; beta.4 wants
+// disable_path_mtu_discovery, and the wrong name rejects the
+// whole kernel config. The rest below were silent import drops.
+func TestAuditHY2MTUFieldName(t *testing.T) {
+	for _, param := range []string{"disable_mtu_discovery=1", "disable_path_mtu_discovery=1"} {
+		out := mustOutbound(t, "hysteria2://pass@example.com:443?"+param+"&initial_packet_size=1200#x")
+		if out["disable_path_mtu_discovery"] != true {
+			t.Fatalf("%s not emitted under beta.4 name: %v", param, out)
+		}
+		if _, bad := out["disable_mtu_discovery"]; bad {
+			t.Fatalf("unknown field disable_mtu_discovery emitted: %v", out)
+		}
+		if out["initial_packet_size"] != 1200 {
+			t.Fatalf("initial_packet_size dropped: %v", out)
+		}
+	}
+	res, ok := ParseStructuredImport(`{"outbounds":[{"type":"hysteria2","tag":"h","server":"example.com","server_port":443,"password":"p","disable_path_mtu_discovery":true,"initial_packet_size":1200,"tls":{"enabled":true,"server_name":"example.com"}}]}`)
+	if !ok || len(res.Nodes) != 1 {
+		t.Fatalf("json hy2 import: ok=%v %+v", ok, res)
+	}
+	if jo := res.Nodes[0].Outbound("proxy"); jo["disable_path_mtu_discovery"] != true || jo["initial_packet_size"] != 1200 {
+		t.Fatalf("json hy2 mtu/initial_packet_size dropped: %v", jo)
+	}
+}
+
+func TestAuditNetworkAndVersionFields(t *testing.T) {
+	out := mustOutbound(t, "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&sni=example.com&network=tcp#x")
+	if net, _ := out["network"].([]string); len(net) != 1 || net[0] != "tcp" {
+		t.Fatalf("vless network dropped: %v", out)
+	}
+	out = mustOutbound(t, "trojan://pass@example.com:443?network=tcp,udp#x")
+	if net, _ := out["network"].([]string); len(net) != 2 {
+		t.Fatalf("trojan network dropped: %v", out)
+	}
+	out = mustOutbound(t, "socks://u:p@example.com:1080?uot=1&udp_over_tcp_version=2#x")
+	if uot, _ := out["udp_over_tcp"].(map[string]any); uot["version"] != 2 {
+		t.Fatalf("socks udp_over_tcp version dropped: %v", out)
+	}
+	res, ok := ParseStructuredImport(`{"outbounds":[{"type":"http","tag":"h","server":"example.com","server_port":8080,"version":2,"disable_version_fallback":true},{"type":"vless","tag":"v","server":"example.com","server_port":443,"uuid":"11111111-1111-1111-1111-111111111111","network":["tcp"],"tls":{"enabled":true,"server_name":"example.com"}}]}`)
+	if !ok || len(res.Nodes) != 2 {
+		t.Fatalf("json http/vless import: ok=%v %+v", ok, res)
+	}
+	ho := res.Nodes[0].Outbound("proxy")
+	if ho["version"] != 2 || ho["disable_version_fallback"] != true {
+		t.Fatalf("json http version dropped: %v", ho)
+	}
+	if net, _ := res.Nodes[1].Outbound("proxy")["network"].([]string); len(net) != 1 {
+		t.Fatalf("json vless network dropped: %v", res.Nodes[1].Raw)
+	}
+	res, ok = ParseStructuredImport("proxies:\n  - name: t\n    type: trojan\n    server: example.com\n    port: 443\n    password: p\n    udp: false\n")
+	if !ok || len(res.Nodes) != 1 {
+		t.Fatalf("clash trojan import: ok=%v %+v", ok, res)
+	}
+	if net, _ := res.Nodes[0].Outbound("proxy")["network"].([]string); len(net) != 1 || net[0] != "tcp" {
+		t.Fatalf("clash trojan udp:false dropped: %v", res.Nodes[0].Raw)
+	}
+}
