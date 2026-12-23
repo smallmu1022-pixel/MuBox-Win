@@ -1,5 +1,7 @@
 /* MuBox-Win 玻璃主题：中性毛玻璃静态表面（无持续模糊，省电），跟随系统深浅，250ms 过渡 */
 * { box-sizing: border-box; }
+/* hidden 必须真隐藏：.fieldRow/.switchRow 的 display:flex 会覆盖浏览器默认 [hidden]，曾导致订阅导入弹窗露出未填充的空下拉 */
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 
 :root {
@@ -1044,6 +1046,9 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 
 .groupInfoLine{margin:6px 2px 10px;padding:8px 12px;border-radius:12px;background:var(--surface2,rgba(127,127,127,.12));font-size:13px}
 .groupCapsuleFold{margin-left:6px;opacity:.75}
+.groupCapsule[draggable="true"]{cursor:grab}
+.groupCapsule.dragging{opacity:.45;cursor:grabbing}
+.groupCapsule.dragOver{outline:2px dashed rgba(80,220,150,.9);outline-offset:2px}
 .foldBtn{margin-right:4px}
 
 /* 主界面顶部防误触（Liu）：胶囊间距加大、模式两按钮分隔、点击区不贴边 */

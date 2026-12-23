@@ -215,7 +215,8 @@ type ImportPreview struct {
 	Skipped             int      `json:"skipped"`
 	Errors              []string `json:"errors"`
 	Existing            bool     `json:"existing"`
-	DNSPreResolve       bool     `json:"dnsPreResolve"` // checkbox initial state
+	ExistingGroupID     string   `json:"existingGroupId"` // same-URL group, dialog default target
+	DNSPreResolve       bool     `json:"dnsPreResolve"`   // checkbox initial state
 	AutoUpdate          bool     `json:"autoUpdate"`
 	DNSPreResolveServer string   `json:"dnsPreResolveServer"`
 	DNSOverride         bool     `json:"dnsOverride"`
@@ -260,11 +261,11 @@ func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ensureManualLocked()
-	existingName, existing := "", false
+	existingName, existing, existingID := "", false, ""
 	opts := subscriptionOptions{preResolve: true, server: group.PreResolveCloudflare}
 	for _, g := range a.groups {
 		if g.Kind == group.KindSubscription && g.URL == rawURL {
-			existingName, existing = g.Name, true
+			existingName, existing, existingID = g.Name, true, g.ID
 			opts = subscriptionOptions{g.AutoUpdate, g.PreResolveEnabled(), g.PreResolveServerChoice(), g.DNSOverrideEnabled()}
 			break
 		}
@@ -275,9 +276,45 @@ func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "subscription", Name: display,
 		NodeCount: len(fetched.nodes), Skipped: fetched.skipped,
-		Errors: fetched.errors, Existing: existing, DNSPreResolve: opts.preResolve,
+		Errors: fetched.errors, Existing: existing, ExistingGroupID: existingID, DNSPreResolve: opts.preResolve,
 		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
+}
+
+// reorderGroupsByIDs returns groups in the requested id order;
+// unknown ids are ignored and groups missing from ids keep their
+// relative order at the end (forward-compatible with stale UIs).
+func reorderGroupsByIDs(groups []group.Group, ids []string) []group.Group {
+	byID := make(map[string]group.Group, len(groups))
+	for _, g := range groups {
+		byID[g.ID] = g
+	}
+	out := make([]group.Group, 0, len(groups))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if g, ok := byID[id]; ok && !seen[id] {
+			out = append(out, g)
+			seen[id] = true
+		}
+	}
+	for _, g := range groups {
+		if !seen[g.ID] {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// ReorderGroups persists the user's capsule drag order. Group order
+// is the a.groups slice order, saved in nodes.json and restored on
+// startup, so the new order survives restarts.
+func (a *App) ReorderGroups(ids []string) Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ensureManualLocked()
+	a.groups = reorderGroupsByIDs(a.groups, ids)
+	a.saveNodesLocked()
+	return a.statusLocked("")
 }
 
 // RenameGroup renames any group, including the built-in 自建节点
@@ -401,7 +438,8 @@ func (a *App) ConfirmImportPreview(token string, autoUpdate, dnsPreResolve bool,
 		}
 		return sum
 	}
-	sum := a.saveSubscriptionLocked(pending.name, pending.rawURL, pending.fetched, &opts)
+	sum := a.saveSubscriptionToLocked(pending.name, pending.rawURL, pending.fetched, &opts,
+		strings.TrimSpace(targetGroupID), strings.TrimSpace(newGroupName))
 	a.mu.Unlock()
 	return sum
 }
@@ -435,25 +473,86 @@ func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 // stored on the group; nil preserves the existing/default state.
 // Caller holds a.mu.
 func (a *App) saveSubscriptionLocked(name, rawURL string, fetched *fetchedSub, opts *subscriptionOptions) ImportSummary {
+	return a.saveSubscriptionToLocked(name, rawURL, fetched, opts, "", "")
+}
+
+// saveSubscriptionToLocked honours the confirm dialog's target-group
+// choice: newGroupName forces a fresh subscription group with that
+// name; targetID lands the nodes in the chosen existing group (a
+// subscription group is updated in place and takes over the URL, a
+// manual/custom group just receives the nodes merged in, keeping its
+// identity); neither keeps the legacy same-URL-or-create behaviour.
+func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub, opts *subscriptionOptions, targetID, newGroupName string) ImportSummary {
 	a.ensureManualLocked()
 	var g *group.Group
-	for i := range a.groups {
-		if a.groups[i].Kind == group.KindSubscription && a.groups[i].URL == rawURL {
-			g = &a.groups[i]
-			break
-		}
-	}
 	created := false
-	if g == nil {
+	if newGroupName != "" {
 		ng := group.Group{
-			ID: group.NewID(), Kind: group.KindSubscription,
+			ID: group.NewID(), Name: newGroupName, Kind: group.KindSubscription,
 			URL: rawURL, Enabled: true,
 		}
 		a.groups = append(a.groups, ng)
 		g = &a.groups[len(a.groups)-1]
 		created = true
+	} else if targetID != "" {
+		for i := range a.groups {
+			if a.groups[i].ID == targetID {
+				g = &a.groups[i]
+				break
+			}
+		}
+		if g == nil {
+			return ImportSummary{Errors: []string{"目标分组不存在，请重新选择分组"}}
+		}
+		if g.Kind != group.KindSubscription {
+			// Manual/custom target: merge nodes in, never convert the
+			// group or drop its existing nodes.
+			if opts != nil {
+				g.SetPreResolveEnabled(opts.preResolve)
+				g.DNSPreResolveServer = group.NormalizePreResolveServer(opts.server)
+				g.SetDNSOverride(opts.dnsOverride)
+			}
+			added := 0
+			for _, n := range fetched.nodes {
+				n.GroupID = g.ID
+				n.Source = g.Name
+				if !a.nodeExistsLocked(n.ID(), g.ID) {
+					a.nodes = append(a.nodes, n)
+					added++
+				}
+			}
+			a.saveNodesLocked()
+			if g.PreResolveEnabled() {
+				go a.preResolveGroup(g.ID)
+			}
+			return ImportSummary{
+				Added: added, Skipped: fetched.skipped + (len(fetched.nodes) - added),
+				Errors: fetched.errors, Total: len(a.nodes),
+				Message: fmt.Sprintf("导入完成：成功 %d 个节点到分组「%s」", added, g.Name),
+			}
+		}
+		g.URL = rawURL
+		g.Enabled = true
+	} else {
+		for i := range a.groups {
+			if a.groups[i].Kind == group.KindSubscription && a.groups[i].URL == rawURL {
+				g = &a.groups[i]
+				break
+			}
+		}
+		if g == nil {
+			ng := group.Group{
+				ID: group.NewID(), Kind: group.KindSubscription,
+				URL: rawURL, Enabled: true,
+			}
+			a.groups = append(a.groups, ng)
+			g = &a.groups[len(a.groups)-1]
+			created = true
+		}
 	}
-	g.Name = subscriptionDisplayName(name, fetched, g.Name, rawURL)
+	if newGroupName == "" {
+		g.Name = subscriptionDisplayName(name, fetched, g.Name, rawURL)
+	}
 	if opts != nil {
 		g.AutoUpdate = opts.autoUpdate
 		if g.UpdateIntervalMin < 15 {

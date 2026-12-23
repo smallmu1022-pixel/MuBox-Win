@@ -1085,6 +1085,35 @@ function renderNodes() {
     };
     cap.appendChild(fold);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
+    if (grp && !query) {
+      // 分组自由排序：拖拽胶囊换位。原生拖拽不触发横滚（滚轮横滚不受影响），
+      // 点击切换照常；drop 后新顺序写回后端持久化，重启保持。
+      cap.draggable = true;
+      cap.title = (cap.title ? cap.title + "；" : "") + "拖拽可调整分组顺序";
+      cap.ondragstart = (ev) => {
+        ev.dataTransfer.setData("text/plain", grp.id);
+        ev.dataTransfer.effectAllowed = "move";
+        cap.classList.add("dragging");
+      };
+      cap.ondragend = () => cap.classList.remove("dragging");
+      cap.ondragover = (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; cap.classList.add("dragOver"); };
+      cap.ondragleave = () => cap.classList.remove("dragOver");
+      cap.ondrop = (ev) => {
+        ev.preventDefault();
+        cap.classList.remove("dragOver");
+        const dragId = ev.dataTransfer.getData("text/plain");
+        if (!dragId || dragId === grp.id) return;
+        const from = groups.findIndex((g) => g.id === dragId);
+        const to = groups.findIndex((g) => g.id === grp.id);
+        if (from < 0 || to < 0) return;
+        const [moved] = groups.splice(from, 1);
+        groups.splice(to, 0, moved);
+        renderNodes();
+        if (hasMethod("ReorderGroups")) {
+          run(async () => { await App().ReorderGroups(groups.map((g) => g.id)); });
+        }
+      };
+    }
     const usage = groupUsageText(name);
     if (usage) cap.title = name + "：" + usage;
     capsuleBar.appendChild(cap);
@@ -2559,7 +2588,7 @@ function readOptionsDialog() {
     dnsOverride: $("optDnsOverride").checked,
   };
 }
-function fillImportTargetGroups() {
+function fillImportTargetGroups(preview) {
   const sel = $("importTargetGroup");
   sel.textContent = "";
   for (const g of groups) {
@@ -2572,9 +2601,17 @@ function fillImportTargetGroups() {
   opt.value = "__new__";
   opt.textContent = t("newGroup");
   sel.appendChild(opt);
-  sel.value = groups.some((g) => g.id === "manual") ? "manual" : (groups[0] ? groups[0].id : "__new__");
+  // 默认落组：订阅已存在选原分组，新订阅默认新建同名分组（保持原行为），
+  // 文本节点链接默认自建节点。用户改选已有分组则节点进所选分组。
+  if (preview && preview.kind === "subscription") {
+    sel.value = preview.existingGroupId && groups.some((g) => g.id === preview.existingGroupId)
+      ? preview.existingGroupId : "__new__";
+    $("importNewGroupName").value = preview.name || "";
+  } else {
+    sel.value = groups.some((g) => g.id === "manual") ? "manual" : (groups[0] ? groups[0].id : "__new__");
+    $("importNewGroupName").value = "";
+  }
   $("importNewGroupName").hidden = sel.value !== "__new__";
-  $("importNewGroupName").value = "";
 }
 $("importTargetGroup").onchange = () => {
   $("importNewGroupName").hidden = $("importTargetGroup").value !== "__new__";
@@ -2586,8 +2623,8 @@ function openImportPreview(preview, onSaved) {
   importPreviewDone = onSaved || null;
   $("importPreviewTitle").textContent = t("confirmSaveImport");
   $("optAutoUpdateRow").hidden = preview.kind === "text";
-  $("importTargetRow").hidden = preview.kind !== "text";
-  if (preview.kind === "text") fillImportTargetGroups();
+  $("importTargetRow").hidden = false;
+  fillImportTargetGroups(preview);
   $("importPreviewInfo").textContent = t(
     preview.existing ? "importPreviewExisting" : "importPreviewInfo",
     { name: preview.name || "", n: preview.nodeCount || 0 });
