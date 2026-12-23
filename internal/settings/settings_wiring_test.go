@@ -137,4 +137,16 @@ func TestDNSStrategyAuto(t *testing.T) {
 	if e := auto.EffectiveDNSStrategy(); e != "ipv4_only" {
 		t.Fatalf("auto must resolve to ipv4_only, got %s", e)
 	}
+	// 20s DNS timeout tier survives Normalize; unknown values
+	// still fall back to 10.
+	slow := Settings{DNSTimeoutSec: 20}
+	slow.Normalize()
+	if slow.DNSTimeoutSec != 20 {
+		t.Fatalf("20s DNS timeout must survive Normalize, got %d", slow.DNSTimeoutSec)
+	}
+	bad := Settings{DNSTimeoutSec: 7}
+	bad.Normalize()
+	if bad.DNSTimeoutSec != 10 {
+		t.Fatalf("unknown DNS timeout must fall back to 10, got %d", bad.DNSTimeoutSec)
+	}
 }

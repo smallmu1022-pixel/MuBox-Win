@@ -475,7 +475,7 @@ function normalizeSettings(s) {
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
-  s.dnsTimeoutSec = [3,5,10].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
+  s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
   s.customRuleSets = Array.isArray(s.customRuleSets) ? s.customRuleSets : [];
   s.combos = Array.isArray(s.combos) ? s.combos : [];
   s.activeCombo = typeof s.activeCombo === "string" ? s.activeCombo : "";

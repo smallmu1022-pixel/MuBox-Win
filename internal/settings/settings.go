@@ -105,7 +105,7 @@ type Settings struct {
 	TakeoverMode   string       `json:"takeoverMode"` // tun|proxy|system
 	BlockProcesses []string     `json:"blockProcesses"`
 	CustomRules    []CustomRule `json:"customRules"`
-	DNSTimeoutSec  int          `json:"dnsTimeoutSec"` // 3|5|10
+	DNSTimeoutSec  int          `json:"dnsTimeoutSec"` // 3|5|10|20
 	AutoStart      bool         `json:"autoStart"`
 	// AutoStartNoConnect: logon start via a highest-privilege
 	// scheduled task (no UAC prompt), resident in tray, and never
@@ -269,7 +269,7 @@ func (s *Settings) Normalize() {
 		s.TakeoverMode = "tun"
 	}
 	switch s.DNSTimeoutSec {
-	case 3, 5, 10:
+	case 3, 5, 10, 20:
 	default:
 		s.DNSTimeoutSec = 10
 	}

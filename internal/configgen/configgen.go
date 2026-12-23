@@ -471,6 +471,29 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// for node domains. In smart mode cn names resolve direct so the
 	// cn direct rule gets local answers; everything else remote.
 	dnsRules := []map[string]any{}
+	// Explicit AAAA interception for ipv4_only (the "auto"
+	// strategy resolves to ipv4_only, see settings/dns_auto.go):
+	// answer AAAA with an empty NOERROR before any other DNS
+	// rule (incl. smart-mode geosite-cn direct) can route it.
+	// dns.strategy=ipv4_only already makes the kernel client
+	// reject AAAA, but that relies on the query reaching the
+	// client with the default strategy; a first-position rule
+	// is unconditional and visible in the running config, so
+	// Windows never receives an IPv6 answer to steer Edge onto
+	// a dead IPv6 egress (Liu log 2026-12-23, Edge retrying
+	// [2620:1ec:33::11]:443). Empty NOERROR (not reject/drop)
+	// makes the resolver fall back to the A answer immediately
+	// instead of retrying. ipv6_only mirrors this for A.
+	switch strategy {
+	case "ipv4_only":
+		dnsRules = append(dnsRules, map[string]any{
+			"query_type": []string{"AAAA"}, "action": "predefined", "rcode": "NOERROR",
+		})
+	case "ipv6_only":
+		dnsRules = append(dnsRules, map[string]any{
+			"query_type": []string{"A"}, "action": "predefined", "rcode": "NOERROR",
+		})
+	}
 	if opts.Smart {
 		for _, rs := range opts.RuleSets {
 			if rs.Tag == "geosite-cn" {
@@ -841,7 +864,7 @@ func dohParts(rawURL, fallbackHost string) (string, string) {
 
 func dnsTimeout(sec int) string {
 	switch sec {
-	case 3, 5, 10:
+	case 3, 5, 10, 20:
 		return fmt.Sprintf("%ds", sec)
 	}
 	return "10s"

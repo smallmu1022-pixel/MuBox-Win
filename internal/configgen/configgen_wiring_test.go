@@ -279,6 +279,68 @@ func TestDNSStrategy(t *testing.T) {
 		!strings.Contains(err.Error(), "DNS 策略无效") {
 		t.Fatalf("invalid strategy must error, got %v", err)
 	}
+	// ipv4_only (what "auto" resolves to) must carry an explicit
+	// first-position AAAA interception rule — empty NOERROR, ahead
+	// of the smart geosite-cn direct rule — so no AAAA answer can
+	// reach Windows. prefer_ipv4 must not intercept.
+	raw, err = Generate(exit, Options{
+		TUNEnabled: true, Smart: true, DNSStrategy: "ipv4_only",
+		RuleSets: DefaultRuleSets(nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsRules, _ := decode(t, raw)["dns"].(map[string]any)["rules"].([]any)
+	if len(dnsRules) == 0 {
+		t.Fatal("ipv4_only must emit DNS rules (AAAA interception)")
+	}
+	first := dnsRules[0].(map[string]any)
+	qt, _ := first["query_type"].([]any)
+	if len(qt) != 1 || qt[0] != "AAAA" || first["action"] != "predefined" || first["rcode"] != "NOERROR" {
+		t.Fatalf("first DNS rule must intercept AAAA with empty NOERROR, got %v", first)
+	}
+	raw, err = Generate(exit, Options{TUNEnabled: true, DNSStrategy: "prefer_ipv4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"AAAA"`) {
+		t.Fatalf("prefer_ipv4 must not intercept AAAA: %s", raw)
+	}
+	// ipv6_only mirrors the interception for A queries.
+	raw, err = Generate(exit, Options{TUNEnabled: true, DNSStrategy: "ipv6_only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsRules, _ = decode(t, raw)["dns"].(map[string]any)["rules"].([]any)
+	if len(dnsRules) != 1 {
+		t.Fatalf("ipv6_only must emit exactly the A interception rule, got %v", dnsRules)
+	}
+	first = dnsRules[0].(map[string]any)
+	qt, _ = first["query_type"].([]any)
+	if len(qt) != 1 || qt[0] != "A" || first["action"] != "predefined" {
+		t.Fatalf("ipv6_only first DNS rule must intercept A, got %v", first)
+	}
+	// 20s DNS timeout tier (Liu 2026-12-23) reaches both the DNS
+	// exchange timeout and the remote/backup connect_timeout.
+	raw, err = Generate(exit, Options{
+		TUNEnabled: true, DNSTimeoutSec: 20,
+		BackupDNSEnabled: true, BackupDNS: "https://8.8.8.8/dns-query",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsCfg := decode(t, raw)["dns"].(map[string]any)
+	if dnsCfg["timeout"] != "20s" {
+		t.Fatalf("dns.timeout = %v, want 20s", dnsCfg["timeout"])
+	}
+	for _, srv := range dnsCfg["servers"].([]any) {
+		s := srv.(map[string]any)
+		if s["tag"] == "remote-dns" || s["tag"] == "backup-dns" {
+			if s["connect_timeout"] != "20s" {
+				t.Fatalf("%s connect_timeout = %v, want 20s", s["tag"], s["connect_timeout"])
+			}
+		}
+	}
 }
 
 func TestNoSystemProcessExclusion(t *testing.T) {
