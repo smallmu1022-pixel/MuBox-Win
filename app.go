@@ -119,6 +119,7 @@ func (a *App) startup(ctx context.Context) {
 	go a.runTray()
 	go a.autoUpdateLoop()
 	go a.healthLoop()
+	go a.midnightTrafficLoop()
 	// Autostart sync shells out to schtasks even when off (query +
 	// delete): never block first paint on it (Liu: 启动慢).
 	go func() { a.mu.Lock(); _ = a.applyAutoStartLocked(); a.mu.Unlock() }()
@@ -1149,6 +1150,27 @@ func (a *App) writeLogLocked(line string) {
 	}
 	defer f.Close()
 	_, _ = fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), line)
+}
+
+// midnightTrafficLoop proactively zeroes today's traffic at local
+// midnight (Liu: 今日流量凌晨归零), even while disconnected or
+// hidden to tray where no status poll / traffic observation would
+// trigger the lazy rollover. The reset is persisted and logged so
+// the morning log proves it fired; after system sleep the timer
+// fires late on wake and the date compare still clears. The
+// visible UI picks the zero up on its next 2s status poll (or
+// immediately on tray show).
+func (a *App) midnightTrafficLoop() {
+	for {
+		timer := time.NewTimer(time.Until(traffic.NextMidnight(time.Now())) + time.Second)
+		<-timer.C
+		a.mu.Lock()
+		up, down := a.traffic.Today() // rollover clears the old day
+		a.saveTrafficLocked()
+		a.logLocked(fmt.Sprintf("traffic midnight reset day=%s up=%d down=%d",
+			time.Now().Format("2006-01-02"), up, down))
+		a.mu.Unlock()
+	}
 }
 
 // ---------- traffic poll (clash_api counters) ----------

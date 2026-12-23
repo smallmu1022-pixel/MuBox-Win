@@ -91,6 +91,16 @@ func (t *Tracker) Today() (up, down int64) {
 	return t.Upload, t.Download
 }
 
+// NextMidnight returns the next local midnight strictly after now —
+// when today's traffic must reset to zero (Liu: 今日流量凌晨归零).
+// The app arms a timer for it so the reset happens proactively at
+// 00:00 even while disconnected or hidden to tray, instead of only
+// lazily on the next status poll / traffic observation.
+func NextMidnight(now time.Time) time.Time {
+	y, m, d := now.Date()
+	return time.Date(y, m, d+1, 0, 0, 0, 0, now.Location())
+}
+
 // Marshal persists day + totals + ranking buckets (baselines are
 // session-local: after a restart, live connections re-baseline on
 // first sight instead of double-counting into the restored buckets).

@@ -27,6 +27,18 @@ func TestTodayMidnightClearAndBaseline(t *testing.T) {
 	}
 }
 
+func TestNextMidnight(t *testing.T) {
+	for _, c := range []struct{ now, want time.Time }{
+		{time.Date(2026, 12, 23, 23, 59, 59, 0, time.Local), time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)},
+		{time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)},
+		{time.Date(2026, 12, 31, 12, 0, 0, 0, time.Local), time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)},
+	} {
+		if got := NextMidnight(c.now); !got.Equal(c.want) {
+			t.Errorf("NextMidnight(%v) = %v, want %v", c.now, got, c.want)
+		}
+	}
+}
+
 func TestCounterResetNoSubtract(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.Local)
 	tr := NewWithClock(func() time.Time { return now })
