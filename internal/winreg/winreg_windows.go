@@ -145,6 +145,46 @@ func ClearSystemProxy() error {
 	return nil
 }
 
+// ClearSystemProxyIfOurs disables the system proxy only when the
+// registered ProxyServer is MuBox's own mixed inbound. Called on
+// TUN/pure-proxy connects so a leftover from system-proxy mode
+// cannot bypass or break TUN takeover; other apps' proxy settings
+// are left alone.
+func ClearSystemProxyIfOurs(port int) error {
+	h, err := openKey(inetKey)
+	if err != nil {
+		return err
+	}
+	defer regCloseKey.Call(h)
+	name, _ := syscall.UTF16PtrFromString("ProxyServer")
+	buf := make([]uint16, 512)
+	size := uint32(len(buf) * 2)
+	proc := advapi32.NewProc("RegQueryValueExW")
+	r, _, _ := proc.Call(h, uintptr(unsafe.Pointer(name)), 0, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if r != 0 {
+		return nil // no ProxyServer value: nothing of ours to clear
+	}
+	if !IsOurProxyServer(syscall.UTF16ToString(buf), port) {
+		return nil
+	}
+	if err := setDWord(h, "ProxyEnable", 0); err != nil {
+		return err
+	}
+	refreshWinInet()
+	return nil
+}
+
+// FlushDNSCache clears the Windows DNS resolver cache. TUN
+// connects/disconnects change where system DNS answers come from;
+// without a flush, Edge keeps using answers (or failures) cached
+// from before the takeover — webpages fail in TUN while system
+// proxy, which resolves remotely, opens fine.
+func FlushDNSCache() {
+	proc := syscall.NewLazyDLL("dnsapi.dll").NewProc("DnsFlushResolverCache")
+	proc.Call()
+}
+
 func refreshWinInet() {
 	proc := syscall.NewLazyDLL("wininet.dll").NewProc("InternetSetOptionW")
 	proc.Call(0, 39, 0, 0) // INTERNET_OPTION_SETTINGS_CHANGED

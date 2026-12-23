@@ -329,8 +329,21 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	if opts.TUNEnabled {
 		inbounds = append([]map[string]any{{
 			"type": "tun", "tag": "tun-in",
-			"address": []string{"172.19.0.1/30", "fd00::1/126"},
-			"mtu":     1400, "auto_route": true, "strict_route": true,
+			// Stable unique adapter name: the sing-box default
+			// (tun0) collides with other sing-box clients'
+			// adapters/routes on the same PC, and a stale tun0
+			// from a crashed session can leave auto_route
+			// pointing at a dead adapter — TUN then shows
+			// connected while no webpage opens, even though
+			// the same node works via system proxy (Liu
+			// 2026-12-23). endpoint_independent_nat keeps UDP
+			// (QUIC/DNS) mappings stable across destinations.
+			"interface_name":           "MuBox",
+			"address":                  []string{"172.19.0.1/30", "fd00::1/126"},
+			"mtu":                      1400,
+			"auto_route":               true,
+			"strict_route":             true,
+			"endpoint_independent_nat": true,
 		}}, inbounds...)
 	}
 

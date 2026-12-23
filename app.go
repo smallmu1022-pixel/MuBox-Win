@@ -559,6 +559,20 @@ func (a *App) connectLocked() Status {
 			tray.SetConnected(false)
 			return a.statusLocked("系统代理写入失败: " + err.Error())
 		}
+	} else {
+		// TUN/pure-proxy takeover must not inherit a leftover
+		// system proxy from an earlier system-proxy session:
+		// disconnect only clears it while the mode is still
+		// "system", so switching takeover while connected (or
+		// a crash in system mode) left Edge pointing at the
+		// mixed inbound and TUN looked broken while system
+		// proxy worked. Only our own value is cleared.
+		_ = winreg.ClearSystemProxyIfOurs(a.settings.ProxyPort)
+	}
+	if a.settings.TakeoverMode == "tun" {
+		// System DNS now hijacks into the core; drop answers
+		// cached from the physical network / earlier failures.
+		winreg.FlushDNSCache()
 	}
 	tray.SetConnected(true)
 	a.activeMode = a.settings.Mode
@@ -570,7 +584,7 @@ func (a *App) connectLocked() Status {
 	if a.activeMode == settings.ModeSmart {
 		modeName = "智能分流"
 	}
-	a.logLocked(fmt.Sprintf("connected mode=%s total_ms=%d", a.activeMode, time.Since(connectStart).Milliseconds()))
+	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds()))
 	// Discriminating chain check in every mode whose final
 	// outbound is the proxy (global, and smart with default rule
 	// proxy — Liu's smart-mode chain never probed before, so a
@@ -617,6 +631,11 @@ func (a *App) disconnectLocked() Status {
 	a.stopTrafficPoll()
 	if a.settings.TakeoverMode == "system" {
 		_ = winreg.ClearSystemProxy()
+	} else {
+		_ = winreg.ClearSystemProxyIfOurs(a.settings.ProxyPort)
+	}
+	if a.settings.TakeoverMode == "tun" {
+		winreg.FlushDNSCache()
 	}
 	if err := a.engine.Stop(); err != nil {
 		tray.SetConnected(a.engine.Running())

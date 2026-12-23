@@ -34,6 +34,9 @@ func TestGenerateGlobalTUN(t *testing.T) {
 	if tun["type"] != "tun" || tun["auto_route"] != true || tun["strict_route"] != true {
 		t.Fatalf("tun inbound wrong: %v", tun)
 	}
+	if tun["interface_name"] != "MuBox" || tun["endpoint_independent_nat"] != true {
+		t.Fatalf("tun adapter must be the stable MuBox name with endpoint-independent NAT: %v", tun)
+	}
 	mixed := inbounds[1].(map[string]any)
 	if mixed["listen_port"] != float64(2080) || mixed["listen"] != "127.0.0.1" {
 		t.Fatalf("mixed inbound wrong: %v", mixed)
