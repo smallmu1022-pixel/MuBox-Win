@@ -9,7 +9,7 @@ func TestCreateAutoStartTaskArgs(t *testing.T) {
 	args := CreateAutoStartTaskArgs(`C:\Program Files\MuBox\MuBox.exe`)
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
-		"/Create", "/TN MuBox", "/SC ONLOGON", "/RL LIMITED", "/F",
+		"/Create", "/TN MuBox", "/SC ONLOGON", "/RL HIGHEST", "/F",
 		`"C:\Program Files\MuBox\MuBox.exe" --autostart`,
 	} {
 		if !strings.Contains(joined, want) {

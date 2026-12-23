@@ -5,15 +5,14 @@ package winreg
 const AutoStartArg = "--autostart"
 
 // AutoStartTaskName is the Task Scheduler entry created for
-// 开机自启不连接. Limited run level: with the asInvoker manifest
-// the logon launch needs no elevation and shows no UAC prompt;
-// it stays tray-resident and never auto-connects, and a later
-// TUN connect click elevates then. Limited also lets the
-// unelevated app create the task itself.
+// 开机自启不连接. Highest run level is what removes the UAC prompt
+// at logon: the task is created while MuBox already runs elevated
+// (TUN manifest), and Task Scheduler then starts it elevated
+// without asking again. A plain HKCU Run entry cannot do that.
 const AutoStartTaskName = "MuBox"
 
 // CreateAutoStartTaskArgs builds the schtasks /Create arguments:
-// logon trigger, limited privileges, 5s delay so the shell tray
+// logon trigger, highest privileges, 5s delay so the shell tray
 // exists before the tray icon is created.
 func CreateAutoStartTaskArgs(exePath string) []string {
 	return []string{
@@ -21,7 +20,7 @@ func CreateAutoStartTaskArgs(exePath string) []string {
 		"/TN", AutoStartTaskName,
 		"/TR", `"` + exePath + `" ` + AutoStartArg,
 		"/SC", "ONLOGON",
-		"/RL", "LIMITED",
+		"/RL", "HIGHEST",
 		"/DELAY", "0000:05",
 		"/F",
 	}

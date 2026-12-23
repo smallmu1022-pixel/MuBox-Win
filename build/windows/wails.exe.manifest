@@ -4,10 +4,9 @@
   build/windows/wails.exe.manifest when present instead of generating its
   default). Keep assemblyIdentity version in sync with
   info.productVersion in wails.json (four-part form).
-  requestedExecutionLevel=asInvoker: MuBox opens unelevated (no shield
-  on the shortcut, no UAC on open). Only a TUN connect needs
-  administrator rights, so that click relaunches an elevated copy
-  (--elevated-connect) and this instance quits (Liu 2026-12-23).
+  requestedExecutionLevel=requireAdministrator: the sing-box TUN inbound
+  needs administrator rights, so Windows shows the UAC prompt on every
+  launch instead of MuBox starting unelevated and failing to connect.
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <description>MuBox for Windows - sing-box proxy client (GPL-3.0)</description>
@@ -26,7 +25,7 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>

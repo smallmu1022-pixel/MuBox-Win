@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -122,7 +121,7 @@ func (a *App) startup(ctx context.Context) {
 	// Proof of which build actually ran (a stale resident process
 	// from before an upgrade install otherwise looks exactly like
 	// "the fix does not work") and whether the Job Object bound.
-	a.appendLogLine(fmt.Sprintf("start version=%s pid=%d job_bound=%v admin=%v", appinfo.Version, os.Getpid(), winreg.JobBound(), winreg.IsAdmin()))
+	a.appendLogLine(fmt.Sprintf("start version=%s pid=%d job_bound=%v", appinfo.Version, os.Getpid(), winreg.JobBound()))
 	a.restoreWindowState(ctx)
 	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
@@ -147,10 +146,7 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}()
 	}
-	// An --elevated-connect relaunch exists only to finish the
-	// TUN connect the user just clicked: connect regardless of
-	// 自动连接. --autostart still never connects.
-	if (winreg.IsElevatedConnectLaunch(os.Args[1:]) || (a.settings.AutoConnect && !autoStartLaunch)) && a.selected >= 0 {
+	if a.settings.AutoConnect && !autoStartLaunch && a.selected >= 0 {
 		go func() { _ = a.Connect() }()
 	}
 }
@@ -731,56 +727,9 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 // failure (broken chain front, broken specified exit, no admin rights)
 // is reported verbatim and the state stays disconnected.
 func (a *App) Connect() Status {
-	if st, handled := a.maybeElevateForTUN(); handled {
-		return st
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.connectLocked()
-}
-
-// maybeElevateForTUN handles the asInvoker handover (Liu
-// 2026-12-23: 去掉盾牌): MuBox opens unelevated, and only a TUN
-// connect needs administrator rights. When they are missing, an
-// elevated copy is relaunched with --elevated-connect and this
-// instance quits; selection, chain fronts and settings are
-// already persisted to disk, so the elevated copy restores them
-// and auto-connects. Declining UAC reports plainly and stays
-// disconnected. Pure-proxy/system-proxy and already-elevated
-// connects never reach here.
-func (a *App) maybeElevateForTUN() (Status, bool) {
-	a.mu.Lock()
-	needs := winreg.NeedsElevation(a.settings.TakeoverMode, winreg.IsAdmin())
-	if needs {
-		// Flush state before handing over: settings write is
-		// synchronous; the async nodes.json write must land too
-		// or the elevated copy could restore a stale selection.
-		a.saveSettingsLocked()
-		a.saveNodesLocked()
-	}
-	a.mu.Unlock()
-	if !needs {
-		return Status{}, false
-	}
-	a.saveMu.Lock()
-	a.saveMu.Unlock() // wait out any pending nodes.json write
-	if err := winreg.RelaunchElevated(winreg.ElevatedConnectArg); err != nil {
-		msg := "TUN 需要管理员权限，提权失败: " + err.Error()
-		if errors.Is(err, winreg.ErrElevationCancelled) {
-			msg = "已取消管理员权限确认，TUN 未连接（纯代理/系统代理不需要管理员权限）"
-		}
-		a.appendLogLine("elevate for TUN failed: " + err.Error())
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		tray.SetConnected(false)
-		return a.statusLocked(msg), true
-	}
-	a.appendLogLine("elevate for TUN: relaunched elevated, this instance quits")
-	a.mu.Lock()
-	st := a.statusLocked("正在以管理员权限重启并连接 TUN…")
-	a.mu.Unlock()
-	a.requestQuit()
-	return st, true
 }
 
 func (a *App) connectLocked() Status {
@@ -931,12 +880,6 @@ func (a *App) disconnectLocked() Status {
 
 // Reconnect restarts the core so pending settings take effect.
 func (a *App) Reconnect() Status {
-	// Takeover may have been switched to TUN while running
-	// unelevated in proxy/system mode: same handover as Connect
-	// (the elevated copy auto-connects; this instance quits).
-	if st, handled := a.maybeElevateForTUN(); handled {
-		return st
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.engine.Running() {

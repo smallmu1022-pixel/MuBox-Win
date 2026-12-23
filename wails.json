@@ -14,7 +14,7 @@
     "productVersion": "0.2.2",
     "comments": "MuBox for Windows - sing-box proxy client (six protocols, TUN global/smart routing, chain proxy)",
     "windows": {
-      "executionLevel": "asInvoker"
+      "executionLevel": "requireAdministrator"
     },
     "copyright": "Copyright (c) 2026 MuBox. Licensed under GPL-3.0."
   }

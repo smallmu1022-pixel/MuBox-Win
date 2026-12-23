@@ -55,9 +55,10 @@ SetCompressor /SOLID lzma
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 Caption "${PRODUCT_NAME} ${PRODUCT_VERSION} 安装程序"
 OutFile "${OUTPUT_FILE}"
-; Per-machine install for all users, so the installer itself asks for
-; elevation. MuBox.exe declares asInvoker (no shield, no UAC on open);
-; only a TUN connect relaunches it elevated.
+; Per-machine install for all users. TUN needs administrator rights, and
+; MuBox.exe itself also declares requireAdministrator in its manifest
+; (build\windows\wails.exe.manifest), so the installer asks for elevation
+; up front as well.
 RequestExecutionLevel admin
 InstallDir "$PROGRAMFILES64\MuBox"
 InstallDirRegKey HKLM "Software\MuBox" "InstallDir"
