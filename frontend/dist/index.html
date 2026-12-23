@@ -21,7 +21,6 @@
     <nav class="nav" aria-label="主导航" data-i18n-aria="mainNavAria">
       <button class="navItem active" data-page="dashboard" type="button" data-i18n="navDashboard">仪表盘</button>
       <button class="navItem" data-page="nodes" type="button" data-i18n="navNodes">节点列表</button>
-      <button class="navItem" data-page="config" type="button" data-i18n="navConfig">配置管理</button>
 
       <div class="navGroup" data-i18n="navGroupNetwork">网络</div>
       <button class="navItem" data-page="connect" type="button" data-i18n="navConnect">连接与启动</button>
@@ -199,25 +198,22 @@
           <button id="nodeDetailClose" type="button" data-i18n="cancel">关闭</button>
         </div>
       </div>
+      <div id="groupEditPanel" class="card formCard" hidden>
+        <h2 id="groupEditTitle">编辑分组</h2>
+        <div class="row">
+          <input id="groupEditName" type="text" placeholder="订阅名称" />
+          <input id="groupEditUrl" type="text" placeholder="订阅地址 https://..." />
+        </div>
+        <div id="groupEditOptions"></div>
+        <div class="row">
+          <button id="groupEditBack" type="button" data-i18n="back">← 返回</button>
+          <button id="groupEditSave" class="primaryBtn" type="button" data-i18n="save">保存</button>
+          <button id="groupEditCancel" type="button" data-i18n="cancel">取消</button>
+        </div>
+      </div>
       <div id="nodeGroups"></div>
     </section>
 
-    <!-- 配置管理 -->
-    <section class="page" id="page-config">
-      <div class="pageTitleRow">
-        <h1 class="pageTitle" data-i18n="navConfig">配置管理</h1>
-        <div class="addMenuWrap">
-          <button id="configAddBtn" class="addBtn" type="button" aria-label="添加" data-i18n-aria="addAria" aria-haspopup="menu" aria-expanded="false">＋</button>
-          <div id="configAddMenu" class="menu addMenu" role="menu" hidden>
-            <button type="button" role="menuitem" data-add-action="sub" data-i18n="addSub">添加订阅</button>
-            <button type="button" role="menuitem" data-add-action="import" data-i18n="importLinks">导入链接</button>
-            <button type="button" role="menuitem" data-add-action="create" data-i18n="addNodeManual">手动添加节点</button>
-            <button type="button" role="menuitem" data-add-action="clipboard" data-i18n="clipboardImport">剪贴板导入</button>
-          </div>
-        </div>
-      </div>
-      <div id="groupList"></div>
-    </section>
 
     <!-- 连接与启动 -->
     <section class="page" id="page-connect">

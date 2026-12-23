@@ -37,7 +37,7 @@ AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
 推送到 `main` / `feature/phase1-preview` 或手动触发 `windows-build`
 工作流后，在 Actions 产物中下载 `MuBox.exe`。
 
-- 界面按安卓 MuBox 排版：侧边栏对应抽屉（仪表盘/节点列表/配置管理/网络/工具/设置组/关于应用），主界面猫按钮居中、链式小字行在猫下方；点窗口 X 最小化到托盘不断连，托盘退出才真退出
+- 界面按安卓 MuBox 排版：侧边栏对应抽屉（仪表盘/节点列表（分组管理在分组胶囊菜单）/网络/工具/设置组/关于应用），主界面猫按钮居中、链式小字行在猫下方；点窗口 X 最小化到托盘不断连，托盘退出才真退出
 - CI 产出 NSIS 安装程序 MuBox-Slim-Setup.exe（主包，装到 Program Files\MuBox，桌面/开始菜单快捷方式+卸载入口，管理员权限）与便携 MuBox.exe（附带）
 
 ## 代码签名（自签名）

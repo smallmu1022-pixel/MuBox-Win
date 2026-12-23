@@ -44,13 +44,13 @@ function hasMethod(name) {
 /* ---------- i18n：zh-CN / en-US，静态文案 data-i18n，动态文案 t() ---------- */
 const I18N = {
   "zh-CN": {
-    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", navConfig: "配置管理",
+    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
     navPerApp: "分应用代理", navGroupTools: "工具", navDiagnose: "网络诊断", navLog: "运行日志",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
     modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
-    openConfigTitle: "打开配置管理", openNodesTitle: "打开节点列表",
+    openNodesTitle: "打开节点列表",
     configLabel: "配置", nodeLabel: "节点", noNodeSelected: "未选择节点", selfBuilt: "自建节点",
     catConnect: "点击连接", catDisconnect: "点击断开", connecting: "连接中…",
     statusConnected: "已连接", statusDisconnected: "未连接",
@@ -62,8 +62,8 @@ const I18N = {
     delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
     testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", layoutLabel: "布局", layout1: "单排", layout2: "双排", layout4: "四排", fastest: "选最快", clearDelays: "清空延迟",
     nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消",
-    nodesHint: "点选节点行 = 出口节点；自建节点右键「编辑」可改名、勾选链式代理前置，右键也可删除；订阅节点右键看详情。禁用分组的节点不可选。",
-    emptyNodes: "暂无节点，去「配置管理」添加订阅或导入链接。",
+    nodesHint: "分组胶囊「···」可更新/启停/编辑/改名/删除分组；点选节点行 = 出口节点；自建节点右键「编辑」可改名、勾选链式代理前置，右键也可删除；订阅节点右键看详情。禁用分组的节点不可选。",
+    emptyNodes: "暂无节点，点右上角＋添加订阅或导入链接。",
     emptyNodesSearch: "没有名称包含该关键词的节点。",
     groupNodeCount: "{n} 个节点", currentMark: "当前 ✓ ", test: "测速", delete: "删除",
     delayTimeout: "超时", delayUntested: "未测",
@@ -204,14 +204,14 @@ const I18N = {
     ruleSetUpdated: "规则集已更新。", ruleSetsUpdatedAll: "全部规则集已更新。",
   },
   "en-US": {
-    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", navConfig: "Profiles",
+    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
     navPerApp: "Per-App Proxy", navGroupTools: "Tools", navDiagnose: "Diagnostics", navLog: "Log",
     navGroupSettings: "Settings", followSystem: "Follow System",
     followSystemTitle: "Follow system light/dark; off means fixed light",
     appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
     modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
-    openConfigTitle: "Open profiles", openNodesTitle: "Open nodes",
+    openNodesTitle: "Open nodes",
     configLabel: "Profile", nodeLabel: "Node", noNodeSelected: "No node selected", selfBuilt: "My Nodes",
     catConnect: "Tap to Connect", catDisconnect: "Tap to Disconnect", connecting: "Connecting…",
     statusConnected: "Connected", statusDisconnected: "Disconnected",
@@ -223,8 +223,8 @@ const I18N = {
     delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
     testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", layoutLabel: "Layout", layout1: "1 col", layout2: "2 cols", layout4: "4 cols", fastest: "Pick Fastest", clearDelays: "Clear Delays",
     nodeSearchPh: "Search nodes by name", cancel: "Cancel",
-    nodesHint: "Tap a node row = exit node; right-click a My Nodes node to Edit (rename, pick chain-proxy fronts) or Delete; right-click a subscription node for details. Nodes in disabled groups cannot be selected.",
-    emptyNodes: "No nodes yet. Add a subscription or import links in Profiles.",
+    nodesHint: "Group capsule \u00b7\u00b7\u00b7 updates/enables/edits/renames/deletes the group; tap a node row = exit node; right-click a My Nodes node to Edit (rename, pick chain-proxy fronts) or Delete; right-click a subscription node for details. Nodes in disabled groups cannot be selected.",
+    emptyNodes: "No nodes yet. Tap + at the top right to add a subscription or import links.",
     emptyNodesSearch: "No node name matches that keyword.",
     groupNodeCount: "{n} nodes", currentMark: "Current ✓ ", test: "Test", delete: "Delete",
     delayTimeout: "Timeout", delayUntested: "Untested",
@@ -404,7 +404,6 @@ function applyLanguage(lang) {
   syncExcludeCapsule();
   if (status) renderStatus(status);
   renderNodes();
-  renderGroups();
   renderProcessRules();
   renderRuleSetTimes();
   if (!$("manualEditPanel").hidden) { captureCandidateChecks(); renderManualCandidates(); }
@@ -973,7 +972,8 @@ function renderNodes() {
 
   // 横向分组胶囊：可横向滚动，胶囊=分组名+节点数，选中高亮绿点；
   // 点胶囊只显示该组节点（自建节点同为一胶囊）。搜索时跨组显示匹配。
-  const nonEmpty = order.filter((name) => byGroup.get(name).length > 0);
+  // 胶囊含空分组（原配置管理卡片）：0 节点订阅也能更新/编辑/删除，不丢失功能
+  const nonEmpty = order.slice();
   if (!nonEmpty.includes(selectedNodeGroup)) {
     const selNode = nodes.find((n) => n.selected);
     selectedNodeGroup = selNode && nonEmpty.includes(keyOf(selNode)) ? keyOf(selNode) : (nonEmpty[0] || "");
@@ -995,6 +995,13 @@ function renderNodes() {
     // 订阅分组胶囊齿轮：直接打开订阅选项弹窗（DNS 预解析/服务器/
     // 自动更新/DNS 覆写），订阅节点本身只读不编辑（Liu）。
     const grp = groups.find((g) => g.name === name);
+    if (grp && grp.enabled === false) {
+      cap.classList.add("disabledGroupCapsule");
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = t("badgeDisabled");
+      cap.appendChild(badge);
+    }
     if (grp && grp.id && grp.id !== "manual") {
       const gear = document.createElement("span");
       gear.className = "groupCapsuleGear";
@@ -1002,7 +1009,17 @@ function renderNodes() {
       gear.title = t("subOptions");
       gear.onclick = (ev) => { ev.stopPropagation(); openGroupOptions(grp); };
       cap.appendChild(gear);
-      cap.oncontextmenu = (ev) => { ev.preventDefault(); openGroupOptions(grp); };
+    }
+    if (grp) {
+      // 原配置管理分组菜单搬到胶囊：更新/启停/编辑/选项/改名/删除
+      const menuBtn = document.createElement("span");
+      menuBtn.className = "groupCapsuleMenu";
+      menuBtn.textContent = "···";
+      menuBtn.title = t("groupMenuAria");
+      menuBtn.setAttribute("aria-label", t("groupMenuAria"));
+      menuBtn.onclick = (ev) => { ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
+      cap.appendChild(menuBtn);
+      cap.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
     }
     const collapsed = settings && (settings.collapsedGroups || []).includes(grp ? grp.id : name);
     const isSel = name === selectedNodeGroup;
@@ -1036,13 +1053,18 @@ function renderNodes() {
   // 每个分组流量/到期信息行：未选中、折叠时也显示（Liu），无数据不编造
   for (const name of nonEmpty) {
     const grp = groups.find((g) => g.name === name);
-    if (!grp || !(grp.trafficText || grp.expireText)) continue;
+    if (!grp) continue;
+    const parts = [];
+    if (grp.kind === "subscription") parts.push(t("subKind"));
+    if (grp.enabled === false) parts.push(t("badgeDisabled"));
+    if (grp.trafficText) parts.push(grp.trafficText);
+    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
+      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
+    const upd = fmtUpdatedAt(grp.updatedAt);
+    if (upd) parts.push(t("updatedAt", { time: upd }));
+    if (!parts.length) continue;
     const info = document.createElement("div");
     info.className = "groupInfoLine";
-    const parts = [];
-    if (grp.trafficText) parts.push(grp.trafficText);
-    if (grp.expireText) parts.push("到期 " + grp.expireText +
-      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
     info.textContent = name + "：" + parts.join(" · ");
     wrap.appendChild(info);
   }
@@ -1052,7 +1074,7 @@ function renderNodes() {
     const g = groups.find((x) => x.name === name);
     return collapsedIds.includes(g ? g.id : name);
   };
-  const showGroups = query ? nonEmpty
+  const showGroups = query ? nonEmpty.filter((name) => byGroup.get(name).length > 0)
     : nonEmpty.filter((name) => name === selectedNodeGroup ? !isCollapsed(name) : expandedNodeGroups.has(name));
   for (const name of showGroups) {
     const items = byGroup.get(name);
@@ -1267,13 +1289,13 @@ try {
   }
 } catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
 
-/* ---------- 配置管理 ---------- */
+/* ---------- 分组管理（合并进节点列表） ---------- */
 function closeMenus() {
   document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; });
   document.querySelectorAll(".addBtn").forEach((b) => b.setAttribute("aria-expanded", "false"));
 }
 document.addEventListener("click", (ev) => {
-  if (!ev.target.closest(".groupCard") && !ev.target.closest(".addMenuWrap")) closeMenus();
+  if (!ev.target.closest(".nodeCtxMenu") && !ev.target.closest(".addMenuWrap")) closeMenus();
 });
 
 function fmtUpdatedAt(v) {
@@ -1360,187 +1382,84 @@ function buildOptionsControls(g) {
     }),
   };
 }
-function renderGroups() {
-  const wrap = $("groupList");
-  wrap.textContent = "";
-  if (!groups.length) {
-    const p = document.createElement("p");
-    p.className = "emptyHint";
-    p.textContent = t("emptyGroups");
-    wrap.appendChild(p);
+/* 分组管理（原配置管理合并到节点列表）：胶囊「···」/右键菜单 +
+   节点页内编辑面板，功能不丢失：更新/启停/编辑(名+地址+订阅选项)/
+   订阅选项/改名/删除，空分组胶囊同样可达。 */
+let grpEditing = null;
+let grpEditOptions = null;
+function openGroupEdit(g) {
+  grpEditing = g;
+  const isSub = g.kind === "subscription";
+  $("groupEditTitle").textContent = (isSub ? t("menuEdit") : t("renameGroup")) + " · " + g.name;
+  $("groupEditName").value = g.name || "";
+  $("groupEditName").placeholder = t("editSubNamePh");
+  $("groupEditUrl").value = g.url || "";
+  $("groupEditUrl").placeholder = t("subUrlPh");
+  $("groupEditUrl").hidden = !isSub;
+  const box = $("groupEditOptions");
+  box.textContent = "";
+  grpEditOptions = isSub ? buildOptionsControls(g) : null;
+  if (grpEditOptions) box.appendChild(grpEditOptions.el);
+  $("groupEditPanel").hidden = false;
+  $("groupEditPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("groupEditName").focus();
+}
+$("groupEditCancel").onclick = () => { $("groupEditPanel").hidden = true; };
+$("groupEditBack").onclick = () => { $("groupEditPanel").hidden = true; goBackPage(); };
+$("groupEditSave").onclick = () => run(async () => {
+  const g = grpEditing;
+  if (!g) return;
+  if (g.kind !== "subscription") {
+    if (!hasMethod("RenameGroup")) { setMessage(t("editSubUnsupported")); return; }
+    renderStatus(await App().RenameGroup(g.id, $("groupEditName").value.trim()));
+    await refresh();
+    const fresh = groups.find((x) => x.id === g.id);
+    if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); openGroupEdit(fresh); }
     return;
   }
-  for (const g of groups) {
-    const isSub = g.kind === "subscription";
-    const card = document.createElement("div");
-    card.className = "card groupCard" + (g.enabled === false ? " disabledGroup" : "");
-    const main = document.createElement("div");
-    main.className = "gMain";
-    const nameEl = document.createElement("div");
-    nameEl.className = "gName";
-    const gCollapsed = settings && (settings.collapsedGroups || []).includes(g.id);
-    const foldBtn = document.createElement("button");
-    foldBtn.type = "button";
-    foldBtn.className = "smallBtn foldBtn";
-    foldBtn.textContent = gCollapsed ? "▸ 展开" : "▾ 折叠";
-    foldBtn.onclick = () => toggleGroupCollapse(g.id);
-    nameEl.appendChild(foldBtn);
-    nameEl.appendChild(document.createTextNode(" " + g.name));
-    if (g.enabled === false) {
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = t("badgeDisabled");
-      nameEl.appendChild(badge);
-    }
-    main.appendChild(nameEl);
-    const metaLines = [];
-    if (isSub) {
-      const parts = [t("subKind")];
-      if (g.trafficText) parts.push(g.trafficText);
-      if (g.expireText) parts.push(t("expireAt", { date: g.expireText }) +
-        (g.remainingDays >= 0 ? "（剩余 " + g.remainingDays + " 天）" : ""));
-      metaLines.push(parts.join(" · "));
-    } else {
-      metaLines.push(t("selfBuiltMeta"));
-    }
-    const parts2 = [t("groupNodeCount", { n: g.nodeCount || 0 })];
-    const upd = fmtUpdatedAt(g.updatedAt);
-    if (upd) parts2.push(t("updatedAt", { time: upd }));
-    metaLines.push(parts2.join(" · "));
-    if (gCollapsed) metaLines.length = 0;
-    metaLines.forEach((line) => {
-      const d = document.createElement("div");
-      d.className = "gMeta";
-      d.textContent = line;
-      main.appendChild(d);
-    });
-
-    // 编辑表单（订阅分组，菜单点「编辑」展开）
-    const editForm = document.createElement("div");
-    editForm.className = "editForm";
-    editForm.hidden = true;
-    const editRow = document.createElement("div");
-    editRow.className = "row";
-    const editName = document.createElement("input");
-    editName.type = "text";
-    editName.placeholder = t("editSubNamePh");
-    editName.value = g.name || "";
-    const editUrl = document.createElement("input");
-    editUrl.type = "text";
-    editUrl.placeholder = t("subUrlPh");
-    editUrl.value = g.url || "";
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "primaryBtn";
-    saveBtn.textContent = t("save");
-    const editOptions = buildOptionsControls(g);
-    if (!isSub) { editUrl.hidden = true; editOptions.el.hidden = true; }
-    editForm.dataset.groupId = g.id;
-    saveBtn.onclick = () => run(async () => {
-      if (!isSub) {
-        // 自建/自定义分组改名 (Liu: 包括自建节点都可以改名)
-        if (!hasMethod("RenameGroup")) { setMessage(t("editSubUnsupported")); return; }
-        renderStatus(await App().RenameGroup(g.id, editName.value.trim()));
-        await refresh();
-        return;
-      }
-      if (!hasMethod("EditSubscription") || !hasMethod("SetGroupOptions")) {
-        setMessage(t("editSubUnsupported")); return;
-      }
-      // 先读勾选再保存，避免保存途中刷新重渲染把勾选冲掉；
-      // 选项先落盘，再改名/地址，最后刷新并重开编辑回显验证。
-      const o = editOptions.read();
-      const name = editName.value.trim();
-      const url = editUrl.value.trim();
-      renderStatus(await App().SetGroupOptions(
-        g.id, o.autoUpdate, o.dnsPreResolve, o.server, o.dnsOverride));
-      showResult(await App().EditSubscription(g.id, name, url));
-      await refresh();
-      const fresh = groups.find((x) => x.id === g.id);
-      const form = document.querySelector(
-        '.editForm[data-group-id="' + g.id + '"]');
-      if (form) form.hidden = false;
-      if (fresh) {
-        setMessage("已保存");
-      }
-    });
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.textContent = t("cancel");
-    cancelBtn.onclick = () => { editForm.hidden = true; };
-    const backBtn = document.createElement("button");
-    backBtn.type = "button";
-    backBtn.className = "backBtn";
-    backBtn.textContent = t("back");
-    backBtn.onclick = () => { editForm.hidden = true; goBackPage(); };
-    editRow.append(backBtn, editName, editUrl, saveBtn, cancelBtn);
-    editForm.append(editRow, editOptions.el);
-    main.appendChild(editForm);
-
-    const menuBtn = document.createElement("button");
-    menuBtn.type = "button";
-    menuBtn.className = "menuBtn";
-    menuBtn.textContent = "···";
-    menuBtn.setAttribute("aria-label", t("groupMenuAria"));
-    const menu = document.createElement("div");
-    menu.className = "menu";
-    menu.hidden = true;
-    menuBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      const willShow = menu.hidden;
-      closeMenus();
-      menu.hidden = !willShow;
-    };
-
-    const addMenuItem = (label, fn, danger) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      if (danger) b.className = "dangerItem";
-      b.onclick = () => { menu.hidden = true; run(fn); };
-      menu.appendChild(b);
-    };
-
-    if (isSub) {
-      addMenuItem(t("menuUpdate"), async () => {
-        if (!hasMethod("UpdateSubscription")) { setMessage(t("updateSubUnsupported")); return; }
-        setMessage(t("updatingGroup", { name: g.name }));
-        showResult(await App().UpdateSubscription(g.id));
-        await refresh();
-      });
-      addMenuItem(g.enabled === false ? t("menuEnable") : t("menuDisable"), async () => {
-        if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
-        renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));
-        await refresh();
-      });
-      addMenuItem(t("menuEdit"), async () => { editForm.hidden = false; editName.focus(); });
-      addMenuItem(t("subOptions"), async () => { openGroupOptions(g); });
-      addMenuItem(t("menuDelete"), async () => {
-        if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
-        if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
-        renderStatus(await App().DeleteGroup(g.id));
-        await refresh();
-      }, true);
-      addMenuItem(t("renameGroup"), async () => { editForm.hidden = false; editName.focus(); });
-    } else {
-      addMenuItem(t("renameGroup"), async () => { editForm.hidden = false; editName.focus(); });
-      if (g.id !== "manual") {
-        addMenuItem(t("menuDelete"), async () => {
-          if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
-          if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
-          renderStatus(await App().DeleteGroup(g.id));
-          await refresh();
-        }, true);
-      }
-      const hint = document.createElement("div");
-      hint.className = "menuHint";
-      hint.textContent = t("selfBuiltMenuHint");
-      menu.appendChild(hint);
-    }
-
-    card.append(main, menuBtn, menu);
-    wrap.appendChild(card);
+  if (!hasMethod("EditSubscription") || !hasMethod("SetGroupOptions")) {
+    setMessage(t("editSubUnsupported")); return;
   }
+  // 先读勾选再保存，避免保存途中刷新重渲染把勾选冲掉；
+  // 选项先落盘，再改名/地址，最后刷新并重开编辑回显验证。
+  const o = grpEditOptions.read();
+  const name = $("groupEditName").value.trim();
+  const url = $("groupEditUrl").value.trim();
+  renderStatus(await App().SetGroupOptions(
+    g.id, o.autoUpdate, o.dnsPreResolve, o.server, o.dnsOverride));
+  showResult(await App().EditSubscription(g.id, name, url));
+  await refresh();
+  const fresh = groups.find((x) => x.id === g.id);
+  if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); openGroupEdit(fresh); setMessage("已保存"); }
+});
+function showGroupMenu(g, x, y) {
+  const isSub = g.kind === "subscription";
+  const items = [];
+  if (isSub) {
+    items.push({ label: t("menuUpdate"), fn: () => run(async () => {
+      if (!hasMethod("UpdateSubscription")) { setMessage(t("updateSubUnsupported")); return; }
+      setMessage(t("updatingGroup", { name: g.name }));
+      showResult(await App().UpdateSubscription(g.id));
+      await refresh();
+    }) });
+    items.push({ label: g.enabled === false ? t("menuEnable") : t("menuDisable"), fn: () => run(async () => {
+      if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
+      renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));
+      await refresh();
+    }) });
+    items.push({ label: t("menuEdit"), fn: () => openGroupEdit(g) });
+    items.push({ label: t("subOptions"), fn: () => openGroupOptions(g) });
+  }
+  items.push({ label: t("renameGroup"), fn: () => openGroupEdit(g) });
+  if (g.id !== "manual") {
+    items.push({ label: t("menuDelete"), danger: true, fn: () => run(async () => {
+      if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
+      if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
+      renderStatus(await App().DeleteGroup(g.id));
+      await refresh();
+    }) });
+  }
+  showNodeContextMenu(x, y, items);
 }
 
 $("addSubBtn").onclick = () => run(async () => {
@@ -2687,7 +2606,7 @@ function handleAddAction(action) {
     run(importFromClipboard);
   }
 }
-[["nodesAddBtn", "nodesAddMenu"], ["configAddBtn", "configAddMenu"]].forEach(([btnId, menuId]) => {
+[["nodesAddBtn", "nodesAddMenu"]].forEach(([btnId, menuId]) => {
   $(btnId).onclick = (ev) => {
     ev.stopPropagation();
     const menu = $(menuId);
@@ -2814,7 +2733,6 @@ async function refresh() {
   await loadRuleSets(false);
   renderStatus(await App().GetStatus().catch(() => status || {}));
   renderNodes();
-  renderGroups();
   renderProcessRules();
   if (typeof renderRemaining === "function") renderRemaining().catch(() => null);
 }
@@ -2896,7 +2814,7 @@ async function toggleGroupCollapse(id) {
   settings.collapsedGroups = Array.from(list);
   if (hasMethod("SetCollapsedGroups")) await App().SetCollapsedGroups(settings.collapsedGroups);
   else await saveSettings();
-  renderNodes(); renderGroups();
+  renderNodes();
 }
 function fmtBytes(n) {
   if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";

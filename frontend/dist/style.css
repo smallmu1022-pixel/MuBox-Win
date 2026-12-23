@@ -1404,3 +1404,9 @@ textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 /* 配置胶囊只显示：无指针、无悬停高亮 */
 .infoCapsuleStatic { cursor: default; }
 .infoCapsuleStatic:hover { border-color: var(--border); }
+
+/* 分组胶囊菜单（原配置管理合并）：··· 入口 + 禁用态 */
+.groupCapsuleMenu{flex:0 0 auto;font-size:13px;font-weight:700;opacity:.8;padding:0 3px;border-radius:50%}
+.groupCapsuleMenu:hover{opacity:1}
+.groupCapsule.disabledGroupCapsule{opacity:.55}
+#groupEditPanel .row input[type="text"]{flex:1;min-width:0}
