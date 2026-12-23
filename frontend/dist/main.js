@@ -719,7 +719,7 @@ function renderStatus(st) {
   $("connDurationRow").hidden = !connected;
   updateConnDuration();
 
-  const traffic = "↓ " + fmtBytes(st.trafficDown) + "  ↑ " + fmtBytes(st.trafficUp);
+  const traffic = "↑ " + fmtBytes(st.trafficUp) + "  ↓ " + fmtBytes(st.trafficDown);
   $("trafficLine").textContent = traffic;
   $("bottomTraffic").textContent = traffic;
   $("speedLine").textContent = "↓ " + fmtSpeed(st.speedDown) + "  ↑ " + fmtSpeed(st.speedUp);
