@@ -469,7 +469,7 @@ function normalizeSettings(s) {
   s.backupDnsEnabled = bool(s.backupDnsEnabled, true);
   s.backupDns = typeof s.backupDns === "string" ? s.backupDns.trim() : "";
   s.dnsStrategy = ["auto", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].includes(s.dnsStrategy)
-    ? s.dnsStrategy : "auto";
+    ? s.dnsStrategy : "ipv4_only";
   delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";

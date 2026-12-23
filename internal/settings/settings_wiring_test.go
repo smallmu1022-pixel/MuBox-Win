@@ -12,7 +12,7 @@ func TestWiringDefaults(t *testing.T) {
 		d.GitHubMirror != "https://raw.githubusercontent.com/" ||
 		d.SubUpdateTimeoutSec != 30 ||
 		!d.BackupDNSEnabled || d.BackupDNS != "https://8.8.8.8/dns-query" ||
-		d.DNSStrategy != "auto" ||
+		d.DNSStrategy != "ipv4_only" ||
 		d.DelayTestURL != "https://www.gstatic.com/generate_204" {
 		t.Fatalf("wiring defaults wrong: %+v", d)
 	}
@@ -70,7 +70,7 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 		s.GitHubMirror != "https://raw.githubusercontent.com/" ||
 		s.SubUpdateTimeoutSec != 30 ||
 		s.BackupDNS != "https://8.8.8.8/dns-query" ||
-		s.DNSStrategy != "auto" ||
+		s.DNSStrategy != "ipv4_only" ||
 		s.DelayTestURL != "https://www.gstatic.com/generate_204" {
 		t.Fatalf("normalize must fill defaults: %+v", s)
 	}
@@ -87,7 +87,7 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 	}
 	bad.Normalize()
 	if bad.Language != "zh-CN" || bad.SubUpdateTimeoutSec != 120 ||
-		bad.DNSStrategy != "auto" ||
+		bad.DNSStrategy != "ipv4_only" ||
 		bad.DelayTestURL != "https://www.gstatic.com/generate_204" ||
 		bad.GitHubMirror != "https://raw.githubusercontent.com/" {
 		t.Fatalf("invalid values must normalise: %+v", bad)

@@ -29,7 +29,7 @@ const (
 	DefaultGitHubMirror     = "https://raw.githubusercontent.com/"
 	DefaultSubUpdateTimeout = 30 // seconds, valid 1..120
 	DefaultBackupDNS        = "https://8.8.8.8/dns-query"
-	DefaultDNSStrategy      = "auto"
+	DefaultDNSStrategy      = "ipv4_only" // Liu 2026-12-23: 解析策略默认仅 IPv4
 	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
