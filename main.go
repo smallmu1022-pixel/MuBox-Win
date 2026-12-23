@@ -29,9 +29,9 @@ func main() {
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title: "MuBox",
-		Width: 860, Height: 600, MinWidth: 860, MinHeight: 600,
-		MaxWidth: 860, MaxHeight: 600,
-		DisableResize: true, // fixed 860x600 size, not drag-resizable (Liu)
+		Width: 800, Height: 600, MinWidth: 800, MinHeight: 600,
+		MaxWidth: 800, MaxHeight: 600,
+		DisableResize: true, // fixed 800x600 size, not drag-resizable (Liu)
 		Frameless:     true, // self-drawn titlebar + 20px rounded shell (Win10/11 alike)
 		AssetServer: &assetserver.Options{
 			Assets: assets,
@@ -56,7 +56,7 @@ func main() {
 			// for elevated apps, unlike WEBVIEW2_* env vars that
 			// Microsoft ignores when the host runs as admin.
 			WebviewGpuIsDisabled: true,
-			// Fixed 860x600 window: pinch zoom only wastes
+			// Fixed 800x600 window: pinch zoom only wastes
 			// renderer work/memory.
 			DisablePinchZoom: true,
 		},
