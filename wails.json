@@ -1,14 +1,21 @@
 {
-  "name": "MuBox-Win",
-  "outputfilename": "MuBox-Win",
+  "name": "MuBox",
+  "outputfilename": "MuBox",
   "frontend:install": "",
   "frontend:build": "",
   "frontend:dev:watcher": "",
   "frontend:dev:serverUrl": "auto",
-  "author": { "name": "smallmu1022-pixel" },
+  "author": {
+    "name": "MuBox"
+  },
   "info": {
-    "productName": "MuBox-Win",
-    "productVersion": "0.1.0",
-    "comments": "MuBox for Windows (Go + Wails, acrylic glass)"
+    "companyName": "MuBox",
+    "productName": "MuBox",
+    "productVersion": "1.0.0",
+    "comments": "MuBox for Windows - sing-box proxy client (six protocols, TUN global/smart routing, chain proxy)",
+    "windows": {
+      "executionLevel": "requireAdministrator"
+    },
+    "copyright": "Copyright (c) 2026 MuBox. Licensed under GPL-3.0."
   }
 }

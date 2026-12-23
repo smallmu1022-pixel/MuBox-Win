@@ -1,0 +1,573 @@
+// Package settings holds MuBox-Win user settings and resolves node
+// references by name. A reference that no longer resolves (subscription
+// renamed or deleted the node) is an explicit error, never a silent
+// direct fallback — same semantics as Android.
+package settings
+
+import (
+	"fmt"
+	"net/url"
+	"sort"
+	"strings"
+
+	"mubox-win/internal/node"
+)
+
+const (
+	ModeGlobal = "global"
+	ModeSmart  = "smart"
+)
+
+// Defaults for the wiring-round settings. Default() and Normalize()
+// share these so a fresh install and an upgraded settings file agree.
+// Boolean defaults (BackupDNSEnabled=true, ICMPEcho=false,
+// ICMPEcho=false) cannot be distinguished from an
+// explicit false in an old file, so the app layer fills missing
+// booleans from Default() when loading; Normalize never forces them.
+const (
+	DefaultLanguage         = "zh-CN"
+	DefaultGitHubMirror     = "https://raw.githubusercontent.com/"
+	DefaultSubUpdateTimeout = 30 // seconds, valid 1..120
+	DefaultBackupDNS        = "https://8.8.8.8/dns-query"
+	DefaultDNSStrategy      = "ipv4_only" // Liu 2026-12-23: 解析策略默认仅 IPv4
+	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
+	LanguageZhCN            = "zh-CN"
+	LanguageEnUS            = "en-US"
+	DNSStrategyAuto         = "auto"
+	DNSStrategyIPv4Only     = "ipv4_only"
+	DNSStrategyIPv6Only     = "ipv6_only"
+)
+
+// ProcessExit pins one process to a named exit node (smart mode only).
+type ProcessExit struct {
+	Process  string `json:"process"`
+	NodeName string `json:"nodeName"`
+}
+
+// Settings is persisted as JSON in the per-user config directory.
+// It is NOT part of backup (backup is nodes/subscriptions only).
+type Settings struct {
+	Mode        string   `json:"mode"` // global|smart
+	ChainFronts []string `json:"chainFronts"`
+	// ChainExit is the exit node ChainFronts belong to. Fronts apply
+	// only to that exit; switching to another node must not inherit
+	// the chain (Liu: 更换节点后无法启动). Empty = legacy, apply.
+	ChainExit string `json:"chainExit"`
+	// ChainFrontsByExit stores fronts PER exit node (Liu: SOCKS
+	// chain失效 — editing VPS-Vision overwrote the single global
+	// ChainExit/ChainFronts, so selecting UK-SOCKS afterwards
+	// resolved no fronts and silently went direct). Legacy
+	// ChainExit/ChainFronts mirror the last-edited exit and are
+	// migrated into this map by Normalize.
+	ChainFrontsByExit map[string][]string `json:"chainFrontsByExit"`
+	DirectProcesses   []string            `json:"directProcesses"`
+	// ManualProcesses: user-changed process rules; auto判定 never overwrites.
+	ManualProcesses []string `json:"manualProcesses"`
+	AutoDirectDone  bool     `json:"autoDirectDone"`
+	// AutoDirectVersion: 2 = installed-app enumeration (not only
+	// running processes); older settings re-run auto判定 once.
+	AutoDirectVersion int             `json:"autoDirectVersion"`
+	ProcessExits      []ProcessExit   `json:"processExits"`
+	BlockQUIC         bool            `json:"blockQuic"`
+	RuleSets          map[string]bool `json:"ruleSets"`
+	RunningLog        bool            `json:"runningLog"` // default off
+	// Android-layout settings (连接与启动/路由设置/DNS 设置/设置组).
+	FollowSystem          bool   `json:"followSystem"`
+	HideExitIP            bool   `json:"hideExitIp"`
+	NodeSortMode          string `json:"nodeSortMode"` // delay|name|country|default
+	NodeLayout            int    `json:"nodeLayout"`   // node list columns: 1|2|4 (Liu layout button)
+	AutoConnect           bool   `json:"autoConnect"`
+	CloseToTray           bool   `json:"closeToTray"`
+	ProxyPort             int    `json:"proxyPort"`
+	AllowLAN              bool   `json:"allowLan"`
+	LatencyConcurrency    int    `json:"latencyConcurrency"`
+	LatencyTimeout        int    `json:"latencyTimeout"` // ms
+	DefaultRule           string `json:"defaultRule"`    // direct|proxy|reject
+	BypassLAN             bool   `json:"bypassLan"`
+	LocalDNS              string `json:"localDns"`
+	RemoteDNS             string `json:"remoteDns"`
+	DNSCache              bool   `json:"dnsCache"`
+	RuleSetAutoUpdate     bool   `json:"ruleSetAutoUpdate"`
+	RuleSetUpdateInterval int    `json:"ruleSetUpdateInterval"` // minutes
+	AutoCheckUpdate       bool   `json:"autoCheckUpdate"`
+	// Wiring-round settings (language/ICMP/mirror/backup DNS/...).
+	Language            string `json:"language"` // zh-CN|en-US
+	ICMPEcho            bool   `json:"icmpEcho"`
+	GitHubMirror        string `json:"githubMirror"` // mirror prefix, default raw.githubusercontent.com
+	SubUpdateTimeoutSec int    `json:"subUpdateTimeoutSec"`
+	BackupDNSEnabled    bool   `json:"backupDnsEnabled"` // Android default on
+	BackupDNS           string `json:"backupDns"`
+	DNSStrategy         string `json:"dnsStrategy"` // auto|ipv4_only|ipv6_only
+	DelayTestURL        string `json:"delayTestUrl"`
+	// Alignment round (Android parity).
+	TakeoverMode   string       `json:"takeoverMode"` // tun|proxy|system
+	BlockProcesses []string     `json:"blockProcesses"`
+	CustomRules    []CustomRule `json:"customRules"`
+	DNSTimeoutSec  int          `json:"dnsTimeoutSec"` // 3|5|10|20
+	AutoStart      bool         `json:"autoStart"`
+	// AutoStartNoConnect: logon start via a highest-privilege
+	// scheduled task (no UAC prompt), resident in tray, and never
+	// auto-connect on that launch (Liu: 开机自启不连接). Implies
+	// AutoStart; Normalize enforces the coupling.
+	AutoStartNoConnect bool `json:"autoStartNoConnect"`
+	StartMinimized     bool `json:"startMinimized"`
+	// Remaining-projects round.
+	CustomRuleSets     []CustomRuleSet `json:"customRuleSets"`
+	Combos             []Combo         `json:"combos"`
+	ActiveCombo        string          `json:"activeCombo"`
+	FailoverEnabled    bool            `json:"failoverEnabled"`
+	FailoverCandidates []string        `json:"failoverCandidates"`
+	HealthIntervalSec  int             `json:"healthIntervalSec"`
+	CollapsedGroups    []string        `json:"collapsedGroups"`
+}
+
+// CustomRuleSet is a user-added remote rule set (规则集中心).
+type CustomRuleSet struct {
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Action  string `json:"action"` // direct|proxy|reject
+	Enabled bool   `json:"enabled"`
+}
+
+// Combo is a custom combination config: exit + chain fronts + mode.
+type Combo struct {
+	Name     string   `json:"name"`
+	ExitNode string   `json:"exitNode"`
+	Fronts   []string `json:"fronts"`
+	Mode     string   `json:"mode"` // smart|global
+}
+
+// CustomRule is one user routing rule (smart mode): Type is
+// domain|domain_suffix|domain_keyword|ip_cidr|port|process_name,
+// Outbound is direct|proxy|reject.
+type CustomRule struct {
+	Type     string `json:"type"`
+	Value    string `json:"value"`
+	Outbound string `json:"outbound"`
+}
+
+// Default mirrors Android defaults: global mode, QUIC blocked, all five
+// rule sets on, running log off.
+func Default() Settings {
+	return Settings{
+		Mode:      ModeSmart, // Android default: 智能分流
+		BlockQUIC: true,
+		RuleSets: map[string]bool{
+			"geosite-cn": true, "geoip-cn": true, "cn": true,
+			"private": true, "geolocation-!cn": true, "ads": true,
+		},
+		FollowSystem: true, CloseToTray: true, NodeSortMode: "default", NodeLayout: 2,
+		ProxyPort: 2080, LatencyConcurrency: 5, LatencyTimeout: 5000,
+		DefaultRule: "proxy", BypassLAN: true,
+		LocalDNS:  "https://223.5.5.5/dns-query",
+		RemoteDNS: "https://1.1.1.1/dns-query",
+		DNSCache:  true, RuleSetAutoUpdate: true,
+		RuleSetUpdateInterval: 1440, AutoCheckUpdate: true,
+		Language: DefaultLanguage, ICMPEcho: false,
+		GitHubMirror: DefaultGitHubMirror, SubUpdateTimeoutSec: DefaultSubUpdateTimeout,
+		BackupDNSEnabled: true, BackupDNS: DefaultBackupDNS,
+		DNSStrategy:  DefaultDNSStrategy,
+		DelayTestURL: DefaultDelayTestURL,
+		TakeoverMode: "tun", DNSTimeoutSec: 10,
+	}
+}
+
+// Normalize fills defaults for zero values from older files and
+// canonicalises process names (trimmed, lower-cased, de-duplicated).
+func (s *Settings) Normalize() {
+	if s.AutoStartNoConnect {
+		s.AutoStart = true // 开机自启不连接 implies 开机自启
+	}
+	if s.Mode != ModeSmart {
+		s.Mode = ModeGlobal
+	}
+	if s.RuleSets == nil {
+		s.RuleSets = Default().RuleSets
+	}
+	// Legacy "cn" key covered geosite-cn+geoip-cn together.
+	if v, ok := s.RuleSets["cn"]; ok {
+		if _, has := s.RuleSets["geosite-cn"]; !has {
+			s.RuleSets["geosite-cn"] = v
+		}
+		if _, has := s.RuleSets["geoip-cn"]; !has {
+			s.RuleSets["geoip-cn"] = v
+		}
+	}
+	if s.ProxyPort < 1 || s.ProxyPort > 65535 {
+		s.ProxyPort = 2080
+	}
+	if s.LatencyConcurrency < 1 {
+		s.LatencyConcurrency = 5
+	}
+	if s.LatencyConcurrency > 20 {
+		s.LatencyConcurrency = 20
+	}
+	if s.LatencyTimeout < 500 {
+		s.LatencyTimeout = 5000
+	}
+	if s.LatencyTimeout > 30000 { // core delay endpoint int16 bound
+		s.LatencyTimeout = 30000
+	}
+	if s.DefaultRule != "direct" && s.DefaultRule != "reject" {
+		s.DefaultRule = "proxy"
+	}
+	switch s.NodeSortMode {
+	case "delay", "name", "country", "default":
+	default:
+		s.NodeSortMode = "default"
+	}
+	switch s.NodeLayout {
+	case 1, 2, 4:
+	default:
+		s.NodeLayout = 2
+	}
+	if s.LocalDNS == "" {
+		s.LocalDNS = "https://223.5.5.5/dns-query"
+	}
+	if s.RemoteDNS == "" {
+		s.RemoteDNS = "https://1.1.1.1/dns-query"
+	}
+	if s.RuleSetUpdateInterval < 15 {
+		s.RuleSetUpdateInterval = 1440
+	}
+	// Wiring-round fields. Booleans are left alone here: an old file
+	// missing backupDnsEnabled reads as false, indistinguishable
+	// from an explicit off, so the app layer fills missing booleans
+	// from Default() at load time instead of Normalize forcing them.
+	s.Language = strings.TrimSpace(s.Language)
+	if s.Language != LanguageZhCN && s.Language != LanguageEnUS && s.Language != "auto" {
+		s.Language = DefaultLanguage
+	}
+	s.GitHubMirror = normalizeMirror(s.GitHubMirror)
+	if s.SubUpdateTimeoutSec <= 0 {
+		s.SubUpdateTimeoutSec = DefaultSubUpdateTimeout
+	} else if s.SubUpdateTimeoutSec > 120 {
+		s.SubUpdateTimeoutSec = 120
+	}
+	// An invalid non-empty backup DNS is kept, not silently reset:
+	// configgen.Generate rejects it explicitly when enabled, so the
+	// user sees their typo instead of a silent 8.8.8.8 substitution.
+	s.BackupDNS = strings.TrimSpace(s.BackupDNS)
+	if s.BackupDNS == "" {
+		s.BackupDNS = DefaultBackupDNS
+	}
+	s.DNSStrategy = strings.ToLower(strings.TrimSpace(s.DNSStrategy))
+	switch s.DNSStrategy {
+	case DNSStrategyAuto, DNSStrategyIPv4Only, DNSStrategyIPv6Only:
+	default:
+		s.DNSStrategy = DefaultDNSStrategy
+	}
+	s.DelayTestURL = strings.TrimSpace(s.DelayTestURL)
+	if !validHTTPURL(s.DelayTestURL) {
+		s.DelayTestURL = DefaultDelayTestURL
+	}
+	switch s.TakeoverMode {
+	case "tun", "proxy", "system":
+	default:
+		s.TakeoverMode = "tun"
+	}
+	switch s.DNSTimeoutSec {
+	case 3, 5, 10, 20:
+	default:
+		s.DNSTimeoutSec = 10
+	}
+	if s.HealthIntervalSec < 10 || s.HealthIntervalSec > 3600 {
+		s.HealthIntervalSec = 60
+	}
+	// Custom rule sets: valid http(s) URL, known action, unique name.
+	{
+		seen := map[string]bool{}
+		out := s.CustomRuleSets[:0]
+		for _, r := range s.CustomRuleSets {
+			r.Name = strings.TrimSpace(r.Name)
+			r.URL = strings.TrimSpace(r.URL)
+			r.Action = strings.ToLower(strings.TrimSpace(r.Action))
+			if r.Name == "" || seen[r.Name] || !validHTTPURL(r.URL) {
+				continue
+			}
+			if r.Action != "direct" && r.Action != "reject" {
+				r.Action = "proxy"
+			}
+			seen[r.Name] = true
+			out = append(out, r)
+		}
+		s.CustomRuleSets = out
+	}
+	{
+		seen := map[string]bool{}
+		out := s.Combos[:0]
+		for _, c := range s.Combos {
+			c.Name = strings.TrimSpace(c.Name)
+			c.ExitNode = strings.TrimSpace(c.ExitNode)
+			if c.Name == "" || c.ExitNode == "" || seen[c.Name] {
+				continue
+			}
+			if c.Mode != ModeGlobal {
+				c.Mode = ModeSmart
+			}
+			seenF := map[string]bool{}
+			fronts := c.Fronts[:0]
+			for _, f := range c.Fronts {
+				f = strings.TrimSpace(f)
+				if f == "" || f == c.ExitNode || seenF[f] {
+					continue
+				}
+				seenF[f] = true
+				fronts = append(fronts, f)
+			}
+			c.Fronts = fronts
+			seen[c.Name] = true
+			out = append(out, c)
+		}
+		s.Combos = out
+		if !seen[s.ActiveCombo] {
+			s.ActiveCombo = ""
+		}
+	}
+	s.CollapsedGroups = normalizeNames(s.CollapsedGroups)
+	s.FailoverCandidates = normalizeNames(s.FailoverCandidates)
+	s.BlockProcesses = normalizeProcesses(s.BlockProcesses)
+	rules := s.CustomRules[:0]
+	for _, r := range s.CustomRules {
+		r.Type = strings.ToLower(strings.TrimSpace(r.Type))
+		r.Value = strings.TrimSpace(r.Value)
+		r.Outbound = strings.ToLower(strings.TrimSpace(r.Outbound))
+		switch r.Type {
+		case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "port", "process_name":
+		default:
+			continue
+		}
+		if r.Value == "" {
+			continue
+		}
+		if r.Outbound != "direct" && r.Outbound != "reject" {
+			r.Outbound = "proxy"
+		}
+		rules = append(rules, r)
+	}
+	s.CustomRules = rules
+	s.DirectProcesses = normalizeProcesses(s.DirectProcesses)
+	s.ManualProcesses = normalizeProcesses(s.ManualProcesses)
+	seen := map[string]bool{}
+	exits := s.ProcessExits[:0]
+	for _, e := range s.ProcessExits {
+		e.Process = normalizeProcess(e.Process)
+		e.NodeName = strings.TrimSpace(e.NodeName)
+		if e.Process == "" || e.NodeName == "" || seen[e.Process] {
+			continue
+		}
+		seen[e.Process] = true
+		exits = append(exits, e)
+	}
+	s.ProcessExits = exits
+	s.ChainFronts = normalizeNames(s.ChainFronts)
+	s.ChainExit = strings.TrimSpace(s.ChainExit)
+	if s.ChainFrontsByExit == nil {
+		s.ChainFrontsByExit = map[string][]string{}
+	}
+	for exit, fronts := range s.ChainFrontsByExit {
+		exit = strings.TrimSpace(exit)
+		clean := normalizeNames(fronts)
+		// An exit never fronts itself.
+		kept := clean[:0]
+		for _, f := range clean {
+			if f != exit {
+				kept = append(kept, f)
+			}
+		}
+		if exit == "" || len(kept) == 0 {
+			delete(s.ChainFrontsByExit, exit)
+			continue
+		}
+		s.ChainFrontsByExit[exit] = kept
+	}
+	// Migrate the legacy single-exit chain into the per-exit map.
+	if s.ChainExit != "" && len(s.ChainFronts) > 0 {
+		if _, ok := s.ChainFrontsByExit[s.ChainExit]; !ok {
+			s.ChainFrontsByExit[s.ChainExit] = append([]string(nil), s.ChainFronts...)
+		}
+	}
+}
+
+// FrontNamesFor returns the saved chain fronts for one exit node.
+func (s Settings) FrontNamesFor(exitName string) []string {
+	if fronts, ok := s.ChainFrontsByExit[exitName]; ok {
+		return append([]string(nil), fronts...)
+	}
+	if s.ChainExit == exitName || s.ChainExit == "" {
+		// Legacy settings not yet normalized/migrated; empty
+		// ChainExit historically applied to the selected exit.
+		return append([]string(nil), s.ChainFronts...)
+	}
+	return nil
+}
+
+// SetChainFronts saves fronts for one exit without touching any
+// other exit's chain; legacy fields mirror this exit.
+func (s *Settings) SetChainFronts(exitName string, fronts []string) {
+	if s.ChainFrontsByExit == nil {
+		s.ChainFrontsByExit = map[string][]string{}
+	}
+	clean := normalizeNames(fronts)
+	if len(clean) == 0 {
+		delete(s.ChainFrontsByExit, exitName)
+	} else {
+		s.ChainFrontsByExit[exitName] = clean
+	}
+	s.ChainExit = exitName
+	s.ChainFronts = clean
+}
+
+// RenameChainNode follows a node rename in every exit's fronts,
+// the per-exit map key, and the legacy mirror.
+func (s *Settings) RenameChainNode(oldName, newName string) {
+	if s.ChainFrontsByExit != nil {
+		if fronts, ok := s.ChainFrontsByExit[oldName]; ok {
+			delete(s.ChainFrontsByExit, oldName)
+			s.ChainFrontsByExit[newName] = fronts
+		}
+		for exit, fronts := range s.ChainFrontsByExit {
+			for i, f := range fronts {
+				if f == oldName {
+					fronts[i] = newName
+				}
+			}
+			s.ChainFrontsByExit[exit] = fronts
+		}
+	}
+	for i, f := range s.ChainFronts {
+		if f == oldName {
+			s.ChainFronts[i] = newName
+		}
+	}
+	if s.ChainExit == oldName {
+		s.ChainExit = newName
+	}
+}
+
+// normalizeMirror canonicalises a GitHub mirror prefix: empty or
+// host-less values fall back to the origin, a missing scheme gets
+// https://, and the prefix always ends with "/" so it can replace
+// "https://raw.githubusercontent.com/" directly.
+func normalizeMirror(m string) string {
+	m = strings.TrimSpace(m)
+	if m == "" {
+		return DefaultGitHubMirror
+	}
+	if !strings.Contains(m, "://") {
+		m = "https://" + m
+	}
+	u, err := url.Parse(m)
+	if err != nil || u.Host == "" ||
+		(!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
+		return DefaultGitHubMirror
+	}
+	if !strings.HasSuffix(m, "/") {
+		m += "/"
+	}
+	return m
+}
+
+func validHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" &&
+		(strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http"))
+}
+
+func normalizeNames(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+func normalizeProcess(p string) string {
+	return strings.ToLower(strings.TrimSpace(p))
+}
+
+func normalizeProcesses(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range in {
+		p = normalizeProcess(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// FindNode resolves a node by exact name. Duplicate names are an error:
+// guessing would silently route through the wrong exit.
+func FindNode(nodes []*node.Node, name string) (*node.Node, error) {
+	var found *node.Node
+	for _, n := range nodes {
+		if n.Name == name {
+			if found != nil {
+				return nil, fmt.Errorf("节点名重复，无法确定引用: %s（请改名或删除重复节点）", name)
+			}
+			found = n
+		}
+	}
+	if found == nil {
+		return nil, fmt.Errorf("引用的节点不存在: %s（订阅改名/删除后需重新选择，不会静默直连）", name)
+	}
+	return found, nil
+}
+
+// ResolveFronts resolves chain front names to nodes, in saved order.
+func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.Node, error) {
+	names := s.ChainFronts
+	if exit != nil {
+		names = s.FrontNamesFor(exit.Name)
+	}
+	var fronts []*node.Node
+	for _, name := range names {
+		n, err := FindNode(nodes, name)
+		if err != nil {
+			return nil, fmt.Errorf("链式前置%s", err)
+		}
+		if exit != nil && n == exit {
+			return nil, fmt.Errorf("链式前置不能与出口是同一节点: %s", name)
+		}
+		fronts = append(fronts, n)
+	}
+	return fronts, nil
+}
+
+// ResolvedExit is one process pinned to a resolved exit node.
+type ResolvedExit struct {
+	Process string
+	Node    *node.Node
+}
+
+// ResolveProcessExits validates smart-mode process rules: a process
+// cannot be both direct and pinned, and every pinned node must exist.
+func (s Settings) ResolveProcessExits(nodes []*node.Node) ([]ResolvedExit, error) {
+	direct := map[string]bool{}
+	for _, p := range s.DirectProcesses {
+		direct[p] = true
+	}
+	var out []ResolvedExit
+	for _, e := range s.ProcessExits {
+		if direct[e.Process] {
+			return nil, fmt.Errorf("进程 %s 同时设置了直连和指定出口，请只保留一个", e.Process)
+		}
+		n, err := FindNode(nodes, e.NodeName)
+		if err != nil {
+			return nil, fmt.Errorf("进程 %s 的指定出口%s", e.Process, err)
+		}
+		out = append(out, ResolvedExit{Process: e.Process, Node: n})
+	}
+	return out, nil
+}

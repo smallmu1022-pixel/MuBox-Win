@@ -1,12 +1,3227 @@
-const greeting = document.getElementById("greeting");
-const nameInput = document.getElementById("name");
+"use strict";
+const $ = (id) => document.getElementById(id);
+const App = () => window.go.main.App;
 
-document.getElementById("greet").addEventListener("click", async () => {
-  const name = nameInput.value.trim();
-  try {
-    // Bound Go method: App.Greet (see app.go)
-    greeting.textContent = await window.go.main.App.Greet(name);
-  } catch {
-    greeting.textContent = `Hello ${name || "MuBox"}, welcome to MuBox-Win!`;
+let nodes = [];
+let groups = [];
+let settings = null;
+let status = null;
+let connecting = false;
+let switchInFlight = false;
+let pendingSwitchNode = null;
+let testing = false;
+let testingGroupId = ""; // group currently delay-testing (bolt = cancel)
+let lastStatusMessage = "";
+let lastExitIp = "";
+let fullLog = "";
+let processFilter = "all";
+let connectedSinceMs = 0;
+let wasConnected = false;
+let trayHidden = false; // backend window-visibility: hidden to tray, stop polling
+let exitIpFetchToken = 0;
+let lastExitNodeKey = "";
+const collapsedGroups = new Set();
+let selectedNodeGroup = "";
+let groupCapsuleScrollLeft = 0; // 分组胶囊栏横向位置：重绘后恢复，不回最初（Liu）
+const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
+const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
+
+function setMessage(text) {
+  // Bottom green hint text removed (Liu 2026-12-23: 下面的绿色
+  // 提示字样取消掉). Call sites stay harmless no-ops.
+}
+function errText(e) { return (e && e.message) ? e.message : String(e); }
+async function run(fn) {
+  try { await fn(); } catch (e) { setMessage(t("opFailed", { err: errText(e) })); }
+}
+function hasMethod(name) {
+  try { return !!(window.go && window.go.main && window.go.main.App && typeof window.go.main.App[name] === "function"); }
+  catch (e) { return false; }
+}
+
+/* ---------- i18n：zh-CN / en-US，静态文案 data-i18n，动态文案 t() ---------- */
+const I18N = {
+  "zh-CN": {
+    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表",
+    navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
+    navPerApp: "分应用代理", navGroupTools: "工具", navDiagnose: "网络诊断", navLog: "运行日志",
+    navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
+    appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
+    modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
+    openNodesTitle: "打开节点列表",
+    configLabel: "配置", nodeLabel: "节点", noNodeSelected: "未选择节点", selfBuilt: "自建节点",
+    connecting: "连接中…",
+    statusConnected: "已连接", statusDisconnected: "未连接",
+    todayTraffic: "今日代理流量", realtimeSpeed: "实时速度", clearTraffic: "清除统计",
+    trafficCleared: "今日流量统计已清除。", clearTrafficUnsupported: "此构建不支持清除流量统计。",
+    exitIpPrefix: "出口 IP：", exitIpHidden: "已隐藏", exitIpQuerying: "查询中…", exitIpFailed: "查询失败",
+    refresh: "刷新", hideExitIpTitle: "隐藏/显示出口 IP", connDuration: "已连接时长",
+    updateSubs: "更新订阅", updateAllSubs: "更新全部订阅", delayTest: "延迟测试",
+    delayTestAllSub: "一键测速全部节点", reconnect: "重连生效",
+    testAll: "一键测速", sortLabel: "排序", sortByDelay: "按延迟", sortByName: "按名称", sortByCountry: "按国家/地区", sortDefault: "默认顺序", layoutLabel: "布局", layout1: "单排", layout2: "双排", layout4: "四排", fastest: "选最快", clearDelays: "清空延迟",
+    nodeSearchPh: "搜索节点（按名称过滤）", cancel: "取消", cancelTest: "取消测速",
+    emptyNodes: "暂无节点，点右上角＋添加订阅或导入链接。",
+    emptyNodesSearch: "没有名称包含该关键词的节点。",
+    groupNodeCount: "{n} 个节点", currentMark: "当前 ✓ ", test: "测速", delete: "删除",
+    delayTimeout: "超时", delayUntested: "未测",
+    confirmDeleteNode: "删除节点「{name}」？", groupDisabledMsg: "该分组已禁用，节点不可选。",
+    testAllUnsupported: "此构建不支持一键测速。",
+    delaysCleared: "延迟已清空。", delaysClearedLocal: "延迟显示已清空（此构建后端不支持清空，重启后可能恢复）。",
+    testDone: "测速完成。", testCancelled: "已取消测速。", fastestUnsupported: "此构建不支持选最快。",
+    testingProgress: "测速中 {done} / {total}",
+    addSub: "添加订阅", subNamePh: "订阅名称，如 顺畅网络", subUrlPh: "订阅地址 https://...",
+    importLinks: "导入链接", importTextPh: "粘贴节点链接（一行一个），下一步选择导入分组",
+    importBtn: "导入", targetGroup: "导入到分组", newGroup: "＋ 新建分组", newGroupNamePh: "新分组名称", renameGroup: "改名", emptyGroups: "暂无分组，点右上角＋添加订阅或导入链接。",
+    badgeDisabled: "已禁用", subKind: "订阅", expireAt: "到期 {date}",
+    selfBuiltMeta: "自建节点 · 剪贴板导入", updatedAt: "更新于 {time}",
+    editSubNamePh: "订阅名称", save: "保存", groupMenuAria: "分组菜单",
+    menuUpdate: "更新", menuEnable: "启用", menuDisable: "禁用", menuEdit: "编辑", menuDelete: "删除",
+    selfBuiltMenuHint: "自建节点无订阅更新；在「节点列表」右键节点编辑或删除。",
+    confirmDeleteGroup: "删除订阅分组「{name}」及其节点？", updatingGroup: "正在更新「{name}」…",
+    updateSubUnsupported: "此构建不支持更新订阅。", groupToggleUnsupported: "此构建不支持禁用分组。",
+    editSubUnsupported: "此构建不支持编辑订阅。", deleteGroupUnsupported: "此构建不支持删除分组。",
+    fillSubUrl: "请先填写订阅地址。", fetchingSub: "正在拉取订阅…",
+    addSubUnsupported: "此构建不支持添加订阅。", fillImport: "请先粘贴节点链接。",
+    autoConnect: "自动连接", autoConnectSub: "启动应用后自动连接上次节点",
+    autoStartNoConnect: "开机自启不连接", autoStartNoConnectSub: "登录后以管理员权限静默驻托盘、不自动连接，打开不再弹授权",
+    closeToTray: "关闭窗口最小化到托盘", closeToTraySub: "连接中点关闭隐藏到托盘保连接；未连接点关闭直接退出",
+    proxyPort: "代理端口", proxyPortSub: "本地 Mixed 代理端口，改动需重连",
+    allowLan: "允许来自局域网的连接", allowLanSub: "代理端口监听局域网地址",
+    latencyConcurrency: "延迟测试并发数", latencyConcurrencySub: "一键测速时同时测试的节点数",
+    latencyTimeout: "延迟超时时间 (ms)", latencyTimeoutSub: "单个节点测速超时",
+    routeMode: "路由模式", routeModeSub: "切换后需重连生效",
+    defaultRule: "默认规则", defaultRuleSub: "未命中任何规则时的处理（智能分流）",
+    ruleDirect: "直连", ruleProxy: "代理", ruleBlock: "拦截",
+    delayTestUrl: "延迟测试地址", delayTestUrlSub: "测速时请求的地址，返回 204 视为可达",
+    blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
+    bypassLan: "绕过局域网", bypassLanSub: "局域网 / 私有地址直连",
+    icmpEcho: "ICMP Echo 分流", icmpEchoSub: "处理 Ping（ICMP Echo）流量，改动需重连生效",
+    manageRuleSets: "管理规则集", ruleSetsHint: "智能分流生效，远程下载。",
+    ruleSetAutoUpdate: "规则集定时更新", ruleSetAutoUpdateSub: "按间隔自动更新远程规则集",
+    ruleSetInterval: "更新间隔（分钟）", ruleSetIntervalSub: "默认 1440（24 小时）",
+    githubMirror: "GitHub 镜像", githubMirrorSub: "规则集等 GitHub 下载使用的镜像前缀，留空为原站",
+    githubMirrorPh: "留空 = 原站",
+    subUpdateTimeout: "订阅更新超时（秒）", subUpdateTimeoutSub: "拉取订阅的超时时间，1–120 秒",
+    localDns: "本地 DNS", localDnsSub: "直连流量使用的 DoH，改动需重连",
+    remoteDns: "远程 DNS", remoteDnsSub: "经代理使用的 DoH，改动需重连",
+    dnsCache: "DNS 缓存", dnsCacheSub: "缓存解析结果",
+    backupDnsEnabled: "启用备用 DNS", backupDnsEnabledSub: "主 DNS 失败时使用备用 DNS，改动需重连",
+    backupDns: "备用 DNS 地址", backupDnsSub: "备用 DoH 地址，改动需重连",
+    backupDnsPh: "https://8.8.8.8/dns-query",
+    dnsStrategy: "解析策略", dnsStrategySub: "域名解析的 IP 版本偏好，改动需重连",
+    strategyAuto: "自动",
+    strategyIpv4Only: "仅 IPv4", strategyIpv6Only: "仅 IPv6",
+    perAppHint: "勾选直连 = 本地 IP；未勾选默认代理；可指定出口。仅智能分流生效，全局代理不生效，改动需重连。",
+    perAppGlobalHint: "当前是全局代理模式，下面的进程规则不会生效；切到智能分流并重连后生效。",
+    processSearchPh: "搜索进程", filterAria: "筛选", filterAll: "全部", filterPinned: "指定节点",
+    addProcess: "添加进程", processNamePh: "进程名，如 chrome.exe",
+    refreshProcesses: "刷新进程列表", autoDomestic: "自动判定国内直连", setDirect: "设为直连", exitNodeAria: "指定出口节点",
+    setPinned: "指定出口",
+    proxyDefaultHint: "未设置规则的进程默认走代理（代理 = 无规则，不在此列出）。",
+    noProcessRulesFiltered: "没有符合筛选的进程规则。",
+    noProcessRules: "暂无进程规则，未设置进程默认走代理。",
+    ruleDirectLocal: "直连（本地 IP）", rulePinnedTo: "指定出口 {node}",
+    selectExitFirst: "请先选择出口节点。",
+    listedProcesses: "已列出 {n} 个进程，输入框可选择",
+    processListEmpty: "进程列表为空，请手动输入进程名",
+    fillProcessName: "请先填写进程名。", fillProcessAndExit: "请填写进程名并选择出口节点。",
+    diagConn: "连通性检查", diagConnSub: "查询当前出口 IP", check: "检查",
+    querying: "查询中…", diagConnOk: "连通，出口 IP：{ip}",
+    diagConnFail: "查询失败（未连接或网络不通）",
+    dnsLeak: "DNS 泄露检测", dnsLeakSub: "检测解析服务器是否与出口一致，泄露时给出判定",
+    dnsLeakBtn: "开始检测", dnsLeakChecking: "检测中…",
+    dnsLeakUnsupported: "此构建不支持 DNS 泄露检测。",
+    routeTest: "路由测试", routeTestSub: "输入域名或 IP（可选进程名），查看命中的规则与出口",
+    routeTestTargetPh: "域名或 IP，如 www.google.com",
+    routeTestProcessPh: "进程名（可选），如 chrome.exe",
+    routeTesting: "测试中…", routeTestNeedTarget: "请先输入域名或 IP。",
+    routeTestUnsupported: "此构建不支持路由测试。",
+    lblTarget: "目标", lblAction: "动作", lblOutbound: "出口", lblRule: "命中规则",
+    lblDetail: "详情", lblVerdict: "判定", lblSystemResolver: "系统解析器",
+    lblExitIp: "出口 IP", lblServer: "解析服务器", lblAnswers: "解析结果",
+    lblLatency: "耗时", lblError: "错误",
+    debugMode: "调试模式", debugModeSub: "开启后记录详细日志",
+    viewLog: "查看", clearLog: "清空", logSearchPh: "搜索日志",
+    logEmpty: "（日志为空；调试模式默认关，打开开关后重新连接再看）",
+    logNoMatch: "（没有匹配的日志行）", logCleared: "运行日志已清空。",
+    logClearedLocal: "显示已清空（此构建后端不支持清空日志，点「查看」可能重新读到旧日志）。",
+    exportBackup: "导出备份", exportBackupHint: "只含节点与订阅，设置 / 规则 / 主题不受影响。",
+    importBackup: "导入备份", importBackupHint: "选择备份文件恢复节点与订阅。",
+    backupExported: "备份已导出（仅节点与订阅）",
+    appProduct: "产品", appVersion: "应用版本", appCompany: "公司", appLicense: "许可证", kernelVersion: "内核版本",
+    aboutDescLabel: "说明", aboutDesc: "基于 Sing-box 内核构建", aboutAddrLabel: "地址",
+    checkUpdate: "检查更新", checkingUpdate: "检查中…",
+    autoCheckUpdate: "自动检查更新", autoCheckUpdateSub: "启动时自动检查新版本，有更新时提示",
+    updateAvailable: "有新版本 {latest}（当前 {current}）",
+    updateLatest: "已是最新版本 {current}。",
+    updateCurrentVer: "当前版本", updateLatestVer: "最新版本", updateReleasePage: "发布页",
+    updateUnsupported: "此构建不支持检查更新。", updateDownload: "下载安装包", updateLater: "稍后", updateTitle: "发现新版本",
+    opFailed: "操作失败：{err}",
+    addedFiltered: "新增 {added} 个，过滤 {skipped} 个，共 {total} 个。",
+    errorsPrefix: "错误：{errors}", cannotEmpty: "不能为空，已恢复原值。",
+    confirmUpdateAll: "更新全部订阅？", updatingAllSubs: "正在更新全部订阅…",
+    noSubsToUpdate: "没有订阅分组可更新。", updatingSubsCount: "正在逐个更新 {n} 个订阅…",
+    kernelMissing: "注意：此构建未包含 sing-box 内核，连接会明确报错。",
+    modeSwitchedMsg: "模式已切换，点仪表盘「重连生效」后生效。",
+    addAria: "添加", addSocks: "手动添加 SOCKS", addNodeManual: "手动添加节点", back: "← 返回", clipboardImport: "剪贴板导入",
+    clipboardImporting: "正在从剪贴板导入…", clipboardUnsupported: "此构建不支持剪贴板导入。",
+    clipboardNoResult: "剪贴板里没有可导入的节点链接。",
+    confirmSaveImport: "确认保存", dnsPreResolve: "DNS 预解析",
+    dnsPreResolveSub: "将节点域名预解析为 IP，绕过 DNS 污染",
+    autoUpdate: "自动更新", dnsServer: "DNS 服务器", aliDns: "阿里 DNS",
+    dnsOverride: "DNS 覆写", dnsOverrideSub: "将预解析的 IP 覆写进配置",
+    confirmBtn: "确定", subOptions: "订阅选项",
+    importPreviewInfo: "「{name}」共 {n} 个节点，确认后保存。",
+    importPreviewExisting: "「{name}」已存在，将更新为 {n} 个节点，确认后保存。",
+    importPreviewUnsupported: "此构建不支持导入确认。",
+    editNodeTitle: "编辑自建节点", serverConfig: "服务器配置", nodeDetailTitle: "节点详情（只读）",
+    detailBtn: "详情", nodeCtxManual: "右键：编辑 / 删除", nodeCtxSub: "右键：详情", secServer: "服务器设置", secTransport: "传输配置", secTls: "TLS 设置",
+    fConfigName: "配置名称", fServer: "服务器地址", fPort: "服务器端口", fUuid: "UUID",
+    fPassword: "密码", fUsername: "用户名", fFlow: "Flow", fPacketEncoding: "包编码",
+    fTransport: "传输协议", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
+    fSecurity: "传输层加密", fSni: "SNI（服务器名称）", fAlpn: "ALPN", fFp: "指纹",
+    fPublicKey: "公钥（pbk）", fShortId: "ShortId（sid）", fInsecure: "允许不安全（跳过证书验证）",
+    fObfs: "混淆类型（obfs）", fObfsPassword: "混淆密码", fUpMbps: "上传速度 Mbps", fDownMbps: "下载速度 Mbps",
+    secNone: "无", showSecret: "显示/隐藏", nodeNameLabel: "节点名称",
+    chainFrontsLabel: "链式代理前置（可多选，自动测速切换）",
+    noCandidates: "暂无可选的前置节点。", editSaved: "节点已保存。",
+    selectedFrontsCount: "已选 {n} 个 · 连接时自动选延迟最低",
+    editUnsupported: "此构建不支持编辑自建节点。", fillNodeName: "请先填写节点名称。",
+    saving: "保存中…",
+    socksServer: "服务器", socksServerPh: "服务器地址", socksPort: "端口",
+    socksUsername: "用户名（可选）", socksPassword: "密码（可选）",
+    socksFillRequired: "请填写节点名称、服务器和端口。",
+    socksPortInvalid: "端口必须是 1–65535 之间的整数。",
+    socksUnsupported: "此构建不支持手动添加 SOCKS。",
+    socksAddFailed: "添加 SOCKS 节点失败。", socksAdded: "SOCKS 节点已添加。",
+    ruleSetUpdateAll: "更新全部", ruleSetNeverUpdated: "未更新（远程）",
+    ruleSetUpdatedAt: "上次更新 {time}", ruleSetUpdating: "更新中…",
+    ruleSetUpdateUnsupported: "此构建不支持更新规则集。",
+    ruleSetUpdated: "规则集已更新。", ruleSetsUpdatedAll: "全部规则集已更新。",
+  },
+  "en-US": {
+    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes",
+    navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
+    navPerApp: "Per-App Proxy", navGroupTools: "Tools", navDiagnose: "Diagnostics", navLog: "Log",
+    navGroupSettings: "Settings", followSystem: "Follow System",
+    followSystemTitle: "Follow system light/dark; off means fixed light",
+    appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
+    modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
+    openNodesTitle: "Open nodes",
+    configLabel: "Profile", nodeLabel: "Node", noNodeSelected: "No node selected", selfBuilt: "My Nodes",
+    connecting: "Connecting…",
+    statusConnected: "Connected", statusDisconnected: "Disconnected",
+    todayTraffic: "Today's Proxy Traffic", realtimeSpeed: "Live Speed", clearTraffic: "Clear Stats",
+    trafficCleared: "Today's traffic stats cleared.", clearTrafficUnsupported: "This build cannot clear traffic stats.",
+    exitIpPrefix: "Exit IP: ", exitIpHidden: "Hidden", exitIpQuerying: "Checking…", exitIpFailed: "Check failed",
+    refresh: "Refresh", hideExitIpTitle: "Hide/show exit IP", connDuration: "Connected For",
+    updateSubs: "Update Subs", updateAllSubs: "Update all subscriptions", delayTest: "Delay Test",
+    delayTestAllSub: "Test all nodes", reconnect: "Reconnect to Apply",
+    testAll: "Test All", sortLabel: "Sort", sortByDelay: "By delay", sortByName: "By name", sortByCountry: "By country/region", sortDefault: "Default order", layoutLabel: "Layout", layout1: "1 col", layout2: "2 cols", layout4: "4 cols", fastest: "Pick Fastest", clearDelays: "Clear Delays",
+    nodeSearchPh: "Search nodes by name", cancel: "Cancel", cancelTest: "Cancel Test",
+    emptyNodes: "No nodes yet. Tap + at the top right to add a subscription or import links.",
+    emptyNodesSearch: "No node name matches that keyword.",
+    groupNodeCount: "{n} nodes", currentMark: "Current ✓ ", test: "Test", delete: "Delete",
+    delayTimeout: "Timeout", delayUntested: "Untested",
+    confirmDeleteNode: "Delete node \"{name}\"?", groupDisabledMsg: "This group is disabled; its nodes cannot be selected.",
+    testAllUnsupported: "This build does not support testing all nodes.",
+    delaysCleared: "Delays cleared.",
+    delaysClearedLocal: "Delay display cleared (this build's backend cannot clear them; they may return after restart).",
+    testDone: "Delay test finished.", testCancelled: "Delay test cancelled.",
+    fastestUnsupported: "This build does not support picking the fastest node.",
+    testingProgress: "Testing {done} / {total}",
+    addSub: "Add Subscription", subNamePh: "Subscription name", subUrlPh: "Subscription URL https://...",
+    importLinks: "Import Links", importTextPh: "Paste node links (one per line), then choose the target group",
+    importBtn: "Import", targetGroup: "Import to group", newGroup: "+ New group", newGroupNamePh: "New group name", renameGroup: "Rename", emptyGroups: "No groups yet. Tap + at the top right to add a subscription or import links.",
+    badgeDisabled: "Disabled", subKind: "Subscription", expireAt: "Expires {date}",
+    selfBuiltMeta: "My Nodes · clipboard import", updatedAt: "Updated {time}",
+    editSubNamePh: "Subscription name", save: "Save", groupMenuAria: "Group menu",
+    menuUpdate: "Update", menuEnable: "Enable", menuDisable: "Disable", menuEdit: "Edit", menuDelete: "Delete",
+    selfBuiltMenuHint: "My Nodes has no subscription update; right-click a node in Nodes to edit or delete it.",
+    confirmDeleteGroup: "Delete subscription group \"{name}\" and its nodes?",
+    updatingGroup: "Updating \"{name}\"…",
+    updateSubUnsupported: "This build does not support updating subscriptions.",
+    groupToggleUnsupported: "This build does not support disabling groups.",
+    editSubUnsupported: "This build does not support editing subscriptions.",
+    deleteGroupUnsupported: "This build does not support deleting groups.",
+    fillSubUrl: "Enter the subscription URL first.", fetchingSub: "Fetching subscription…",
+    addSubUnsupported: "This build does not support adding subscriptions.",
+    fillImport: "Paste node links first.",
+    autoConnect: "Auto Connect", autoConnectSub: "Connect to the last node on startup",
+    autoStartNoConnect: "Start at Logon Without Connecting", autoStartNoConnectSub: "Starts elevated in the tray at logon without connecting; no UAC prompt when opening",
+    closeToTray: "Close to Tray", closeToTraySub: "Connected: close hides to tray, connection stays up. Disconnected: close quits",
+    proxyPort: "Proxy Port", proxyPortSub: "Local mixed proxy port; reconnect to apply",
+    allowLan: "Allow LAN Connections", allowLanSub: "Listen on LAN addresses for the proxy port",
+    latencyConcurrency: "Delay Test Concurrency", latencyConcurrencySub: "Nodes tested at once in Test All",
+    latencyTimeout: "Delay Timeout (ms)", latencyTimeoutSub: "Per-node delay test timeout",
+    routeMode: "Routing Mode", routeModeSub: "Reconnect to apply after switching",
+    defaultRule: "Default Rule", defaultRuleSub: "For traffic matching no rule (smart routing)",
+    ruleDirect: "Direct", ruleProxy: "Proxy", ruleBlock: "Block",
+    delayTestUrl: "Delay Test URL", delayTestUrlSub: "URL requested by delay tests; 204 means reachable",
+    blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
+    bypassLan: "Bypass LAN", bypassLanSub: "LAN / private addresses go direct",
+    icmpEcho: "ICMP Echo Routing", icmpEchoSub: "Handle Ping (ICMP Echo) traffic; reconnect to apply",
+    manageRuleSets: "Rule Sets", ruleSetsHint: "Applied in smart routing, downloaded remotely.",
+    ruleSetAutoUpdate: "Auto-update Rule Sets", ruleSetAutoUpdateSub: "Update remote rule sets on an interval",
+    ruleSetInterval: "Update Interval (min)", ruleSetIntervalSub: "Default 1440 (24 hours)",
+    githubMirror: "GitHub Mirror", githubMirrorSub: "Mirror prefix for GitHub downloads such as rule sets; empty = origin",
+    githubMirrorPh: "Empty = origin",
+    subUpdateTimeout: "Subscription Timeout (s)", subUpdateTimeoutSub: "Subscription fetch timeout, 1–120 seconds",
+    localDns: "Local DNS", localDnsSub: "DoH for direct traffic; reconnect to apply",
+    remoteDns: "Remote DNS", remoteDnsSub: "DoH through the proxy; reconnect to apply",
+    dnsCache: "DNS Cache", dnsCacheSub: "Cache resolution results",
+    backupDnsEnabled: "Enable Backup DNS", backupDnsEnabledSub: "Use backup DNS when the primary fails; reconnect to apply",
+    backupDns: "Backup DNS", backupDnsSub: "Backup DoH address; reconnect to apply",
+    backupDnsPh: "https://8.8.8.8/dns-query",
+    dnsStrategy: "Resolution Strategy", dnsStrategySub: "IP version preference for DNS; reconnect to apply",
+    strategyAuto: "Auto",
+    strategyIpv4Only: "IPv4 Only", strategyIpv6Only: "IPv6 Only",
+    perAppHint: "Checked direct = local IP; unchecked = proxy by default; a specific exit can be pinned. Smart routing only, not global; reconnect to apply.",
+    perAppGlobalHint: "Global proxy mode is active, so the process rules below will not apply; switch to smart routing and reconnect.",
+    processSearchPh: "Search processes", filterAria: "Filter", filterAll: "All", filterPinned: "Pinned",
+    addProcess: "Add Process", processNamePh: "Process name, e.g. chrome.exe",
+    refreshProcesses: "Refresh Process List", autoDomestic: "Auto Direct (Domestic)", setDirect: "Set Direct", exitNodeAria: "Pinned exit node",
+    setPinned: "Pin Exit",
+    proxyDefaultHint: "Processes without a rule use the proxy by default (proxy = no rule, not listed here).",
+    noProcessRulesFiltered: "No process rules match the filter.",
+    noProcessRules: "No process rules yet; unset processes use the proxy by default.",
+    ruleDirectLocal: "Direct (local IP)", rulePinnedTo: "Pinned exit {node}",
+    selectExitFirst: "Select an exit node first.",
+    listedProcesses: "Listed {n} processes; pick from the input",
+    processListEmpty: "Process list is empty; type a process name manually",
+    fillProcessName: "Enter a process name first.",
+    fillProcessAndExit: "Enter a process name and select an exit node.",
+    diagConn: "Connectivity Check", diagConnSub: "Query the current exit IP", check: "Check",
+    querying: "Checking…", diagConnOk: "Connected, exit IP: {ip}",
+    diagConnFail: "Check failed (not connected or network unreachable)",
+    dnsLeak: "DNS Leak Test", dnsLeakSub: "Check whether resolvers match the exit; gives a verdict on leaks",
+    dnsLeakBtn: "Run Test", dnsLeakChecking: "Testing…",
+    dnsLeakUnsupported: "This build does not support the DNS leak test.",
+    routeTest: "Route Test", routeTestSub: "Enter a domain or IP (optional process) to see the matched rule and exit",
+    routeTestTargetPh: "Domain or IP, e.g. www.google.com",
+    routeTestProcessPh: "Process name (optional), e.g. chrome.exe",
+    routeTesting: "Testing…", routeTestNeedTarget: "Enter a domain or IP first.",
+    routeTestUnsupported: "This build does not support the route test.",
+    lblTarget: "Target", lblAction: "Action", lblOutbound: "Outbound", lblRule: "Matched rule",
+    lblDetail: "Detail", lblVerdict: "Verdict", lblSystemResolver: "System resolver",
+    lblExitIp: "Exit IP", lblServer: "Resolver", lblAnswers: "Answers",
+    lblLatency: "Latency", lblError: "Error",
+    debugMode: "Debug Mode", debugModeSub: "Record detailed logs when on",
+    viewLog: "View", clearLog: "Clear", logSearchPh: "Search log",
+    logEmpty: "(Log is empty; debug mode is off by default — turn it on and reconnect, then view again)",
+    logNoMatch: "(No matching log lines)", logCleared: "Running log cleared.",
+    logClearedLocal: "Display cleared (this build's backend cannot clear the log; View may read the old log again).",
+    exportBackup: "Export Backup", exportBackupHint: "Nodes and subscriptions only; settings / rules / theme are unaffected.",
+    importBackup: "Import Backup", importBackupHint: "Choose a backup file to restore nodes and subscriptions.",
+    backupExported: "Backup exported (nodes and subscriptions only)",
+    appProduct: "Product", appVersion: "App Version", appCompany: "Company", appLicense: "License", kernelVersion: "Core Version",
+    aboutDescLabel: "About", aboutDesc: "Built on the Sing-box core", aboutAddrLabel: "Address",
+    checkUpdate: "Check for Updates", checkingUpdate: "Checking…",
+    autoCheckUpdate: "Auto-check for Updates",
+    autoCheckUpdateSub: "Check for a new version on startup and notify when one is available",
+    updateAvailable: "New version {latest} available (current {current})",
+    updateLatest: "Already on the latest version {current}.",
+    updateCurrentVer: "Current version", updateLatestVer: "Latest version", updateReleasePage: "Release page",
+    updateUnsupported: "This build does not support checking for updates.", updateDownload: "Download installer", updateLater: "Later", updateTitle: "New version available",
+    opFailed: "Operation failed: {err}",
+    addedFiltered: "Added {added}, filtered {skipped}, {total} total.",
+    errorsPrefix: "Errors: {errors}", cannotEmpty: "Cannot be empty; restored the previous value.",
+    confirmUpdateAll: "Update all subscriptions?", updatingAllSubs: "Updating all subscriptions…",
+    noSubsToUpdate: "No subscription groups to update.",
+    updatingSubsCount: "Updating {n} subscriptions one by one…",
+    kernelMissing: "Note: this build has no sing-box core; connecting will report an explicit error.",
+    modeSwitchedMsg: "Mode switched; tap \"Reconnect to Apply\" on the dashboard to apply.",
+    addAria: "Add", addSocks: "Add SOCKS Manually", addNodeManual: "Add Node Manually", back: "← Back", clipboardImport: "Import from Clipboard",
+    clipboardImporting: "Importing from clipboard…",
+    clipboardUnsupported: "This build does not support clipboard import.",
+    clipboardNoResult: "No importable node links found on the clipboard.",
+    confirmSaveImport: "Confirm Save", dnsPreResolve: "DNS Pre-resolve",
+    dnsPreResolveSub: "Pre-resolve node domains to IPs, bypassing DNS pollution",
+    autoUpdate: "Auto Update", dnsServer: "DNS Server", aliDns: "AliDNS",
+    dnsOverride: "DNS Override", dnsOverrideSub: "Write pre-resolved IPs into the config",
+    confirmBtn: "Confirm", subOptions: "Subscription Options",
+    importPreviewInfo: "\"{name}\" has {n} nodes. Confirm to save.",
+    importPreviewExisting: "\"{name}\" already exists and will update to {n} nodes. Confirm to save.",
+    importPreviewUnsupported: "This build does not support import confirmation.",
+    editNodeTitle: "Edit My Node", serverConfig: "Server Configuration", nodeDetailTitle: "Node Detail (read-only)",
+    detailBtn: "Detail", nodeCtxManual: "Right-click: Edit / Delete", nodeCtxSub: "Right-click: Detail", secServer: "Server Settings", secTransport: "Transport", secTls: "TLS Settings",
+    fConfigName: "Config Name", fServer: "Server Address", fPort: "Server Port", fUuid: "UUID",
+    fPassword: "Password", fUsername: "Username", fFlow: "Flow", fPacketEncoding: "Packet Encoding",
+    fTransport: "Transport", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
+    fSecurity: "Transport Encryption", fSni: "SNI (Server Name)", fAlpn: "ALPN", fFp: "Fingerprint",
+    fPublicKey: "Public Key (pbk)", fShortId: "ShortId (sid)", fInsecure: "Allow Insecure (skip cert verify)",
+    fObfs: "Obfs Type", fObfsPassword: "Obfs Password", fUpMbps: "Upload Mbps", fDownMbps: "Download Mbps",
+    secNone: "None", showSecret: "Show/Hide", nodeNameLabel: "Node Name",
+    chainFrontsLabel: "Chain-proxy fronts (multi-select, auto-switch by delay)",
+    noCandidates: "No front nodes available.", editSaved: "Node saved.",
+    selectedFrontsCount: "Selected {n} · lowest delay auto-picked on connect",
+    editUnsupported: "This build does not support editing My Nodes.",
+    fillNodeName: "Enter a node name first.",
+    saving: "Saving…",
+    socksServer: "Server", socksServerPh: "Server address", socksPort: "Port",
+    socksUsername: "Username (optional)", socksPassword: "Password (optional)",
+    socksFillRequired: "Enter the node name, server and port.",
+    socksPortInvalid: "Port must be an integer between 1 and 65535.",
+    socksUnsupported: "This build does not support adding SOCKS manually.",
+    socksAddFailed: "Failed to add the SOCKS node.", socksAdded: "SOCKS node added.",
+    ruleSetUpdateAll: "Update All", ruleSetNeverUpdated: "Not updated (remote)",
+    ruleSetUpdatedAt: "Last updated {time}", ruleSetUpdating: "Updating…",
+    ruleSetUpdateUnsupported: "This build does not support updating rule sets.",
+    ruleSetUpdated: "Rule set updated.", ruleSetsUpdatedAll: "All rule sets updated.",
+  },
+};
+let currentLang = "zh-CN";
+function t(key, vars) {
+  let text = (I18N[currentLang] && I18N[currentLang][key]) || I18N["zh-CN"][key] || key;
+  if (vars) Object.keys(vars).forEach((k) => { text = text.split("{" + k + "}").join(String(vars[k])); });
+  return text;
+}
+function applyLanguage(lang) {
+  currentLang = lang === "en-US" ? "en-US" : "zh-CN";
+  document.documentElement.lang = currentLang;
+  try { window.localStorage.setItem("mubox-language", currentLang); } catch (e) { /* 忽略 */ }
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-ph]").forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
+  const sel = $("languageSelect");
+  if (sel) sel.value = currentLang;
+  if (status) renderStatus(status);
+  renderNodes();
+  renderProcessRules();
+  renderRuleSetTimes();
+  if (!$("manualEditPanel").hidden) { captureCandidateChecks(); renderManualCandidates(); }
+  if (fullLog) renderLog();
+}
+/* 后端结果字段防御式读取：兼容 camelCase / PascalCase 等大小写变体 */
+function pick(obj) {
+  if (!obj || typeof obj !== "object") return undefined;
+  const names = Array.prototype.slice.call(arguments, 1);
+  for (const n of names) {
+    if (obj[n] !== undefined && obj[n] !== null && obj[n] !== "") return obj[n];
   }
+  const lower = {};
+  Object.keys(obj).forEach((k) => { lower[k.toLowerCase()] = obj[k]; });
+  for (const n of names) {
+    const v = lower[String(n).toLowerCase()];
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return undefined;
+}
+
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+  return (n / 1073741824).toFixed(2) + " GB";
+}
+function fmtSpeed(n) { return fmtBytes(n) + "/s"; }
+function delayText(ms) {
+  if (ms > 0) return ms + " ms";
+  if (ms < 0) return t("delayTimeout");
+  return t("delayUntested");
+}
+function showResult(res) {
+  if (!res) return;
+  const parts = [];
+  if (res.message) parts.push(res.message);
+  if (typeof res.added === "number") {
+    parts.push(t("addedFiltered", { added: res.added, skipped: res.skipped || 0, total: res.total || 0 }));
+  }
+  if (res.errors && res.errors.length) parts.push(t("errorsPrefix", { errors: res.errors.join("；") }));
+  if (parts.length) setMessage(parts.join(" "));
+}
+
+/* ---------- settings 默认值防御（后端缺字段时补默认，不假装已接通） ---------- */
+function normalizeSettings(s) {
+  s = s || {};
+  const bool = (v, dflt) => (typeof v === "boolean" ? v : dflt);
+  const num = (v, dflt) => (typeof v === "number" && isFinite(v) && v > 0 ? v : dflt);
+  const str = (v, dflt) => (typeof v === "string" && v.trim() ? v : dflt);
+  s.mode = s.mode === "smart" ? "smart" : "global";
+  if (!Array.isArray(s.chainFronts)) s.chainFronts = [];
+  if (!Array.isArray(s.directProcesses)) s.directProcesses = [];
+  if (!Array.isArray(s.manualProcesses)) s.manualProcesses = [];
+  if (!Array.isArray(s.processExits)) s.processExits = [];
+  s.blockQuic = bool(s.blockQuic, true);
+  s.runningLog = bool(s.runningLog, false);
+  s.followSystem = bool(s.followSystem, true);
+  s.hideExitIp = bool(s.hideExitIp, false);
+  s.nodeSortMode = ["delay", "name", "country", "default"].includes(s.nodeSortMode) ? s.nodeSortMode : "default";
+  s.nodeLayout = [1, 2, 4].includes(s.nodeLayout) ? s.nodeLayout : 2;
+  s.autoConnect = bool(s.autoConnect, false);
+  s.closeToTray = bool(s.closeToTray, true);
+  s.proxyPort = num(s.proxyPort, 2080);
+  s.allowLan = bool(s.allowLan, false);
+  s.latencyConcurrency = num(s.latencyConcurrency, 5);
+  s.latencyTimeout = num(s.latencyTimeout, 5000);
+  s.defaultRule = ["direct", "proxy", "block"].includes(s.defaultRule) ? s.defaultRule : "proxy";
+  s.bypassLan = bool(s.bypassLan, true);
+  s.localDns = str(s.localDns, "https://223.5.5.5/dns-query");
+  s.remoteDns = str(s.remoteDns, "https://1.1.1.1/dns-query");
+  s.dnsCache = bool(s.dnsCache, true);
+  s.ruleSetAutoUpdate = bool(s.ruleSetAutoUpdate, true);
+  s.ruleSetUpdateInterval = num(s.ruleSetUpdateInterval, 1440);
+  s.autoCheckUpdate = bool(s.autoCheckUpdate, true);
+  s.language = ["en-US","zh-CN","auto"].includes(s.language) ? s.language : "auto";
+  s.icmpEcho = bool(s.icmpEcho, false);
+  s.githubMirror = typeof s.githubMirror === "string" ? s.githubMirror.trim() : "";
+  s.subUpdateTimeoutSec = Math.min(120, Math.max(1, Math.round(num(s.subUpdateTimeoutSec, 30))));
+  s.backupDnsEnabled = bool(s.backupDnsEnabled, true);
+  s.backupDns = typeof s.backupDns === "string" ? s.backupDns.trim() : "";
+  s.dnsStrategy = ["auto", "ipv4_only", "ipv6_only"].includes(s.dnsStrategy)
+    ? s.dnsStrategy : "ipv4_only";
+  delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
+  s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
+  s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
+  s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
+  s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
+  s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
+  s.customRuleSets = Array.isArray(s.customRuleSets) ? s.customRuleSets : [];
+  s.combos = Array.isArray(s.combos) ? s.combos : [];
+  s.activeCombo = typeof s.activeCombo === "string" ? s.activeCombo : "";
+  s.failoverEnabled = bool(s.failoverEnabled, false);
+  s.failoverCandidates = Array.isArray(s.failoverCandidates) ? s.failoverCandidates : [];
+  s.healthIntervalSec = num(s.healthIntervalSec, 60);
+  s.collapsedGroups = Array.isArray(s.collapsedGroups) ? s.collapsedGroups : [];
+  s.autoStart = bool(s.autoStart, false);
+  s.autoStartNoConnect = bool(s.autoStartNoConnect, false);
+  if (s.autoStartNoConnect) s.autoStart = true;
+  s.startMinimized = bool(s.startMinimized, false);
+  // 规则集五件套；兼容旧 cn 键：新键缺失时 geosite-cn / geoip-cn 同取 cn 值
+  const rs = (s.ruleSets && typeof s.ruleSets === "object") ? s.ruleSets : {};
+  const oldCn = typeof rs["cn"] === "boolean" ? rs["cn"] : true;
+  s.ruleSets = {
+    "geosite-cn": bool(rs["geosite-cn"], oldCn),
+    "geoip-cn": bool(rs["geoip-cn"], oldCn),
+    "geolocation-!cn": bool(rs["geolocation-!cn"], true),
+    "ads": bool(rs["ads"], true),
+    "private": bool(rs["private"], true),
+  };
+  return s;
+}
+
+async function saveSettings() {
+  const st = await App().SaveSettings(settings);
+  renderStatus(st);
+  if (st && st.message) setMessage(st.message);
+}
+
+/* ---------- 页面切换 ---------- */
+let currentPage = "dashboard";
+const pageHistory = [];
+// 网络诊断：点返回（或切走）恢复原样——清空全部检测结果/输入、收起排行与运行配置，
+// 下次进入是初始页面；在途检测用序号作废，迟到结果不再回写已清空的页面（Liu 2026-12-23）
+let diagRunSeq = 0;
+function resetDiagnosePage() {
+  diagRunSeq++;
+  ["diagConnResult", "dnsLeakResult", "diagRouteResult", "dnsQueryResult",
+   "trafficRankResult", "exportConfigResult"].forEach((id) => {
+    const el = $(id); if (el) el.textContent = "";
+  });
+  ["routeTestTarget", "routeTestProcess", "dnsQueryHost"].forEach((id) => {
+    const el = $(id); if (el) el.value = "";
+  });
+  [["trafficRankResult", "trafficRankToggleBtn"],
+   ["exportConfigResult", "exportConfigToggleBtn"]].forEach(([resultId, toggleId]) => {
+    const el = $(resultId), btn = $(toggleId);
+    if (el) el.hidden = true;
+    if (btn) { btn.hidden = true; btn.textContent = "折叠"; btn.setAttribute("aria-expanded", "true"); }
+  });
+  const leakBtn = $("dnsLeakBtn"); if (leakBtn) leakBtn.disabled = false;
+  const content = document.querySelector(".content");
+  if (content) content.scrollTop = 0;
+}
+function gotoPage(page, isBack) {
+  if (currentPage === "diagnose" && page !== "diagnose") resetDiagnosePage();
+  if (!isBack && page !== currentPage) pageHistory.push(currentPage);
+  currentPage = page;
+  document.querySelectorAll(".navItem").forEach((b) =>
+    b.classList.toggle("active", b.dataset.page === page));
+  document.querySelectorAll(".page").forEach((p) =>
+    p.classList.toggle("active", p.id === "page-" + page));
+  if (page === "log") loadLog(); // 进日志页自动读取，不用再点查看（Liu: 日志读取不了）
+  if (page !== "nodes") {
+    // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
+    const mep = $("manualEditPanel");
+    if (mep) mep.hidden = true;
+  }
+  closeMenus();
+}
+function goBackPage() {
+  // Liu: 返回直接回主界面，不一层一层退。
+  pageHistory.length = 0;
+  gotoPage("dashboard", true);
+}
+// 各子页面标题前加返回按钮，直接回主界面
+document.querySelectorAll(".page").forEach((p) => {
+  if (p.id === "page-dashboard") return;
+  const title = p.querySelector(".pageTitle");
+  if (!title) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "backBtn";
+  btn.dataset.i18n = "back";
+  btn.textContent = "← 返回";
+  btn.onclick = goBackPage;
+  const row = title.closest(".pageTitleRow");
+  if (row) row.insertBefore(btn, title);
+  else {
+    const wrap = document.createElement("div");
+    wrap.className = "pageTitleRow";
+    title.parentNode.insertBefore(wrap, title);
+    wrap.append(btn, title);
+  }
+});
+document.querySelectorAll(".navItem").forEach((btn) => {
+  btn.onclick = () => gotoPage(btn.dataset.page);
+});
+
+/* ---------- 跟随系统（侧边栏开关，默认开，关=固定浅色） ---------- */
+const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const follow = document.documentElement.classList.contains("follow-system");
+  document.documentElement.dataset.theme = (follow && systemDarkQuery.matches) ? "dark" : "light";
+}
+function applyFollowSystem(follow) {
+  $("followSystem").checked = !!follow;
+  document.documentElement.classList.toggle("follow-system", !!follow);
+  applyTheme();
+  try { window.localStorage.setItem("mubox-follow-system", follow ? "1" : "0"); } catch (e) { /* 忽略 */ }
+}
+// 系统深/浅色实时切换：只换主题类，250ms 过渡，不重启、不重连
+if (typeof systemDarkQuery.addEventListener === "function") {
+  systemDarkQuery.addEventListener("change", applyTheme);
+} else if (typeof systemDarkQuery.addListener === "function") {
+  systemDarkQuery.addListener(applyTheme);
+}
+
+/* ---------- 自绘标题栏（圆角外壳）：最小化/关闭进托盘，固定大小无最大化 ---------- */
+(function initWindowControls() {
+  const rt = () => window.runtime || {};
+  $("winMinBtn").onclick = () => { if (rt().WindowMinimise) rt().WindowMinimise(); };
+  // 红叉直达后端 HideToTray：连接中隐藏进托盘不断连，未连接真退出
+  // （不依赖 WindowClose 触发 OnBeforeClose，真机曾直接退出）
+  $("winCloseBtn").onclick = async () => {
+    try { if (window.go && window.go.main && window.go.main.App) await window.go.main.App.HideToTray(); return; } catch (e) {}
+    if (rt().WindowHide) rt().WindowHide();
+  };
+  // 固定标准大小（1100x760）：标题栏双击不最大化、不改变大小
+  $("titlebar").ondblclick = (ev) => { ev.preventDefault(); };
+  if (window.MUBOX_CAT_IMAGE) $("catImg").src = window.MUBOX_CAT_IMAGE;
+})();
+(function initFollowSystem() {
+  let follow = true;
+  try {
+    const saved = window.localStorage.getItem("mubox-follow-system");
+    if (saved !== null) follow = saved === "1";
+  } catch (e) { /* 本地存储不可用时默认跟随 */ }
+  applyFollowSystem(follow);
+  $("followSystem").onchange = () => run(async () => {
+    applyFollowSystem($("followSystem").checked);
+    if (settings) { settings.followSystem = $("followSystem").checked; await saveSettings(); }
+  });
+})();
+
+/* ---------- 仪表盘 ---------- */
+function maskExitIp(ip) {
+  const v = typeof ip === "string" ? ip.trim() : "";
+  const v4 = v.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) return v4[1] + "." + v4[2] + ".***.***";
+  if (v.includes(":")) return v.split(":").slice(0, 2).join(":") + ":***";
+  return "***";
+}
+function isValidIp(ip) {
+  const v = typeof ip === "string" ? ip.trim() : "";
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(v) || /^[0-9a-fA-F:]*:[0-9a-fA-F:]+$/.test(v);
+}
+function exitIpDisplay() {
+  if (settings && settings.hideExitIp) {
+    return t("exitIpPrefix") + (lastExitIp ? maskExitIp(lastExitIp) : "***");
+  }
+  return t("exitIpPrefix") + (lastExitIp || "—");
+}
+function renderStatus(st) {
+  if (!st) return;
+  status = st;
+  const connected = !!st.connected;
+  const capsule = $("statusCapsule");
+  capsule.textContent = connecting ? t("connecting") : (connected ? t("statusConnected") : t("statusDisconnected"));
+  capsule.classList.toggle("on", connected && !connecting);
+  capsule.classList.toggle("busy", connecting);
+  const mode = (settings && settings.mode) || st.mode || "global";
+  $("modeSmart").classList.toggle("active", mode === "smart");
+  $("modeGlobal").classList.toggle("active", mode === "global");
+  $("routeModeSmart").checked = mode === "smart";
+  $("routeModeGlobal").checked = mode === "global";
+  $("perAppGlobalHint").hidden = mode !== "global";
+
+  // Backend selectedId is authoritative: tray switch / select-fastest /
+  // failover change the selection without touching the local nodes list,
+  // whose stale `selected` flag kept the config capsule on the old group
+  // (Liu: airport node selected, capsule still showed the old group).
+  const selNode = nodes.find((n) => st.selectedId && n.id === st.selectedId) ||
+    nodes.find((n) => n.selected) ||
+    nodes.find((n) => st.nodeName && n.name === st.nodeName);
+  if (st.selectedId) nodes.forEach((n) => { n.selected = n.id === st.selectedId; });
+  $("nodeCapsuleName").textContent = st.nodeName
+    ? displayNodeName(st.nodeName, selNode && selNode.country)
+    : t("noNodeSelected");
+  $("configCapsuleName").textContent = st.selectedGroup ||
+    (selNode ? (selNode.groupName || selNode.source || t("selfBuilt")) : "—");
+  const capsuleFlag = $("nodeCapsuleFlag");
+  const capsuleCountry = normalizeCountry(selNode && selNode.country);
+  if (capsuleCountry) {
+    capsuleFlag.hidden = false;
+    paintFlagIcon(capsuleFlag, capsuleCountry);
+  } else {
+    capsuleFlag.hidden = true;
+    delete capsuleFlag.dataset.country;
+    capsuleFlag.textContent = "";
+    capsuleFlag.classList.remove("flagSvg");
+    capsuleFlag.removeAttribute("title");
+  }
+  const chain = $("chainLine");
+  if (st.chainText) {
+    chain.textContent = "";
+    const fronts = Array.isArray(st.chainFronts) && st.chainFronts.length ? st.chainFronts : [];
+    if (fronts.length) {
+      chain.appendChild(document.createTextNode("链式："));
+      fronts.forEach((frontName, i) => {
+        if (i) chain.appendChild(document.createTextNode(" / "));
+        const frontNode = nodes.find((n) => n.name === frontName);
+        const flag = createFlagIcon(frontNode && frontNode.country);
+        if (flag) chain.appendChild(flag);
+        chain.appendChild(document.createTextNode(displayNodeName(frontName, frontNode && frontNode.country)));
+      });
+      chain.appendChild(document.createTextNode(" → "));
+      const exitFlag = createFlagIcon(selNode && selNode.country);
+      if (exitFlag) chain.appendChild(exitFlag);
+      chain.appendChild(document.createTextNode(displayNodeName(st.nodeName, selNode && selNode.country)));
+    } else {
+      chain.textContent = st.chainText;
+    }
+    chain.hidden = false;
+  } else { chain.textContent = ""; chain.hidden = true; }
+  // 节点切换/重连后自动刷新出口 IP：选中节点变化或刚连接时
+  // 清掉旧出口并重新获取（旧逻辑只在未连接->已连接时获取，
+  // 连接中换节点出口 IP 不更新，Liu 真机反馈）。
+  const nodeKey = (st.selectedId || st.nodeName || "") + "|" + (st.connectedAt || "");
+  if (connected && (!wasConnected || nodeKey !== lastExitNodeKey)) {
+    lastExitIp = "";
+    scheduleExitIpAutoFetch();
+  }
+  lastExitNodeKey = connected ? nodeKey : "";
+  if (st.exitIp && isValidIp(st.exitIp) && st.exitIp !== lastExitIp) lastExitIp = st.exitIp;
+  if (!connected) { lastExitIp = ""; exitIpFetchToken++; }
+  wasConnected = connected;
+  $("exitIpLine").textContent = exitIpDisplay();
+  $("hideExitIpBtn").textContent = (settings && settings.hideExitIp) ? "🙈" : "👁";
+
+  const cat = $("catBtn");
+  cat.classList.toggle("connected", connected && !connecting);
+  cat.classList.toggle("connecting", connecting);
+  // 已连接时长：后端若给 connectedSince 用之，否则前端从首次观察到已连接起计时
+  if (connected) {
+    const raw = st.connectedSince || st.connectTime || st.connectedAt;
+    let since = 0;
+    if (typeof raw === "number" && raw > 0) since = raw < 1e12 ? raw * 1000 : raw;
+    else if (typeof raw === "string" && raw) { const t = Date.parse(raw); if (!isNaN(t)) since = t; }
+    if (since) connectedSinceMs = since;
+    else if (!connectedSinceMs) connectedSinceMs = Date.now();
+  } else {
+    connectedSinceMs = 0;
+  }
+  $("connDurationRow").hidden = !connected;
+  updateConnDuration();
+
+  const traffic = "↑ " + fmtBytes(st.trafficUp) + "  ↓ " + fmtBytes(st.trafficDown);
+  $("trafficLine").textContent = traffic;
+  $("bottomTraffic").textContent = traffic;
+  $("speedLine").textContent = "↓ " + fmtSpeed(st.speedDown) + "  ↑ " + fmtSpeed(st.speedUp);
+  $("reconnectBtn").hidden = !(connected && st.activeMode && mode !== st.activeMode);
+
+  if (st.kernelBuiltIn === false) {
+    setMessage(t("kernelMissing"));
+  } else if (st.message && st.message !== lastStatusMessage) {
+    setMessage(st.message);
+  }
+  lastStatusMessage = st.message || "";
+}
+
+function fmtDuration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const pad = (x) => String(x).padStart(2, "0");
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h > 0 ? pad(h) + ":" + pad(m) + ":" + pad(sec) : pad(m) + ":" + pad(sec);
+}
+function updateConnDuration() {
+  // Hidden to tray: skip DOM writes so Chromium can trim/freeze the
+  // renderer instead of being woken every second (memory, Liu 212MB).
+  // trayHidden is backend-reported: WebView2 does not reliably set
+  // document.hidden when the host window is hidden to tray.
+  if (document.hidden || trayHidden) return;
+  if (connectedSinceMs) $("connDuration").textContent = fmtDuration(Date.now() - connectedSinceMs);
+}
+setInterval(updateConnDuration, 1000);
+// 配置胶囊只显示，不可点击跳转（Liu）
+$("nodeCapsule").onclick = () => gotoPage("nodes");
+
+$("catBtn").onclick = () => run(async () => {
+  if (connecting) return;
+  connecting = true;
+  renderStatus(status || {});
+  try {
+    const op = (status && status.connected) ? App().Disconnect() : App().Connect();
+    const st = await Promise.race([op, new Promise((_, rej) => setTimeout(() => rej(new Error("连接超时，请重试")), 20000))]);
+    connecting = false;
+    renderStatus(st);
+    if (st && st.message) setMessage(st.message);
+    // The green prompt line was removed at Liu's request, so a
+    // failed start was completely silent — the cat simply did
+    // nothing. Surface connect failures in a dialog he can
+    // screenshot; success/disconnect stay quiet.
+    if (st && !st.connected && st.message && st.message !== "已断开") {
+      window.alert("连接失败：" + st.message);
+    }
+  } finally {
+    connecting = false;
+    renderStatus(await App().GetStatus().catch(() => status || {}));
+  }
+});
+$("reconnectBtn").onclick = () => run(async () => {
+  const st = await App().Reconnect();
+  renderStatus(st);
+  if (st && st.message) setMessage(st.message);
+});
+async function refreshExitIp() {
+  const res = await App().ExitIP();
+  const raw = (res && typeof res === "object") ? (res.ip || res.exitIp || "") : res;
+  const ip = isValidIp(raw) ? String(raw).trim() : "";
+  if (ip) lastExitIp = ip;
+  return ip;
+}
+// 连接成功后自动获取出口 IP（失败重试 1s/3s/6s，仍失败显示 —，不假报）
+function scheduleExitIpAutoFetch() {
+  const token = ++exitIpFetchToken;
+  [0, 1000, 3000, 6000].forEach((delay) => {
+    setTimeout(async () => {
+      if (token !== exitIpFetchToken || lastExitIp) return;
+      if (!(status && status.connected)) return;
+      const ip = await refreshExitIp().catch(() => "");
+      if (ip && status) renderStatus(status);
+    }, delay);
+  });
+}
+$("exitIpBtn").onclick = () => run(async () => {
+  if (!(settings && settings.hideExitIp)) $("exitIpLine").textContent = t("exitIpPrefix") + t("exitIpQuerying");
+  const ip = await refreshExitIp();
+  $("exitIpLine").textContent = (settings && settings.hideExitIp)
+    ? exitIpDisplay()
+    : t("exitIpPrefix") + (ip || t("exitIpFailed"));
+  if (status) renderStatus(status);
+});
+$("hideExitIpBtn").onclick = () => run(async () => {
+  if (!settings) return;
+  settings.hideExitIp = !settings.hideExitIp;
+  await saveSettings();
+  if (status) renderStatus(status);
+});
+const setMode = (mode) => run(async () => {
+  if (!settings || settings.mode === mode) return;
+  settings.mode = mode;
+  await saveSettings();
+  if (status) renderStatus(status);
+});
+$("modeSmart").onclick = () => setMode("smart");
+$("modeGlobal").onclick = () => setMode("global");
+
+$("clearTrafficBtn").onclick = () => run(async () => {
+  if (!hasMethod("ClearTraffic")) { setMessage(t("clearTrafficUnsupported")); return; }
+  const st = await App().ClearTraffic();
+  if (st && typeof st === "object") renderStatus(st);
+  else renderStatus(await App().GetStatus().catch(() => status || {}));
+  setMessage((st && st.message) || t("trafficCleared"));
+});
+$("updateAllSubsBtn").onclick = () => run(async () => {
+  if (!window.confirm(t("confirmUpdateAll"))) return;
+  if (hasMethod("UpdateAllSubscriptions")) {
+    setMessage(t("updatingAllSubs"));
+    showResult(await App().UpdateAllSubscriptions());
+  } else {
+    const subs = groups.filter((g) => g.kind === "subscription");
+    if (!subs.length) { setMessage(t("noSubsToUpdate")); return; }
+    if (!hasMethod("UpdateSubscription")) { setMessage(t("updateSubUnsupported")); return; }
+    setMessage(t("updatingSubsCount", { n: subs.length }));
+    for (const g of subs) showResult(await App().UpdateSubscription(g.id));
+  }
+  await refresh();
+});
+$("homeDelayTestBtn").onclick = () => {
+  gotoPage("nodes");
+  $("testAllBtn").click();
+};
+
+/* ---------- 节点列表 ---------- */
+function delayClass(ms) {
+  if (ms > 0 && ms < 150) return "good";
+  if (ms >= 150 && ms <= 300) return "warn";
+  if (ms > 300 || ms < 0) return "bad";
+  return "untested";
+}
+function normalizeCountry(country) {
+  const code = typeof country === "string" ? country.trim().toUpperCase() : "";
+  if (!/^[A-Z]{2}$/.test(code)) return "";
+  return code === "UK" ? "GB" : code;
+}
+function displayNodeName(name, country) {
+  const original = typeof name === "string" ? name : "";
+  const code = normalizeCountry(country);
+  if (!code || !original) return original;
+  const prefixes = code === "GB" ? ["UK", "GB"] : [code];
+  for (const prefix of prefixes) {
+    const m = original.match(new RegExp("^\\s*[\\[【(]?\\s*" + prefix + "\\s*[\\]】)]?\\s*([-_·|/]\\s*)?", "i"));
+    if (!m) continue;
+    const rest = original.slice(m[0].length);
+    if (!rest) continue;
+    // 仅当代码后是分隔符/括号，或直接接非 ASCII（如中文）时才去前缀，避免误伤 USA、JP01 等原名
+    const suffix = m[0].slice(m[0].toUpperCase().indexOf(prefix) + prefix.length);
+    const hadSeparator = suffix.length > 0;
+    if (hadSeparator || rest.charCodeAt(0) > 127) return rest;
+  }
+  return original;
+}
+function protocolText(protocol) {
+  return typeof protocol === "string" ? protocol.trim().toUpperCase() : "";
+}
+/* 内嵌 SVG 矢量国旗（viewBox 24x16，离线、无外链、缩放不糊）；
+   覆盖机场常用国家/地区，未覆盖的回退 CSS 渐变旗/两字母。 */
+function flagStar(cx, cy, r, fill) {
+  let pts = "";
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 ? r * 0.42 : r;
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    pts += (cx + rad * Math.cos(a)).toFixed(2) + "," + (cy + rad * Math.sin(a)).toFixed(2) + " ";
+  }
+  return '<polygon points="' + pts.trim() + '" fill="' + fill + '"/>';
+}
+function flagH(colors) { const h = 16 / colors.length; return colors.map((c, i) => '<rect y="' + (i * h).toFixed(2) + '" width="24" height="' + (h + 0.05).toFixed(2) + '" fill="' + c + '"/>').join(""); }
+function flagV(colors) { const w = 24 / colors.length; return colors.map((c, i) => '<rect x="' + (i * w).toFixed(2) + '" width="' + (w + 0.05).toFixed(2) + '" height="16" fill="' + c + '"/>').join(""); }
+function flagCross(bg, fg, inner) {
+  return '<rect width="24" height="16" fill="' + bg + '"/><rect x="6" width="4.4" height="16" fill="' + fg + '"/><rect y="5.8" width="24" height="4.4" fill="' + fg + '"/>' +
+    (inner ? '<rect x="7" width="2.4" height="16" fill="' + inner + '"/><rect y="6.8" width="24" height="2.4" fill="' + inner + '"/>' : "");
+}
+const FLAG_SVG = {
+  JP: '<rect width="24" height="16" fill="#fff"/><circle cx="12" cy="8" r="3.6" fill="#bc002d"/>',
+  HK: '<rect width="24" height="16" fill="#de2910"/>' + [0,1,2,3,4].map(i=>'<ellipse cx="'+(12+3.4*Math.sin(i*1.2566)).toFixed(2)+'" cy="'+(8-3.4*Math.cos(i*1.2566)).toFixed(2)+'" rx="1.5" ry="2.6" fill="#fff" transform="rotate('+(i*72)+' '+(12+3.4*Math.sin(i*1.2566)).toFixed(2)+' '+(8-3.4*Math.cos(i*1.2566)).toFixed(2)+')"/>').join(""),
+  CN: '<rect width="24" height="16" fill="#de2910"/>' + flagStar(5,4.5,2.6,"#ffde00") + flagStar(9.5,2.2,0.9,"#ffde00") + flagStar(11,4.2,0.9,"#ffde00") + flagStar(11,6.8,0.9,"#ffde00") + flagStar(9.5,8.8,0.9,"#ffde00"),
+  TW: '<rect width="24" height="16" fill="#fe0000"/><rect width="12" height="8" fill="#000095"/><circle cx="6" cy="4" r="2.2" fill="#fff"/><circle cx="6" cy="4" r="1.15" fill="#000095"/>',
+  SG: flagH(["#ef3340","#fff"]) + '<circle cx="4.6" cy="4" r="2.5" fill="#fff"/><circle cx="5.7" cy="4" r="2.1" fill="#ef3340"/>' + flagStar(8.6,2.2,0.75,"#fff") + flagStar(10.2,3.4,0.75,"#fff") + flagStar(9.4,5.4,0.75,"#fff") + flagStar(7.4,5.4,0.75,"#fff") + flagStar(6.8,3.4,0.75,"#fff"),
+  KR: '<rect width="24" height="16" fill="#fff"/><path d="M8.4 8a3.6 3.6 0 0 1 7.2 0 1.8 1.8 0 0 1-3.6 0 1.8 1.8 0 0 0-3.6 0z" fill="#cd2e3a"/><path d="M15.6 8a3.6 3.6 0 0 1-7.2 0 1.8 1.8 0 0 1 3.6 0 1.8 1.8 0 0 0 3.6 0z" fill="#0047a0"/>',
+  US: Array.from({length:7},(_,i)=>'<rect y="'+(i*16/7).toFixed(2)+'" width="24" height="2.34" fill="'+(i%2?"#fff":"#b22234")+'"/>').join("") + '<rect width="10.5" height="8.6" fill="#3c3b6e"/>' + [0,1,2,3].map(r=>[0,1,2,3,4].map(c=>flagStar(1.3+c*2,1.3+r*2,0.55,"#fff")).join("")).join(""),
+  GB: '<rect width="24" height="16" fill="#012169"/><path d="M0 0l24 16M24 0L0 16" stroke="#fff" stroke-width="3.2"/><path d="M0 0l24 16M24 0L0 16" stroke="#c8102e" stroke-width="1.1"/><rect x="9.6" width="4.8" height="16" fill="#fff"/><rect y="5.6" width="24" height="4.8" fill="#fff"/><rect x="10.6" width="2.8" height="16" fill="#c8102e"/><rect y="6.6" width="24" height="2.8" fill="#c8102e"/>',
+  DE: flagH(["#000","#dd0000","#ffcc00"]), FR: flagV(["#0055a4","#fff","#ef4135"]),
+  NL: flagH(["#ae1c28","#fff","#21468b"]), LU: flagH(["#ef3340","#fff","#00a2e1"]),
+  CA: '<rect width="24" height="16" fill="#fff"/><rect width="6" height="16" fill="#d80621"/><rect x="18" width="6" height="16" fill="#d80621"/><path d="M12 3l1 2.2 2-.8-1 2.1 2.2.6-2.4 1.6.7 2.3-2.5-1.2L9.5 12l.7-2.3L7.8 8.1 10 7.5 9 5.4l2 .8z" fill="#d80621"/>',
+  AU: '<rect width="24" height="16" fill="#00247d"/>' + flagStar(6,11.5,1.8,"#fff") + flagStar(18,3.5,1.1,"#fff") + flagStar(18,12,1.1,"#fff") + flagStar(15.6,7.6,1,"#fff") + flagStar(20.4,7.6,1,"#fff") + flagStar(19.2,9.6,0.7,"#fff") + '<path d="M0 0l10 6.5M10 0L0 6.5" stroke="#fff" stroke-width="1.4"/><rect x="4" width="2" height="6.5" fill="#fff"/><rect y="2.2" width="10" height="2" fill="#fff"/><rect x="4.45" width="1.1" height="6.5" fill="#c8102e"/><rect y="2.65" width="10" height="1.1" fill="#c8102e"/>',
+  NZ: '<rect width="24" height="16" fill="#00247d"/>' + flagStar(18,3.5,1.2,"#cc142b") + flagStar(18,12,1.2,"#cc142b") + flagStar(15.8,7.6,1.1,"#cc142b") + flagStar(20.2,7.6,1.1,"#cc142b") + '<path d="M0 0l10 6.5M10 0L0 6.5" stroke="#fff" stroke-width="1.4"/><rect x="4" width="2" height="6.5" fill="#fff"/><rect y="2.2" width="10" height="2" fill="#fff"/><rect x="4.45" width="1.1" height="6.5" fill="#c8102e"/><rect y="2.65" width="10" height="1.1" fill="#c8102e"/>',
+  IN: flagH(["#ff9933","#fff","#138808"]) + '<circle cx="12" cy="8" r="1.9" fill="none" stroke="#000080" stroke-width="0.7"/><circle cx="12" cy="8" r="0.45" fill="#000080"/>',
+  TH: '<rect width="24" height="16" fill="#a51931"/><rect y="2.7" width="24" height="10.6" fill="#f4f5f8"/><rect y="5.3" width="24" height="5.4" fill="#2d2a4a"/>',
+  VN: '<rect width="24" height="16" fill="#da251d"/>' + flagStar(12,8,3.6,"#ffde00"),
+  MY: Array.from({length:7},(_,i)=>'<rect y="'+(i*16/7).toFixed(2)+'" width="24" height="2.34" fill="'+(i%2?"#fff":"#cc0001")+'"/>').join("") + '<rect width="12" height="8.6" fill="#010066"/><circle cx="4.4" cy="4.3" r="2.4" fill="#fc0"/><circle cx="5.5" cy="4.3" r="2" fill="#010066"/>' + flagStar(9,4.3,1.7,"#fc0"),
+  PH: flagH(["#0038a8","#ce1126"]) + '<path d="M0 0l10 8L0 16z" fill="#fff"/>' + flagStar(3.4,8,1.3,"#fcd116"),
+  RU: flagH(["#fff","#0039a6","#d52b1e"]), SI: flagH(["#fff","#005da4","#ed1c24"]), SK: flagH(["#fff","#0b4ea2","#ee1c25"]),
+  TR: '<rect width="24" height="16" fill="#e30a17"/><circle cx="9.5" cy="8" r="4" fill="#fff"/><circle cx="10.5" cy="8" r="3.2" fill="#e30a17"/>' + flagStar(16.5,8,1.9,"#fff"),
+  IT: flagV(["#009246","#fff","#ce2b37"]), MX: flagV(["#006847","#fff","#ce1126"]),
+  ES: '<rect width="24" height="16" fill="#aa151b"/><rect y="4" width="24" height="8" fill="#f1bf00"/>',
+  CH: '<rect width="24" height="16" fill="#da291c"/><rect x="10" y="3" width="4" height="10" fill="#fff"/><rect x="7" y="6" width="10" height="4" fill="#fff"/>',
+  SE: flagCross("#006aa7","#fecc00"), DK: flagCross("#c8102e","#fff"), FI: flagCross("#fff","#002f6c"),
+  NO: flagCross("#ba0c2f","#fff","#00205b"), IS: flagCross("#02529c","#fff","#dc1e35"),
+  PL: flagH(["#fff","#dc143c"]), ID: flagH(["#e70011","#fff"]), MC: flagH(["#ce1126","#fff"]),
+  BR: '<rect width="24" height="16" fill="#009739"/><path d="M12 1.6L22 8 12 14.4 2 8z" fill="#ffdf00"/><circle cx="12" cy="8" r="3.1" fill="#002776"/><path d="M9.2 6.8a9 9 0 0 0 5.8 2.2" stroke="#fff" stroke-width="0.8" fill="none"/>',
+  AE: flagH(["#00732f","#fff","#000"]) + '<path d="M0 0h6.5L4 8l2.5 8H0z" fill="#ff0000"/>',
+  MO: '<rect width="24" height="16" fill="#00785f"/><circle cx="12" cy="8.6" r="3.4" fill="none" stroke="#fff" stroke-width="0.9"/>' + flagStar(12,4.6,1,"#ffde00"),
+  IE: flagV(["#169b62","#fff","#ff883e"]), AT: flagH(["#ed2939","#fff","#ed2939"]),
+  PT: '<rect width="24" height="16" fill="#da291c"/><rect width="9.6" height="16" fill="#046a38"/><circle cx="9.6" cy="8" r="2.7" fill="#ffe900"/><circle cx="9.6" cy="8" r="1.5" fill="#da291c"/>',
+  GR: Array.from({length:5},(_,i)=>'<rect y="'+(i*3.2).toFixed(1)+'" width="24" height="1.65" fill="#0d5eaf"/>').join("") + '<rect width="24" height="16" fill="none"/><rect width="8.9" height="8.9" fill="#0d5eaf"/><rect x="3.55" width="1.8" height="8.9" fill="#fff"/><rect y="3.55" width="8.9" height="1.8" fill="#fff"/>',
+  UA: flagH(["#005bbb","#ffd500"]),
+  ZA: '<rect width="24" height="16" fill="#e03c31"/><rect y="10.7" width="24" height="5.3" fill="#001489"/><path d="M0 0l9 8L0 16z" fill="#007749"/><path d="M0 2.2L6.4 8 0 13.8z" fill="#ffb81c"/><path d="M0 3.6L4.6 8 0 12.4z" fill="#000"/><rect y="6.4" width="24" height="3.2" fill="#007749"/>',
+  AR: flagH(["#74acdf","#fff","#74acdf"]) + '<circle cx="12" cy="8" r="1.5" fill="#f6b40e"/>',
+  CL: flagH(["#fff","#d52b1e"]) + '<rect width="8" height="8" fill="#0039a6"/>' + flagStar(4,4,1.7,"#fff"),
+  IL: '<rect width="24" height="16" fill="#fff"/><rect y="2.4" width="24" height="2.2" fill="#0038b8"/><rect y="11.4" width="24" height="2.2" fill="#0038b8"/><path d="M12 5.4l2.3 4H9.7zM12 10.6L9.7 6.6h4.6z" fill="none" stroke="#0038b8" stroke-width="0.65"/>',
+  PK: '<rect width="24" height="16" fill="#01411c"/><rect width="6" height="16" fill="#fff"/><circle cx="14.5" cy="8" r="3.6" fill="#fff"/><circle cx="15.7" cy="7.2" r="3" fill="#01411c"/>' + flagStar(18.6,5,1.1,"#fff"),
+  KZ: '<rect width="24" height="16" fill="#00afca"/><rect width="4" height="16" fill="#fec50c"/><circle cx="13.5" cy="8" r="3" fill="#fec50c"/>',
+  MN: flagV(["#c4272f","#0066b3","#c4272f"]) + '<circle cx="4" cy="8" r="1.7" fill="#f9cf02"/>',
+  KH: '<rect width="24" height="16" fill="#032ea1"/><rect y="4" width="24" height="8" fill="#e00025"/><path d="M8 11V7.5h2V6h4v1.5h2V11z" fill="#fff"/>',
+  MM: flagH(["#fecb00","#34b233","#ea2839"]) + flagStar(12,8,3,"#fff"),
+  BD: '<rect width="24" height="16" fill="#006a4e"/><circle cx="11" cy="8" r="4.4" fill="#f42a41"/>',
+  QA: '<rect width="24" height="16" fill="#8a1538"/><path d="M0 0h7l2 1.8-2 1.8 2 1.8-2 1.8 2 1.8-2 1.8 2 1.8-2 1.8 2 1.8-2 1.8H0z" fill="#fff"/>',
+  EG: flagH(["#ce1126","#fff","#000"]), IQ: flagH(["#ce1126","#fff","#000"]), YE: flagH(["#ce1126","#fff","#000"]),
+  NG: flagV(["#008751","#fff","#008751"]),
+  KE: '<rect width="24" height="16" fill="#000"/><rect y="5" width="24" height="6" fill="#bb0000"/><rect y="11.8" width="24" height="4.2" fill="#006600"/><rect y="4.4" width="24" height="0.7" fill="#fff"/><rect y="11" width="24" height="0.7" fill="#fff"/><ellipse cx="12" cy="8" rx="2.2" ry="4.6" fill="#bb0000" stroke="#fff" stroke-width="0.7"/>',
+  MA: '<rect width="24" height="16" fill="#c1272d"/>' + flagStar(12,8,2.6,"none").replace('fill="none"','fill="none" stroke="#006233" stroke-width="0.8"'),
+  DZ: flagV(["#006233","#fff"]) + '<circle cx="12" cy="8" r="3" fill="#d21034"/><circle cx="12.8" cy="8" r="2.4" fill="#fff"/>' + flagStar(12.6,8,1.1,"#d21034"),
+  PE: flagV(["#d91023","#fff","#d91023"]), CO: '<rect width="24" height="16" fill="#fcd116"/><rect y="8" width="24" height="4" fill="#003893"/><rect y="12" width="24" height="4" fill="#ce1126"/>',
+  VE: flagH(["#fcd116","#00247d","#cf142b"]),
+  CU: Array.from({length:5},(_,i)=>'<rect y="'+(i*3.2).toFixed(1)+'" width="24" height="1.65" fill="#002a8f"/>').join("") + '<path d="M0 0l10 8L0 16z" fill="#cf142b"/>' + flagStar(3.4,8,1.4,"#fff"),
+  CZ: flagH(["#fff","#d7141a"]) + '<path d="M0 0l10 8L0 16z" fill="#11457e"/>',
+  HU: flagH(["#ce2939","#fff","#477050"]), BE: flagV(["#000","#fdda24","#ef3340"]),
+  RO: flagV(["#002b7f","#fcd116","#ce1126"]), BG: flagH(["#fff","#00966e","#d62612"]),
+  HR: flagH(["#e8112d","#fff","#001489"]), RS: flagH(["#c6363c","#0c4076","#fff"]),
+  LT: flagH(["#fdb913","#006a44","#c1272d"]), LV: '<rect width="24" height="16" fill="#9e3039"/><rect y="6.4" width="24" height="3.2" fill="#fff"/>',
+  EE: flagH(["#0072ce","#000","#fff"]), BY: '<rect width="24" height="16" fill="#d22730"/><rect y="10.7" width="24" height="5.3" fill="#007c30"/><rect width="3.4" height="16" fill="#fff"/>',
+  AM: flagH(["#d90012","#0033a0","#f2a800"]), AZ: flagH(["#00b5e2","#ef3340","#509e2f"]),
+  GE: '<rect width="24" height="16" fill="#fff"/><rect x="10.4" width="3.2" height="16" fill="#ff0000"/><rect y="6.4" width="24" height="3.2" fill="#ff0000"/>',
+  UZ: '<rect width="24" height="16" fill="#1eb53a"/><rect width="24" height="10.2" fill="#fff"/><rect width="24" height="5.1" fill="#0099b5"/><circle cx="4.6" cy="2.6" r="1.5" fill="#fff"/><circle cx="5.3" cy="2.6" r="1.25" fill="#0099b5"/>',
+  SA: '<rect width="24" height="16" fill="#165d31"/><rect x="5" y="5.4" width="14" height="1.6" fill="#fff"/><rect x="6" y="10" width="12" height="0.9" fill="#fff"/>',
+  KW: flagH(["#007a3d","#fff","#ce1126"]) + '<path d="M0 0h7L4 8l3 8H0z" fill="#000"/>',
+  OM: flagH(["#ef3340","#fff","#009639"]) + '<rect width="6" height="16" fill="#ef3340"/>',
+  BH: '<rect width="24" height="16" fill="#ce1126"/><path d="M0 0h6l2.5 2L6 4l2.5 2L6 8l2.5 2L6 12l2.5 2L6 16H0z" fill="#fff"/>',
+  JO: flagH(["#000","#fff","#007a3d"]) + '<path d="M0 0l9 8L0 16z" fill="#ce1126"/>' + flagStar(3,8,1,"#fff"),
+  LB: '<rect width="24" height="16" fill="#fff"/><rect width="24" height="4" fill="#ed1c24"/><rect y="12" width="24" height="4" fill="#ed1c24"/><path d="M12 4.5l3.4 5H8.6z" fill="#00a651"/>',
+  NP: '<rect width="24" height="16" fill="#fff"/><path d="M4 1h13L8 7h9L4 15z" fill="#dc143c" stroke="#003893" stroke-width="1"/>',
+  LK: '<rect width="24" height="16" fill="#8d153a"/><rect width="5.5" height="16" fill="#00534e"/><rect x="5.5" width="2.7" height="16" fill="#eb7400"/><rect x="8.2" width="0.8" height="16" fill="#ffbe29"/>' + flagStar(16.5,8,2.4,"#ffbe29"),
+  BN: '<rect width="24" height="16" fill="#f7e017"/><path d="M0 13L24 3v4L0 16z" fill="#000"/><path d="M0 11L24 1v2.4L0 13.4z" fill="#fff"/>',
+  LA: '<rect width="24" height="16" fill="#ce1126"/><rect y="4" width="24" height="8" fill="#002868"/><circle cx="12" cy="8" r="2.6" fill="#fff"/>',
+  AF: flagV(["#000","#d32011","#007a36"]), IR: flagH(["#239f40","#fff","#da0000"]),
+  PS: flagH(["#000","#fff","#007a3d"]) + '<path d="M0 0l9 8L0 16z" fill="#ee1c25"/>',
+  MT: flagV(["#fff","#cf142b"]), CY: '<rect width="24" height="16" fill="#fff"/><circle cx="12" cy="7.4" r="3.2" fill="#d57800"/><path d="M8 12.6h8" stroke="#4e5b31" stroke-width="1"/>',
+  AD: flagV(["#10069f","#fedd00","#d50032"]), MD: flagV(["#003da5","#ffd100","#c60c30"]),
+  AL: '<rect width="24" height="16" fill="#e41e20"/><path d="M12 3l4 4-2.6.6L16 11l-4-1.8L8 11l2.6-3.4L8 7z" fill="#000"/>',
+  MK: '<rect width="24" height="16" fill="#d20000"/><circle cx="12" cy="8" r="2.2" fill="#ffe600"/><path d="M12 0v16M0 8h24M2 1l20 14M22 1L2 15" stroke="#ffe600" stroke-width="1.5"/>',
+  ME: '<rect width="24" height="16" fill="#c40308"/><rect x="0.8" y="0.8" width="22.4" height="14.4" fill="none" stroke="#d3ae3b" stroke-width="1.2"/><circle cx="12" cy="8" r="2.8" fill="#d3ae3b"/>',
+  BA: '<rect width="24" height="16" fill="#002395"/><path d="M8 0h8L8 16z" fill="#fecb00"/>' + flagStar(5,2.6,1,"#fff") + flagStar(6.4,6,1,"#fff") + flagStar(7.8,9.4,1,"#fff") + flagStar(9.2,12.8,1,"#fff"),
+  XK: '<rect width="24" height="16" fill="#244aa5"/><path d="M7 6h10l-2 5H9z" fill="#d0a650"/>' + [0,1,2,3,4,5].map(i=>flagStar(6.5+i*2.2,3.2,0.8,"#fff")).join(""),
+  IS2: flagCross("#02529c","#fff","#dc1e35")
+};
+function flagSvg(code) {
+  const inner = FLAG_SVG[code];
+  if (!inner) return "";
+  return '<svg viewBox="0 0 24 16" preserveAspectRatio="none" aria-hidden="true" focusable="false">' + inner + "</svg>";
+}
+function paintFlagIcon(el, code) {
+  el.dataset.country = code;
+  el.title = code;
+  const svg = flagSvg(code);
+  if (svg) { el.innerHTML = svg; el.classList.add("flagSvg"); }
+  else { el.textContent = code; el.classList.remove("flagSvg"); }
+}
+function createFlagIcon(country) {
+  const code = normalizeCountry(country);
+  if (!code) return null;
+  const el = document.createElement("span");
+  el.className = "flagIcon";
+  paintFlagIcon(el, code);
+  el.setAttribute("aria-hidden", "true");
+  return el;
+}
+function setDelayEl(el, n) {
+  el.className = "nDelay " + delayClass(n.delayMs || 0);
+  el.textContent = delayText(n.delayMs || 0);
+}
+function sortNodes(list, mode) {
+  const m = mode || (settings && settings.nodeSortMode) || "default";
+  if (m === "default") return list; // 订阅原顺序
+  const indexed = list.map((n, i) => ({ n: n, i: i }));
+  const byName = (a, b) => String(a.n.name || "").localeCompare(String(b.n.name || ""), "zh-CN") || (a.i - b.i);
+  if (m === "name") return indexed.sort(byName).map((x) => x.n);
+  if (m === "country") {
+    return indexed.sort((a, b) => {
+      const ca = normalizeCountry(a.n.country), cb = normalizeCountry(b.n.country);
+      if (!ca && cb) return 1; // 未知国家沉底
+      if (ca && !cb) return -1;
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      return byName(a, b);
+    }).map((x) => x.n);
+  }
+  // delay：有延迟低到高、未测居中、超时沉底
+  const rank = (ms) => (ms > 0 ? 0 : (ms === 0 ? 1 : 2));
+  return indexed.sort((a, b) => {
+    const ra = rank(a.n.delayMs || 0), rb = rank(b.n.delayMs || 0);
+    if (ra !== rb) return ra - rb;
+    return ((a.n.delayMs || 0) - (b.n.delayMs || 0)) || (a.i - b.i);
+  }).map((x) => x.n);
+}
+
+/* 节点右键菜单：浮层定位在鼠标处，点外/Esc/滚动关闭 */
+let nodeCtxMenuEl = null;
+function hideNodeContextMenu() { if (nodeCtxMenuEl) nodeCtxMenuEl.hidden = true; }
+function showNodeContextMenu(x, y, items) {
+  if (!nodeCtxMenuEl) {
+    nodeCtxMenuEl = document.createElement("div");
+    nodeCtxMenuEl.className = "menu nodeCtxMenu";
+    nodeCtxMenuEl.setAttribute("role", "menu");
+    document.body.appendChild(nodeCtxMenuEl);
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest(".nodeCtxMenu")) hideNodeContextMenu();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") hideNodeContextMenu();
+    });
+    window.addEventListener("resize", hideNodeContextMenu);
+    document.addEventListener("scroll", hideNodeContextMenu, true);
+  }
+  closeMenus();
+  nodeCtxMenuEl.textContent = "";
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    if (it.danger) b.className = "dangerItem";
+    b.textContent = it.label;
+    b.onclick = (ev) => { ev.stopPropagation(); hideNodeContextMenu(); it.fn(); };
+    nodeCtxMenuEl.appendChild(b);
+  }
+  nodeCtxMenuEl.hidden = false;
+  const w = nodeCtxMenuEl.offsetWidth, h = nodeCtxMenuEl.offsetHeight;
+  nodeCtxMenuEl.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + "px";
+  nodeCtxMenuEl.style.top = Math.max(4, Math.min(y, window.innerHeight - h - 4)) + "px";
+}
+
+function renderNodes() {
+  delayEls.clear();
+  const wrap = $("nodeGroups");
+  // renderNodes 会重建胶囊栏；先记下当前横向位置，选后面的分组后
+  // 滚动条停在原处，不自动回到最初（Liu 2026-12-23）。
+  const prevCapsuleBar = wrap.querySelector(".groupCapsuleBar");
+  if (prevCapsuleBar) groupCapsuleScrollLeft = prevCapsuleBar.scrollLeft;
+  wrap.textContent = "";
+  const query = $("nodeSearch").value.trim().toLowerCase();
+  const visible = query
+    ? nodes.filter((n) => (n.name || "").toLowerCase().includes(query))
+    : nodes;
+  if (!nodes.length) {
+    const p = document.createElement("p");
+    p.className = "emptyHint";
+    p.textContent = t("emptyNodes");
+    wrap.appendChild(p);
+  } else if (!visible.length) {
+    const p = document.createElement("p");
+    p.className = "emptyHint";
+    p.textContent = t("emptyNodesSearch");
+    wrap.appendChild(p);
+  }
+  // 分组顺序：优先 ListGroups 的顺序，其余按节点出现顺序
+  const order = [];
+  const byGroup = new Map();
+  const keyOf = (n) => n.groupName || n.source || t("selfBuilt");
+  groups.forEach((g) => { if (!byGroup.has(g.name)) { byGroup.set(g.name, []); order.push(g.name); } });
+  visible.forEach((n) => {
+    const k = keyOf(n);
+    if (!byGroup.has(k)) { byGroup.set(k, []); order.push(k); }
+    byGroup.get(k).push(n);
+  });
+
+  // 横向分组胶囊：可横向滚动，胶囊=分组名+节点数，选中高亮绿点；
+  // 点胶囊只显示该组节点（自建节点同为一胶囊）。搜索时跨组显示匹配。
+  // 胶囊含空分组（原配置管理卡片）：0 节点订阅也能更新/编辑/删除，不丢失功能
+  const nonEmpty = order.slice();
+  if (!nonEmpty.includes(selectedNodeGroup)) {
+    const selNode = nodes.find((n) => n.selected);
+    selectedNodeGroup = selNode && nonEmpty.includes(keyOf(selNode)) ? keyOf(selNode) : (nonEmpty[0] || "");
+  }
+  // 用量/到期/更新时间放各自分组里面（Liu）：只在该分组块顶部显示，
+  // 不再在胶囊下方把所有分组的信息堆在一起。无数据不编造。
+  const groupUsageText = (name) => {
+    const grp = groups.find((g) => g.name === name);
+    if (!grp) return "";
+    const parts = [];
+    if (grp.kind === "subscription") parts.push(t("subKind"));
+    if (grp.enabled === false) parts.push(t("badgeDisabled"));
+    if (grp.trafficText) parts.push(grp.trafficText);
+    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
+      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
+    const upd = fmtUpdatedAt(grp.updatedAt);
+    if (upd) parts.push(t("updatedAt", { time: upd }));
+    return parts.join(" · ");
+  };
+  const capsuleBar = document.createElement("div");
+  capsuleBar.className = "groupCapsuleBar";
+  // 横向滚动条保留显示（Liu 只是要求选后面分组时不回最初，没说删除）；
+  // 滚轮也可横向滚动，滚动位置实时记下供重绘恢复。
+  capsuleBar.onscroll = () => { groupCapsuleScrollLeft = capsuleBar.scrollLeft; };
+  capsuleBar.onwheel = (ev) => {
+    if (capsuleBar.scrollWidth > capsuleBar.clientWidth && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+      capsuleBar.scrollLeft += ev.deltaY;
+      ev.preventDefault();
+    }
+  };
+  for (const name of nonEmpty) {
+    const cap = document.createElement("button");
+    cap.type = "button";
+    cap.className = "groupCapsule" + (name === selectedNodeGroup && !query ? " active" : "");
+    const dot = document.createElement("span");
+    dot.className = "groupCapsuleDot";
+    const label = document.createElement("span");
+    label.textContent = name;
+    const cnt = document.createElement("span");
+    cnt.className = "groupCapsuleCount";
+    cnt.textContent = String(byGroup.get(name).length);
+    cap.append(dot, label, cnt);
+    // 胶囊不再放订阅选项圆圈按钮（Liu：编辑里已有，删重复入口）；
+    // 订阅选项保留在分组编辑页内嵌控件与 ··· 菜单。
+    const grp = groups.find((g) => g.name === name);
+    if (grp && grp.enabled === false) {
+      cap.classList.add("disabledGroupCapsule");
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = t("badgeDisabled");
+      cap.appendChild(badge);
+    }
+    if (grp) {
+      // 原配置管理分组菜单搬到胶囊：更新/启停/编辑/选项/改名/删除
+      const menuBtn = document.createElement("span");
+      menuBtn.className = "groupCapsuleMenu";
+      menuBtn.textContent = "···";
+      menuBtn.title = t("groupMenuAria");
+      menuBtn.setAttribute("aria-label", t("groupMenuAria"));
+      menuBtn.onclick = (ev) => { ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
+      cap.appendChild(menuBtn);
+      cap.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
+    }
+    const collapsed = settings && (settings.collapsedGroups || []).includes(grp ? grp.id : name);
+    const isSel = name === selectedNodeGroup;
+    const expanded = isSel ? !collapsed : expandedNodeGroups.has(name);
+    const fold = document.createElement("span");
+    fold.className = "groupCapsuleFold";
+    fold.textContent = expanded ? "▾" : "▸";
+    fold.title = expanded ? "折叠分组" : "展开分组";
+    fold.onclick = (ev) => {
+      ev.stopPropagation();
+      if (isSel) toggleGroupCollapse(grp ? grp.id : name);
+      else { expandedNodeGroups.has(name) ? expandedNodeGroups.delete(name) : expandedNodeGroups.add(name); renderNodes(); }
+    };
+    cap.appendChild(fold);
+    cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
+    if (grp && !query) {
+      // 分组自由排序：拖拽胶囊换位。原生拖拽不触发横滚（滚轮横滚不受影响），
+      // 点击切换照常；drop 后新顺序写回后端持久化，重启保持。
+      cap.draggable = true;
+      cap.title = (cap.title ? cap.title + "；" : "") + "拖拽可调整分组顺序";
+      cap.ondragstart = (ev) => {
+        ev.dataTransfer.setData("text/plain", grp.id);
+        ev.dataTransfer.effectAllowed = "move";
+        cap.classList.add("dragging");
+      };
+      cap.ondragend = () => cap.classList.remove("dragging");
+      cap.ondragover = (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; cap.classList.add("dragOver"); };
+      cap.ondragleave = () => cap.classList.remove("dragOver");
+      cap.ondrop = (ev) => {
+        ev.preventDefault();
+        cap.classList.remove("dragOver");
+        const dragId = ev.dataTransfer.getData("text/plain");
+        if (!dragId || dragId === grp.id) return;
+        const from = groups.findIndex((g) => g.id === dragId);
+        const to = groups.findIndex((g) => g.id === grp.id);
+        if (from < 0 || to < 0) return;
+        const [moved] = groups.splice(from, 1);
+        groups.splice(to, 0, moved);
+        renderNodes();
+        if (hasMethod("ReorderGroups")) {
+          run(async () => { await App().ReorderGroups(groups.map((g) => g.id)); });
+        }
+      };
+    }
+    const usage = groupUsageText(name);
+    if (usage) cap.title = name + "：" + usage;
+    capsuleBar.appendChild(cap);
+  }
+  if (nonEmpty.length) {
+    wrap.appendChild(capsuleBar);
+    capsuleBar.scrollLeft = groupCapsuleScrollLeft;
+  }
+
+  const collapsedIds = (settings && settings.collapsedGroups) || [];
+  const isCollapsed = (name) => {
+    const g = groups.find((x) => x.name === name);
+    return collapsedIds.includes(g ? g.id : name);
+  };
+  const showGroups = query ? nonEmpty.filter((name) => byGroup.get(name).length > 0)
+    : nonEmpty.filter((name) => name === selectedNodeGroup ? !isCollapsed(name) : expandedNodeGroups.has(name));
+  for (const name of showGroups) {
+    const items = byGroup.get(name);
+    const block = document.createElement("div");
+    block.className = "groupBlock";
+    // 用量显示在各自分组里面：分组块顶部一行本组用量/到期/更新时间；
+    // 单个选中分组也显示，多分组时带分组名区分。无用量数据时多分组
+    // 仍保留分组名行，单分组不占行。
+    const usage = groupUsageText(name);
+    if (usage || showGroups.length > 1 || name !== selectedNodeGroup) {
+      const head = document.createElement("div");
+      head.className = "groupInfoLine";
+      head.textContent = usage
+        ? (showGroups.length > 1 || name !== selectedNodeGroup ? name + "：" + usage : usage)
+        : name;
+      block.appendChild(head);
+    }
+    const ul = document.createElement("ul");
+    ul.className = "nodeList";
+    for (const n of sortNodes(items)) {
+      const grpOfNode = groups.find((g) => g.id === (n.groupId || "manual"));
+      const isManual = !grpOfNode || grpOfNode.kind !== "subscription";
+      const li = document.createElement("li");
+      li.className = "nodeRow" + (n.selected ? " selected" : "") + (n.disabled ? " disabled" : "");
+      if (n.id) li.dataset.nodeId = n.id;
+      const nameEl = document.createElement("span");
+      nameEl.className = "nName";
+      nameEl.textContent = displayNodeName(n.name, n.country);
+      const delayEl = document.createElement("span");
+      setDelayEl(delayEl, n);
+      if (n.id) delayEls.set(n.id, delayEl);
+      const subEl = document.createElement("span");
+      subEl.className = "nSub";
+      const proto = protocolText(n.protocol);
+      if (proto) {
+        const protoEl = document.createElement("span");
+        protoEl.className = "nProtocol";
+        protoEl.textContent = proto;
+        subEl.append(protoEl, document.createTextNode(" "));
+      }
+      subEl.appendChild(delayEl);
+      const textEl = document.createElement("span");
+      textEl.className = "nText";
+      textEl.append(nameEl, subEl);
+
+      const flag = createFlagIcon(n.country);
+      if (flag) li.appendChild(flag);
+      li.appendChild(textEl);
+      if (n.selected) {
+        const cur = document.createElement("span");
+        cur.className = "curMark";
+        cur.textContent = t("currentMark").trim();
+        li.appendChild(cur);
+      }
+
+      // 节点卡不显示编辑/删除/详情按钮（Liu）：自建/自定义节点右键
+      // 菜单编辑+删除（编辑里勾选链式前置），订阅节点右键看详情。
+      li.title = isManual ? t("nodeCtxManual") : t("nodeCtxSub");
+      li.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (isManual) {
+          showNodeContextMenu(ev.clientX, ev.clientY, [
+            { label: t("menuEdit"), fn: () => openManualEdit(n) },
+            { label: t("delete"), danger: true, fn: () => run(async () => {
+              if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
+              if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
+              await refresh();
+            }) },
+          ]);
+        } else {
+          showNodeContextMenu(ev.clientX, ev.clientY, [
+            { label: t("detailBtn"), fn: () => openNodeDetail(n) },
+          ]);
+        }
+      };
+
+      li.onclick = () => {
+        if (n.disabled) { setMessage(t("groupDisabledMsg")); return; }
+        // Optimistic highlight at once: a connected switch restarts
+        // the core (seconds), and waiting for it before showing the
+        // click is the 卡顿 Liu feels. Only classes move — no full
+        // list rebuild. Rapid clicks coalesce to the latest node.
+        nodes.forEach((x) => { x.selected = (x === n); });
+        document.querySelectorAll(".nodeRow").forEach((row) => {
+          const on = row.dataset.nodeId === n.id;
+          row.classList.toggle("selected", on);
+          const mark = row.querySelector(".curMark");
+          if (on && !mark) {
+            const cur = document.createElement("span");
+            cur.className = "curMark";
+            cur.textContent = t("currentMark").trim();
+            row.appendChild(cur);
+          } else if (!on && mark) mark.remove();
+        });
+        if (switchInFlight) { pendingSwitchNode = n; return; }
+        switchInFlight = true;
+        connecting = true;
+        if (status) renderStatus({ ...status, nodeName: n.name, selectedId: n.id, selectedGroup: n.groupName || n.source || "" });
+        run(async () => {
+          let target = n;
+          try {
+            for (;;) {
+              const st = hasMethod("SelectNodeByID")
+                ? await App().SelectNodeByID(target.id)
+                : await App().SelectNode(target.index);
+              renderStatus(st);
+              if (st && st.message) setMessage(st.message);
+              if (!pendingSwitchNode || pendingSwitchNode === target) break;
+              target = pendingSwitchNode;
+              pendingSwitchNode = null;
+            }
+          } catch (e) {
+            await refresh().catch(() => null); // revert optimistic UI
+            throw e;
+          } finally {
+            switchInFlight = false;
+            pendingSwitchNode = null;
+            connecting = false;
+            renderStatus(await App().GetStatus().catch(() => status || {}));
+          }
+        });
+      };
+
+      ul.appendChild(li);
+    }
+    block.appendChild(ul);
+    wrap.appendChild(block);
+  }
+
+  const sel = $("exitNodeSelect");
+  const prev = sel.value;
+  sel.textContent = "";
+  nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
+    const opt = document.createElement("option");
+    opt.value = n.name;
+    opt.textContent = n.name;
+    sel.appendChild(opt);
+  });
+  if (prev) sel.value = prev;
+}
+
+$("nodeSortMode").onchange = () => run(async () => {
+  if (settings) { settings.nodeSortMode = $("nodeSortMode").value; await saveSettings(); }
+  renderNodes();
+});
+// 节点布局图标按钮（Android 样子）：右上角圆钮点击循环单排→双排→四排，图标随之变，记住。
+function layoutIcon(cols){
+  const cell=(x,y,w,h)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="2"/>';
+  let r='';
+  if(cols===1){for(let i=0;i<3;i++)r+=cell(3,4+i*7,18,4);}
+  else if(cols===2){for(let i=0;i<3;i++){r+=cell(3,4+i*7,8,4);r+=cell(13,4+i*7,8,4);}}
+  else{for(let i=0;i<2;i++)for(let j=0;j<4;j++)r+=cell(2+j*5.5,5+i*9,4,7);}
+  return '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">'+r+'</svg>';
+}
+function applyNodeLayout() {
+  const cols = settings && [1, 2, 4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
+  const page = $("page-nodes");
+  page.classList.remove("nodeLayout1", "nodeLayout2", "nodeLayout4");
+  page.classList.add("nodeLayout" + cols);
+  const btn = $("nodeLayoutBtn");
+  if (btn) { btn.innerHTML = layoutIcon(cols); btn.title = (cols===1?"单排":cols===2?"双排":"四排") + " · 点击切换布局"; }
+}
+$("nodeLayoutBtn").onclick = () => run(async () => {
+  if (!settings) return;
+  const cur = [1,2,4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
+  settings.nodeLayout = cur===1 ? 2 : cur===2 ? 4 : 1;
+  applyNodeLayout();
+  await saveSettings();
+});
+$("nodeSearch").oninput = () => renderNodes();
+$("clearDelaysBtn").onclick = () => run(async () => {
+  if (hasMethod("ClearDelays")) {
+    const st = await App().ClearDelays();
+    nodes.forEach((n) => { n.delayMs = 0; });
+    renderNodes();
+    if (st && typeof st === "object" && "connected" in st) renderStatus(st);
+    setMessage(t("delaysCleared"));
+  } else {
+    nodes.forEach((n) => { n.delayMs = 0; });
+    renderNodes();
+    setMessage(t("delaysClearedLocal"));
+  }
+});
+
+function setProgress(done, total) {
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  $("progressFill").style.width = pct + "%";
+  $("progressText").textContent = t("testingProgress", { done: done, total: total });
+}
+function currentGroupId() {
+  const g = groups.find((x) => x.name === selectedNodeGroup);
+  return g && g.id ? g.id : "manual";
+}
+function currentGroupNodes() {
+  const gid = currentGroupId();
+  return nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid));
+}
+async function cancelGroupDelayTest() {
+  if (!testing) return;
+  if (hasMethod("CancelDelayTest")) await App().CancelDelayTest();
+  setMessage(t("testCancelled"));
+}
+async function testGroupDelays(groupId, total) {
+  if (testing) return;
+  if (!hasMethod("TestGroupDelays") && !hasMethod("TestAllDelays")) { setMessage(t("testAllUnsupported")); return; }
+  testing = true;
+  testingGroupId = groupId;
+  $("testAllBtn").disabled = true;
+  $("testProgress").hidden = false;
+  setProgress(0, total);
+  renderNodes();
+  try {
+    const results = hasMethod("TestGroupDelays")
+      ? await App().TestGroupDelays(groupId)
+      : await App().TestAllDelays();
+    (results || []).forEach((r) => {
+      const n = nodes.find((x) => x.id === r.id);
+      if (n) n.delayMs = r.delayMs;
+    });
+    setMessage(t("testDone"));
+  } finally {
+    testing = false;
+    testingGroupId = "";
+    $("testAllBtn").disabled = false;
+    $("testProgress").hidden = true;
+    renderNodes();
+  }
+}
+// 只测当前选中分组（自建 1 个只测 1 个，良心云 48 只测 48）；
+// 分组胶囊不放测速闪电（Liu 2026-12-23 取消）；测速走一键测速按钮。
+$("testAllBtn").onclick = () => run(() => testGroupDelays(currentGroupId(), currentGroupNodes().length));
+$("cancelTestBtn").onclick = () => run(() => cancelGroupDelayTest());
+$("fastestBtn").onclick = () => run(async () => {
+  if (!hasMethod("SelectFastest")) { setMessage(t("fastestUnsupported")); return; }
+  const st = hasMethod("SelectFastestInGroup")
+    ? await App().SelectFastestInGroup(currentGroupId())
+    : await App().SelectFastest();
+  renderStatus(st);
+  if (st && st.message) setMessage(st.message);
+  await refresh();
+});
+
+// 测速进度事件（Wails runtime 可用时才监听）
+try {
+  if (window.runtime && typeof window.runtime.EventsOn === "function") {
+    window.runtime.EventsOn("delay-progress", (ev) => {
+      if (!ev) return;
+      if (typeof ev.done === "number" && typeof ev.total === "number") setProgress(ev.done, ev.total);
+      const n = nodes.find((x) => x.id === ev.id);
+      if (n && typeof ev.delayMs === "number") {
+        n.delayMs = ev.delayMs;
+        const el = delayEls.get(ev.id);
+        if (el) setDelayEl(el, n);
+      }
+    });
+    window.runtime.EventsOn("update-check", (ev) => {
+      // 启动自动检查：有新版才弹窗，无新版不打扰（安卓流程）。
+      if (ev && pick(ev, "hasUpdate") === true) showUpdatePopup(ev);
+    });
+    // Backend tray hide/show: stop/start polling deterministically
+    // instead of trusting document.hidden in WebView2.
+    window.runtime.EventsOn("window-visibility", (hidden) => {
+      trayHidden = !!hidden;
+      if (!trayHidden) { pollStatus(); updateConnDuration(); }
+    });
+  }
+} catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
+
+/* ---------- 分组管理（合并进节点列表） ---------- */
+function closeMenus() {
+  document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; });
+  document.querySelectorAll(".addBtn").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".nodeCtxMenu") && !ev.target.closest(".addMenuWrap")) closeMenus();
+});
+
+function fmtUpdatedAt(v) {
+  if (!v) return "";
+  // Backend timestamps are unix seconds (group UpdatedAt, ruleset
+  // ModTime); some callers already converted to milliseconds.
+  // Normalize: numbers below 1e11 are seconds, above are ms.
+  // Without this, seconds fed to Date() render as 1970-01-22.
+  let ms = v;
+  if (typeof v === "number") ms = v < 1e11 ? v * 1000 : v;
+  else if (typeof v === "string" && /^\d+$/.test(v.trim())) {
+    const n = Number(v.trim());
+    ms = n < 1e11 ? n * 1000 : n;
+  }
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return String(v);
+  const pad = (x) => String(x).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+    " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
+/* 订阅选项控件（编辑页内嵌，与选项弹窗/导入确认同状态） */
+function buildOptionsControls(g) {
+  const wrap = document.createElement("div");
+  const mkSwitch = (labelKey, subKey, checked) => {
+    const row = document.createElement("label");
+    row.className = "switchRow";
+    const text = document.createElement("span");
+    text.className = "rowText";
+    const main = document.createElement("span");
+    main.textContent = t(labelKey);
+    text.appendChild(main);
+    if (subKey) {
+      const sub = document.createElement("span");
+      sub.className = "rowSub";
+      sub.textContent = t(subKey);
+      text.appendChild(sub);
+    }
+    const sw = document.createElement("span");
+    sw.className = "switch";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = !!checked;
+    const track = document.createElement("span");
+    track.className = "track";
+    sw.append(input, track);
+    row.append(text, sw);
+    wrap.appendChild(row);
+    return input;
+  };
+  const autoUpdate = mkSwitch("autoUpdate", null, g.autoUpdate);
+  const dnsPreResolve = mkSwitch("dnsPreResolve", "dnsPreResolveSub", g.dnsPreResolve !== false);
+  const serverGroup = document.createElement("div");
+  serverGroup.className = "dnsServerGroup";
+  const serverLabel = document.createElement("div");
+  serverLabel.className = "dnsServerTitle";
+  serverLabel.textContent = t("dnsServer");
+  serverGroup.appendChild(serverLabel);
+  const radios = [];
+  [["cloudflare", "Cloudflare (1.1.1.1)"], ["google", "Google (8.8.8.8)"],
+   ["alidns", t("aliDns") + " (223.5.5.5)"]].forEach(([value, label]) => {
+    const row = document.createElement("label");
+    row.className = "radioRow";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "editDnsServer-" + g.id;
+    input.value = value;
+    input.checked = (g.dnsPreResolveServer || "cloudflare") === value;
+    radios.push(input);
+    const text = document.createElement("span");
+    text.textContent = label;
+    row.append(input, text);
+    serverGroup.appendChild(row);
+  });
+  wrap.appendChild(serverGroup);
+  const dnsOverride = mkSwitch("dnsOverride", "dnsOverrideSub", g.dnsOverride);
+  return {
+    el: wrap,
+    read: () => ({
+      autoUpdate: autoUpdate.checked,
+      dnsPreResolve: dnsPreResolve.checked,
+      server: (radios.find((r) => r.checked) || {}).value || "cloudflare",
+      dnsOverride: dnsOverride.checked,
+    }),
+  };
+}
+/* 分组管理（原配置管理合并到节点列表）：胶囊「···」/右键菜单 +
+   节点页内编辑面板，功能不丢失：更新/启停/编辑(名+地址+订阅选项)/
+   订阅选项/改名/删除，空分组胶囊同样可达。 */
+let grpEditing = null;
+let grpEditOptions = null;
+function openGroupEdit(g) {
+  grpEditing = g;
+  const isSub = g.kind === "subscription";
+  $("groupEditTitle").textContent = (isSub ? t("menuEdit") : t("renameGroup")) + " · " + g.name;
+  $("groupEditName").value = g.name || "";
+  $("groupEditName").placeholder = t("editSubNamePh");
+  $("groupEditUrl").value = g.url || "";
+  $("groupEditUrl").placeholder = t("subUrlPh");
+  $("groupEditUrl").hidden = !isSub;
+  const box = $("groupEditOptions");
+  box.textContent = "";
+  grpEditOptions = isSub ? buildOptionsControls(g) : null;
+  if (grpEditOptions) box.appendChild(grpEditOptions.el);
+  $("groupEditPanel").hidden = false;
+  $("groupEditPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("groupEditName").focus();
+}
+$("groupEditCancel").onclick = () => { $("groupEditPanel").hidden = true; };
+$("groupEditBack").onclick = () => { $("groupEditPanel").hidden = true; goBackPage(); };
+$("groupEditSave").onclick = () => run(async () => {
+  const g = grpEditing;
+  if (!g) return;
+  if (g.kind !== "subscription") {
+    if (!hasMethod("RenameGroup")) { setMessage(t("editSubUnsupported")); return; }
+    renderStatus(await App().RenameGroup(g.id, $("groupEditName").value.trim()));
+    await refresh();
+    const fresh = groups.find((x) => x.id === g.id);
+    if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); }
+    // Liu 2026-12-23: 保存后编辑画面消失，不再重开回显。
+    $("groupEditPanel").hidden = true;
+    grpEditing = null;
+    return;
+  }
+  if (!hasMethod("EditSubscription") || !hasMethod("SetGroupOptions")) {
+    setMessage(t("editSubUnsupported")); return;
+  }
+  // 先读勾选再保存，避免保存途中刷新重渲染把勾选冲掉；
+  // 选项先落盘，再改名/地址，最后刷新；保存后画面消失（Liu 2026-12-23）。
+  const o = grpEditOptions.read();
+  const name = $("groupEditName").value.trim();
+  const url = $("groupEditUrl").value.trim();
+  renderStatus(await App().SetGroupOptions(
+    g.id, o.autoUpdate, o.dnsPreResolve, o.server, o.dnsOverride));
+  showResult(await App().EditSubscription(g.id, name, url));
+  await refresh();
+  const fresh = groups.find((x) => x.id === g.id);
+  if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); }
+  $("groupEditPanel").hidden = true;
+  grpEditing = null;
+  setMessage("已保存");
+});
+function showGroupMenu(g, x, y) {
+  const isSub = g.kind === "subscription";
+  const items = [];
+  if (isSub) {
+    items.push({ label: t("menuUpdate"), fn: () => run(async () => {
+      if (!hasMethod("UpdateSubscription")) { setMessage(t("updateSubUnsupported")); return; }
+      setMessage(t("updatingGroup", { name: g.name }));
+      showResult(await App().UpdateSubscription(g.id));
+      await refresh();
+    }) });
+    items.push({ label: g.enabled === false ? t("menuEnable") : t("menuDisable"), fn: () => run(async () => {
+      if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
+      renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));
+      await refresh();
+    }) });
+    items.push({ label: t("menuEdit"), fn: () => openGroupEdit(g) });
+    items.push({ label: t("subOptions"), fn: () => openGroupOptions(g) });
+  }
+  items.push({ label: t("renameGroup"), fn: () => openGroupEdit(g) });
+  if (g.id !== "manual") {
+    items.push({ label: t("menuDelete"), danger: true, fn: () => run(async () => {
+      if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
+      if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
+      renderStatus(await App().DeleteGroup(g.id));
+      await refresh();
+    }) });
+  }
+  showNodeContextMenu(x, y, items);
+}
+
+$("addSubBtn").onclick = () => run(async () => {
+  const name = $("subName").value.trim();
+  const url = $("subUrl").value.trim();
+  if (!url) { setMessage(t("fillSubUrl")); return; }
+  if (!hasMethod("PreviewSubscription")) { setMessage(t("addSubUnsupported")); return; }
+  setMessage(t("fetchingSub"));
+  const preview = await App().PreviewSubscription(name, url);
+  if (!preview || !preview.token) {
+    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
+    return;
+  }
+  $("addSubOverlay").hidden = true;
+  openImportPreview(preview, () => { $("subName").value = ""; $("subUrl").value = ""; });
+});
+$("importBtn").onclick = () => run(async () => {
+  const text = $("importText").value.trim();
+  if (!text) { setMessage(t("fillImport")); return; }
+  if (!hasMethod("PreviewImportText")) { setMessage(t("importPreviewUnsupported")); return; }
+  const preview = await App().PreviewImportText(text);
+  if (!preview || !preview.token) {
+    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
+    return;
+  }
+  $("importOverlay").hidden = true;
+  openImportPreview(preview, () => { $("importText").value = ""; });
+});
+
+/* ---------- 设置控件绑定（连接与启动 / 路由 / DNS / 关于） ---------- */
+function bindSwitch(id, key) {
+  $(id).onchange = () => run(async () => {
+    if (!settings) return;
+    settings[key] = $(id).checked;
+    await saveSettings();
+  });
+}
+function bindNumber(id, key, min, max) {
+  $(id).onchange = () => run(async () => {
+    if (!settings) return;
+    let v = parseInt($(id).value, 10);
+    if (!isFinite(v)) v = settings[key];
+    if (typeof min === "number") v = Math.max(min, v);
+    if (typeof max === "number") v = Math.min(max, v);
+    $(id).value = v;
+    settings[key] = v;
+    await saveSettings();
+  });
+}
+function bindText(id, key) {
+  $(id).onchange = () => run(async () => {
+    if (!settings) return;
+    const v = $(id).value.trim();
+    if (!v) { $(id).value = settings[key]; setMessage(t("cannotEmpty")); return; }
+    settings[key] = v;
+    await saveSettings();
+  });
+}
+bindSwitch("autoConnect", "autoConnect");
+bindSwitch("closeToTray", "closeToTray");
+bindNumber("proxyPort", "proxyPort", 1, 65535);
+bindSwitch("allowLan", "allowLan");
+bindNumber("latencyConcurrency", "latencyConcurrency", 1, 100);
+bindNumber("latencyTimeout", "latencyTimeout", 100);
+bindSwitch("blockQuic", "blockQuic");
+bindSwitch("bypassLan", "bypassLan");
+bindSwitch("ruleSetAutoUpdate", "ruleSetAutoUpdate");
+bindNumber("ruleSetUpdateInterval", "ruleSetUpdateInterval", 1);
+bindText("localDns", "localDns");
+bindText("remoteDns", "remoteDns");
+bindSwitch("dnsCache", "dnsCache");
+bindSwitch("autoCheckUpdate", "autoCheckUpdate");
+// 开机自启不连接 implies 开机自启; turning 开机自启 off clears it.
+$("autoStart").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.autoStart = $("autoStart").checked;
+  if (!settings.autoStart) { settings.autoStartNoConnect = false; $("autoStartNoConnect").checked = false; }
+  await saveSettings();
+});
+$("autoStartNoConnect").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.autoStartNoConnect = $("autoStartNoConnect").checked;
+  if (settings.autoStartNoConnect) { settings.autoStart = true; $("autoStart").checked = true; }
+  await saveSettings();
+});
+bindSwitch("startMinimized", "startMinimized");
+$("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
+$("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
+$("saveCustomRules").onclick = () => run(async () => {
+  if (!settings) return;
+  const rules = [];
+  for (const line of $("customRulesText").value.split(/\r?\n/)) {
+    const parts = line.trim().split(":");
+    if (parts.length < 3) continue;
+    const outbound = parts[parts.length - 1].trim();
+    const type = parts[0].trim();
+    const value = parts.slice(1, -1).join(":").trim();
+    if (type && value) rules.push({ type, value, outbound });
+  }
+  settings.customRules = rules;
+  await saveSettings();
+});
+$("saveBlockProcesses").onclick = () => run(async () => {
+  if (!settings) return;
+  settings.blockProcesses = $("blockProcessesText").value.split(/\r?\n/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  await saveSettings();
+});
+bindSwitch("icmpEcho", "icmpEcho");
+bindText("delayTestUrl", "delayTestUrl");
+bindSwitch("backupDnsEnabled", "backupDnsEnabled");
+bindNumber("subUpdateTimeout", "subUpdateTimeoutSec", 1, 120);
+function bindTextAllowEmpty(id, key) {
+  $(id).onchange = () => run(async () => {
+    if (!settings) return;
+    settings[key] = $(id).value.trim();
+    $(id).value = settings[key];
+    await saveSettings();
+  });
+}
+bindTextAllowEmpty("githubMirror", "githubMirror");
+bindTextAllowEmpty("backupDns", "backupDns");
+$("dnsStrategy").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.dnsStrategy = $("dnsStrategy").value;
+  await saveSettings();
+});
+$("languageSelect").onchange = () => run(async () => {
+  const sel = $("languageSelect").value;
+  const lang = sel === "auto" ? (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US") : sel;
+  applyLanguage(lang);
+  $("languageSelect").value = sel;
+  if (settings) { settings.language = sel; await saveSettings(); }
+});
+$("routeModeSmart").onchange = () => { if ($("routeModeSmart").checked) setMode("smart"); };
+$("routeModeGlobal").onchange = () => { if ($("routeModeGlobal").checked) setMode("global"); };
+[["defaultRuleDirect", "direct"], ["defaultRuleProxy", "proxy"], ["defaultRuleBlock", "block"]]
+  .forEach(([id, value]) => {
+    $(id).onchange = () => run(async () => {
+      if (!settings || !$(id).checked) return;
+      settings.defaultRule = value;
+      await saveSettings();
+    });
+  });
+
+const rsBind = (id, key) => {
+  $(id).onchange = () => run(async () => {
+    if (!settings) return;
+    settings.ruleSets[key] = $(id).checked;
+    await saveSettings();
+  });
+};
+rsBind("rsGeositeCn", "geosite-cn");
+rsBind("rsGeoipCn", "geoip-cn");
+rsBind("rsGeo", "geolocation-!cn");
+rsBind("rsAds", "ads");
+rsBind("rsPrivate", "private");
+
+function syncSettingsUI() {
+  if (!settings) return;
+  applyFollowSystem(settings.followSystem);
+  $("nodeSortMode").value = settings.nodeSortMode || "default";
+  applyNodeLayout();
+  $("autoConnect").checked = settings.autoConnect;
+  $("closeToTray").checked = settings.closeToTray;
+  $("proxyPort").value = settings.proxyPort;
+  $("allowLan").checked = settings.allowLan;
+  $("latencyConcurrency").value = settings.latencyConcurrency;
+  $("latencyTimeout").value = settings.latencyTimeout;
+  $("blockQuic").checked = settings.blockQuic;
+  $("bypassLan").checked = settings.bypassLan;
+  $("defaultRuleDirect").checked = settings.defaultRule === "direct";
+  $("defaultRuleProxy").checked = settings.defaultRule === "proxy";
+  $("defaultRuleBlock").checked = settings.defaultRule === "block";
+  $("rsGeositeCn").checked = !!settings.ruleSets["geosite-cn"];
+  $("rsGeoipCn").checked = !!settings.ruleSets["geoip-cn"];
+  $("rsGeo").checked = !!settings.ruleSets["geolocation-!cn"];
+  $("rsAds").checked = !!settings.ruleSets["ads"];
+  $("rsPrivate").checked = !!settings.ruleSets["private"];
+  $("ruleSetAutoUpdate").checked = settings.ruleSetAutoUpdate;
+  $("ruleSetUpdateInterval").value = settings.ruleSetUpdateInterval;
+  $("localDns").value = settings.localDns;
+  $("remoteDns").value = settings.remoteDns;
+  $("dnsCache").checked = settings.dnsCache;
+  $("runningLog").checked = settings.runningLog;
+  $("autoCheckUpdate").checked = settings.autoCheckUpdate;
+  $("icmpEcho").checked = settings.icmpEcho;
+  $("delayTestUrl").value = settings.delayTestUrl;
+  $("githubMirror").value = settings.githubMirror;
+  $("subUpdateTimeout").value = settings.subUpdateTimeoutSec;
+  $("backupDnsEnabled").checked = settings.backupDnsEnabled;
+  $("backupDns").value = settings.backupDns;
+  $("dnsStrategy").value = settings.dnsStrategy;
+  $("takeoverMode").value = settings.takeoverMode;
+  $("autoStart").checked = settings.autoStart;
+  $("autoStartNoConnect").checked = settings.autoStartNoConnect;
+  $("startMinimized").checked = settings.startMinimized;
+  $("dnsTimeoutSec").value = String(settings.dnsTimeoutSec);
+  $("customRulesText").value = (settings.customRules || []).map((r) => r.type + ":" + r.value + ":" + r.outbound).join("\n");
+  $("blockProcessesText").value = (settings.blockProcesses || []).join("\n");
+  const effectiveLang = settings.language === "auto"
+    ? (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US")
+    : settings.language;
+  if (effectiveLang !== currentLang) applyLanguage(effectiveLang);
+  $("languageSelect").value = settings.language;
+}
+
+/* ---------- 分应用代理 ---------- */
+function processRuleRows() {
+  const rows = [];
+  settings.directProcesses.forEach((p) => rows.push({ process: p, kind: "direct", nodeName: "" }));
+  settings.processExits.forEach((e) => rows.push({ process: e.process, kind: "pinned", nodeName: e.nodeName }));
+  rows.sort((a, b) => a.process.localeCompare(b.process));
+  return rows;
+}
+async function setProcessRule(process, kind, nodeName) {
+  settings.directProcesses = settings.directProcesses.filter((x) => x !== process);
+  settings.processExits = settings.processExits.filter((x) => x.process !== process);
+  if (kind === "direct") settings.directProcesses.push(process);
+  if (kind === "pinned") settings.processExits.push({ process: process, nodeName: nodeName });
+  if (!settings.manualProcesses.includes(process)) settings.manualProcesses.push(process);
+  // kind === "proxy"：移除规则即默认代理
+  await saveSettings();
+  renderProcessRules();
+}
+function renderProcessRules() {
+  if (!settings) return;
+  const ul = $("processRules");
+  ul.textContent = "";
+  const query = $("processSearch").value.trim().toLowerCase();
+  let rows = processRuleRows();
+  if (processFilter === "direct" || processFilter === "pinned") {
+    rows = rows.filter((r) => r.kind === processFilter);
+  }
+  if (query) rows = rows.filter((r) => r.process.includes(query));
+
+  if (processFilter === "proxy") {
+    const li = document.createElement("li");
+    li.textContent = t("proxyDefaultHint");
+    ul.appendChild(li);
+    return;
+  }
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.textContent = query || processFilter !== "all"
+      ? t("noProcessRulesFiltered")
+      : t("noProcessRules");
+    ul.appendChild(li);
+    return;
+  }
+  for (const r of rows) {
+    const li = document.createElement("li");
+    const main = document.createElement("span");
+    main.className = "ruleRowMain";
+    main.textContent = r.process + " → " +
+      (r.kind === "direct" ? t("ruleDirectLocal") : t("rulePinnedTo", { node: r.nodeName }));
+    const btns = document.createElement("span");
+    btns.className = "ruleRowBtns";
+    const mkBtn = (label, active, fn) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "smallBtn" + (active ? " active" : "");
+      b.textContent = label;
+      b.onclick = () => run(fn);
+      return b;
+    };
+    const exitSel = document.createElement("select");
+    exitSel.setAttribute("aria-label", t("exitNodeAria"));
+    nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
+      const opt = document.createElement("option");
+      opt.value = n.name;
+      opt.textContent = n.name;
+      exitSel.appendChild(opt);
+    });
+    if (r.nodeName) exitSel.value = r.nodeName;
+    btns.append(
+      mkBtn(t("ruleDirect"), r.kind === "direct", () => setProcessRule(r.process, "direct", "")),
+      mkBtn(t("ruleProxy"), false, () => setProcessRule(r.process, "proxy", "")),
+      exitSel,
+      mkBtn(t("setPinned"), r.kind === "pinned", async () => {
+        if (!exitSel.value) { setMessage(t("selectExitFirst")); return; }
+        await setProcessRule(r.process, "pinned", exitSel.value);
+      })
+    );
+    li.append(main, btns);
+    ul.appendChild(li);
+  }
+}
+$("processSearch").oninput = () => renderProcessRules();
+document.querySelectorAll(".filterBtn").forEach((btn) => {
+  btn.onclick = () => {
+    processFilter = btn.dataset.filter;
+    document.querySelectorAll(".filterBtn").forEach((b) =>
+      b.classList.toggle("active", b === btn));
+    renderProcessRules();
+  };
+});
+
+$("autoDomesticBtn").onclick = () => run(async () => {
+  const st = await App().AutoSelectDomesticProcesses();
+  settings = normalizeSettings(await App().GetSettings());
+  renderProcessRules();
+  if (st && st.message) setMessage(st.message);
+});
+$("refreshProcesses").onclick = () => run(async () => {
+  const names = await App().ListProcesses();
+  const dl = $("processList");
+  dl.textContent = "";
+  (names || []).forEach((n) => {
+    const opt = document.createElement("option");
+    opt.value = n;
+    dl.appendChild(opt);
+  });
+  setMessage(names && names.length ? t("listedProcesses", { n: names.length }) : t("processListEmpty"));
+});
+$("addDirect").onclick = () => run(async () => {
+  const p = $("processName").value.trim().toLowerCase();
+  if (!p) { setMessage(t("fillProcessName")); return; }
+  await setProcessRule(p, "direct", "");
+});
+$("addPinned").onclick = () => run(async () => {
+  const p = $("processName").value.trim().toLowerCase();
+  const nodeName = $("exitNodeSelect").value;
+  if (!p || !nodeName) { setMessage(t("fillProcessAndExit")); return; }
+  await setProcessRule(p, "pinned", nodeName);
+});
+
+/* ---------- 网络诊断 / 检查更新 ---------- */
+$("diagConnBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
+  $("diagConnResult").textContent = t("querying");
+  const ip = await refreshExitIp();
+  if (seq !== diagRunSeq) return; // 已返回恢复原样，迟到结果不回写
+  $("diagConnResult").textContent = ip
+    ? t("diagConnOk", { ip: (settings && settings.hideExitIp) ? t("exitIpHidden") : ip })
+    : t("diagConnFail");
+  if (status) renderStatus(status);
+});
+function actionText(action) {
+  const a = String(action || "").toLowerCase();
+  if (a === "direct") return t("ruleDirect");
+  if (a === "proxy") return t("ruleProxy");
+  if (a === "block" || a === "reject") return t("ruleBlock");
+  return String(action || "—");
+}
+$("diagRouteBtn").onclick = () => run(async () => {
+  const target = $("routeTestTarget").value.trim();
+  const process = $("routeTestProcess").value.trim();
+  if (!target) { setMessage(t("routeTestNeedTarget")); $("routeTestTarget").focus(); return; }
+  if (!hasMethod("RouteTest")) { $("diagRouteResult").textContent = t("routeTestUnsupported"); return; }
+  const seq = diagRunSeq;
+  $("diagRouteResult").textContent = t("routeTesting");
+  const res = await App().RouteTest(target, process);
+  if (seq !== diagRunSeq) return;
+  const lines = [];
+  const rTarget = pick(res, "target");
+  const action = pick(res, "action");
+  const outbound = pick(res, "outbound", "outboundTag", "exit", "nodeName");
+  const rule = pick(res, "rule", "matchedRule", "ruleName");
+  const detail = pick(res, "detail", "message", "reason");
+  if (rTarget !== undefined) lines.push(t("lblTarget") + "：" + rTarget);
+  if (action !== undefined) lines.push(t("lblAction") + "：" + actionText(action));
+  if (outbound !== undefined) lines.push(t("lblOutbound") + "：" + outbound);
+  if (rule !== undefined) lines.push(t("lblRule") + "：" + rule);
+  if (detail !== undefined) lines.push(t("lblDetail") + "：" + detail);
+  $("diagRouteResult").textContent = lines.length ? lines.join("\n") : JSON.stringify(res || {});
+});
+$("dnsLeakBtn").onclick = () => run(async () => {
+  if (!hasMethod("DNSLeakTest")) { $("dnsLeakResult").textContent = t("dnsLeakUnsupported"); return; }
+  const seq = diagRunSeq;
+  $("dnsLeakBtn").disabled = true;
+  $("dnsLeakResult").textContent = t("dnsLeakChecking");
+  try {
+    const res = await App().DNSLeakTest();
+    if (seq !== diagRunSeq) return;
+    const lines = [];
+    const verdict = pick(res, "verdict", "result", "message");
+    const resolver = pick(res, "systemResolver", "resolver", "systemDns");
+    const exitIp = pick(res, "exitIp", "exitIP", "ip");
+    if (verdict !== undefined) lines.push(t("lblVerdict") + "：" + verdict);
+    if (resolver !== undefined) lines.push(t("lblSystemResolver") + "：" + resolver);
+    if (exitIp !== undefined) {
+      lines.push(t("lblExitIp") + "：" + ((settings && settings.hideExitIp) ? t("exitIpHidden") : exitIp));
+    }
+    const items = pick(res, "checks", "items", "servers", "results");
+    if (Array.isArray(items)) {
+      items.forEach((it) => {
+        if (!it || typeof it !== "object") { lines.push(String(it)); return; }
+        const parts = [];
+        const server = pick(it, "server", "resolver", "address", "name");
+        const answers = pick(it, "answers", "answer", "ips", "result");
+        const latency = pick(it, "latencyMs", "latency", "ms", "durationMs");
+        const error = pick(it, "error", "err");
+        if (server !== undefined) parts.push(t("lblServer") + " " + server);
+        if (answers !== undefined) {
+          parts.push(t("lblAnswers") + " " + (Array.isArray(answers) ? answers.join(", ") : answers));
+        }
+        if (latency !== undefined) parts.push(t("lblLatency") + " " + latency + " ms");
+        if (error !== undefined) parts.push(t("lblError") + " " + error);
+        if (parts.length) lines.push(parts.join(" · "));
+      });
+    }
+    $("dnsLeakResult").textContent = lines.length ? lines.join("\n") : JSON.stringify(res || {});
+  } finally {
+    $("dnsLeakBtn").disabled = false;
+  }
+});
+function showUpdatePopup(res) {
+  const latest = pick(res, "latestVersion", "latest");
+  const current = pick(res, "currentVersion", "current");
+  const notes = pick(res, "notes", "body");
+  const downloadUrl = pick(res, "downloadUrl", "downloadURL");
+  const releaseUrl = pick(res, "releaseUrl", "releaseURL", "url");
+  const old = document.getElementById("updatePopupOverlay");
+  if (old) old.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "updatePopupOverlay";
+  overlay.className = "updatePopupOverlay";
+  const card = document.createElement("div");
+  card.className = "updatePopupCard";
+  const title = document.createElement("div");
+  title.className = "updatePopupTitle";
+  title.textContent = t("updateTitle") + " v" + String(latest || "");
+  const sub = document.createElement("div");
+  sub.className = "updatePopupSub";
+  sub.textContent = t("updateAvailable", { latest: "v" + String(latest || ""), current: "v" + String(current || "—") });
+  card.appendChild(title); card.appendChild(sub);
+  if (notes) {
+    const body = document.createElement("div");
+    body.className = "updatePopupNotes";
+    body.textContent = String(notes);
+    card.appendChild(body);
+  }
+  const row = document.createElement("div");
+  row.className = "updatePopupBtns";
+  const later = document.createElement("button");
+  later.type = "button"; later.className = "smallBtn"; later.textContent = t("updateLater");
+  later.onclick = () => overlay.remove();
+  const dl = document.createElement("button");
+  dl.type = "button"; dl.className = "smallBtn primaryBtn"; dl.textContent = t("updateDownload");
+  dl.onclick = () => {
+    const url = downloadUrl || releaseUrl;
+    if (url && window.runtime && typeof window.runtime.BrowserOpenURL === "function") {
+      window.runtime.BrowserOpenURL(String(url));
+    } else if (url) { window.open(String(url), "_blank"); }
+    overlay.remove();
+  };
+  row.appendChild(later); row.appendChild(dl);
+  card.appendChild(row);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+}
+function showUpdateResult(res) {
+  const current = pick(res, "currentVersion", "current", "version");
+  const latest = pick(res, "latestVersion", "latest", "newVersion");
+  const hasUpdate = pick(res, "hasUpdate", "updateAvailable", "available");
+  const message = pick(res, "message", "detail");
+  const releaseUrl = pick(res, "releaseUrl", "releaseURL", "url", "htmlUrl");
+  const lines = [];
+  if (hasUpdate === true && latest !== undefined) {
+    lines.push(t("updateAvailable", { latest: latest, current: current !== undefined ? current : "—" }));
+  } else if (hasUpdate === false && current !== undefined) {
+    lines.push(t("updateLatest", { current: current }));
+  }
+  if (current !== undefined) lines.push(t("updateCurrentVer") + "：" + current);
+  if (latest !== undefined) lines.push(t("updateLatestVer") + "：" + latest);
+  if (message !== undefined && lines.indexOf(String(message)) < 0) lines.push(String(message));
+  if (releaseUrl !== undefined) lines.push(t("updateReleasePage") + "：" + releaseUrl);
+  const text = lines.length ? lines.join("\n") : JSON.stringify(res || {});
+  $("checkUpdateResult").textContent = text;
+  setMessage(lines.length ? lines[0] : text);
+}
+$("checkUpdateBtn").onclick = () => run(async () => {
+  if (!hasMethod("CheckUpdate")) { $("checkUpdateResult").textContent = t("updateUnsupported"); return; }
+  $("checkUpdateBtn").disabled = true;
+  $("checkUpdateBtn").textContent = t("checkingUpdate");
+  try {
+    const res = await App().CheckUpdate();
+    showUpdateResult(res);
+    if (res && pick(res, "hasUpdate") === true) showUpdatePopup(res);
+  } finally {
+    $("checkUpdateBtn").disabled = false;
+    $("checkUpdateBtn").textContent = t("checkUpdate");
+  }
+});
+
+/* ---------- 运行日志 ---------- */
+bindSwitch("runningLog", "runningLog");
+function renderLog() {
+  const query = $("logSearch").value.trim().toLowerCase();
+  if (!fullLog) {
+    $("logView").textContent = t("logEmpty");
+    return;
+  }
+  const lines = fullLog.split("\n");
+  const shown = query ? lines.filter((l) => l.toLowerCase().includes(query)) : lines;
+  $("logView").textContent = shown.length ? shown.join("\n") : t("logNoMatch");
+}
+function loadLog() {
+  run(async () => {
+    fullLog = (await App().GetRunningLog()) || "";
+    renderLog();
+    const view = $("logView");
+    view.scrollTop = view.scrollHeight; // 最新日志在底部
+  });
+}
+$("showLog").onclick = () => loadLog();
+$("logSearch").oninput = () => { if (fullLog) renderLog(); };
+$("clearLog").onclick = () => run(async () => {
+  if (hasMethod("ClearRunningLog")) {
+    const res = await App().ClearRunningLog();
+    if (res && typeof res === "object" && "connected" in res) renderStatus(res);
+    fullLog = typeof res === "string" ? res : "";
+    renderLog();
+    setMessage(t("logCleared"));
+  } else {
+    fullLog = "";
+    $("logView").textContent = "";
+    setMessage(t("logClearedLocal"));
+  }
+});
+
+/* ---------- 备份与恢复 ---------- */
+// Native save dialog (WebView2 Blob downloads / hidden file inputs
+// do not reliably open; Liu: 导入备份无法开启).
+
+/* ---------- 自建节点编辑面板（节点页内嵌） ---------- */
+let editingNodeId = "";
+let creatingNode = false;
+let editingCandidates = [];
+let editingGroup = "";
+function captureCandidateChecks() {
+  // 只同步当前渲染出的行，隐藏分组的已选状态保留在 editingCandidates 里
+  const boxes = $("manualEditCandidates").querySelectorAll("input[type='checkbox']");
+  boxes.forEach((b) => {
+    const c = editingCandidates[Number(b.dataset.index)];
+    if (c) c.checked = b.checked;
+  });
+}
+function candidateGroups() {
+  const groups = [];
+  const byName = new Map();
+  editingCandidates.forEach((c) => {
+    const name = c.groupName || t("selfBuilt");
+    if (!byName.has(name)) { byName.set(name, []); groups.push(name); }
+    byName.get(name).push(c);
+  });
+  return { groups: groups, byName: byName };
+}
+function updateManualCount() {
+  const n = editingCandidates.filter((c) => c.checked).length;
+  $("manualEditCount").textContent = t("selectedFrontsCount", { n: n });
+}
+function renderManualCandidates() {
+  const groupWrap = $("manualEditGroups");
+  const wrap = $("manualEditCandidates");
+  groupWrap.textContent = "";
+  wrap.textContent = "";
+  if (!editingCandidates.length) {
+    const d = document.createElement("div");
+    d.className = "candidateEmpty";
+    d.textContent = t("noCandidates");
+    wrap.appendChild(d);
+    updateManualCount();
+    return;
+  }
+  const grouped = candidateGroups();
+  if (!grouped.byName.has(editingGroup)) editingGroup = grouped.groups[0];
+  for (const name of grouped.groups) {
+    const items = grouped.byName.get(name);
+    const capsule = document.createElement("button");
+    capsule.type = "button";
+    capsule.className = "candidateGroupCapsule" + (name === editingGroup ? " active" : "");
+    const dot = document.createElement("span");
+    dot.className = "groupDot" +
+      ((name === editingGroup || items.some((c) => c.checked)) ? " on" : "");
+    const label = document.createElement("span");
+    label.textContent = name + " · " + items.length;
+    capsule.append(dot, label);
+    capsule.onclick = () => {
+      captureCandidateChecks();
+      editingGroup = name;
+      renderManualCandidates();
+    };
+    groupWrap.appendChild(capsule);
+  }
+  const candRank = (ms) => (ms > 0 ? 0 : (ms === 0 ? 1 : 2));
+  const candSorted = [...grouped.byName.get(editingGroup)].sort((a, b) =>
+    ((b.checked ? 1 : 0) - (a.checked ? 1 : 0)) ||
+    (candRank(a.delayMs || 0) - candRank(b.delayMs || 0)) ||
+    ((a.delayMs || 0) - (b.delayMs || 0)));
+  for (const c of candSorted) {
+    const index = editingCandidates.indexOf(c);
+    const row = document.createElement("label");
+    row.className = "candidateRow" + (c.disabled ? " disabled" : "") + (c.checked ? " checked" : "");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.index = String(index);
+    box.checked = !!c.checked;
+    box.disabled = !!c.disabled;
+    const circle = document.createElement("span");
+    circle.className = "circleCheck";
+    circle.textContent = c.checked ? "✓" : "";
+    box.onchange = () => {
+      c.checked = box.checked;
+      row.classList.toggle("checked", box.checked);
+      circle.textContent = box.checked ? "✓" : "";
+      updateManualCount();
+      renderManualGroupDots();
+    };
+    const nameEl = document.createElement("span");
+    nameEl.className = "cName";
+    nameEl.textContent = displayNodeName(c.name, c.country);
+    const delayEl = document.createElement("span");
+    delayEl.className = "cDelay " + delayClass(c.delayMs || 0);
+    delayEl.textContent = delayText(c.delayMs || 0);
+    const subEl = document.createElement("span");
+    subEl.className = "cSub";
+    const proto = protocolText(c.protocol);
+    if (proto) {
+      const protoEl = document.createElement("span");
+      protoEl.className = "cProtocol";
+      protoEl.textContent = proto;
+      subEl.append(protoEl, document.createTextNode(" "));
+    }
+    subEl.appendChild(delayEl);
+    const textEl = document.createElement("span");
+    textEl.className = "cText";
+    textEl.append(nameEl, subEl);
+    row.append(box, circle);
+    const flag = createFlagIcon(c.country);
+    if (flag) row.appendChild(flag);
+    row.appendChild(textEl);
+    wrap.appendChild(row);
+  }
+  updateManualCount();
+}
+function renderManualGroupDots() {
+  // 勾选变化后只刷新分组胶囊的绿点，不重建列表（避免滚动位置丢失）
+  const grouped = candidateGroups();
+  const capsules = $("manualEditGroups").querySelectorAll(".candidateGroupCapsule");
+  capsules.forEach((capsule, i) => {
+    const name = grouped.groups[i];
+    const dot = capsule.querySelector(".groupDot");
+    if (!dot || !name) return;
+    const on = name === editingGroup || grouped.byName.get(name).some((c) => c.checked);
+    dot.classList.toggle("on", on);
+  });
+}
+let editingFields = null;
+function editFieldRow(labelKey, input) {
+  const row = document.createElement("div");
+  row.className = "fieldRow";
+  const label = document.createElement("label");
+  label.textContent = t(labelKey);
+  row.append(label, input);
+  return row;
+}
+function textInput(id, value, secret) {
+  const wrap = document.createElement("span");
+  wrap.className = "secretWrap";
+  const input = document.createElement("input");
+  input.id = id;
+  input.type = secret ? "password" : "text";
+  input.value = value || "";
+  input.autocomplete = "off";
+  wrap.appendChild(input);
+  if (secret) {
+    const eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "smallBtn eyeBtn";
+    eye.textContent = "👁";
+    eye.title = t("showSecret");
+    eye.onclick = () => { input.type = input.type === "password" ? "text" : "password"; };
+    wrap.appendChild(eye);
+  }
+  return wrap;
+}
+function selectInput(id, value, options) {
+  const sel = document.createElement("select");
+  sel.id = id;
+  options.forEach(([v, label]) => {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = label;
+    sel.appendChild(opt);
+  });
+  sel.value = value || "";
+  if (sel.value !== (value || "")) sel.value = options[0][0];
+  return sel;
+}
+function sectionTitle(key) {
+  const h = document.createElement("h3");
+  h.className = "editSectionTitle";
+  h.textContent = t(key);
+  return h;
+}
+// 服务器配置字段按六协议适配：无关字段不显示
+function renderEditFields(f) {
+  editingFields = f;
+  const wrap = $("manualEditFields");
+  wrap.textContent = "";
+  const proto = f.protocol || "";
+  wrap.appendChild(editFieldRow("fConfigName", textInput("efName", f.name)));
+  wrap.appendChild(sectionTitle("secServer"));
+  wrap.appendChild(editFieldRow("fServer", textInput("efServer", f.server)));
+  const port = document.createElement("input");
+  port.id = "efPort"; port.type = "number"; port.min = "1"; port.max = "65535";
+  port.value = f.port || "";
+  wrap.appendChild(editFieldRow("fPort", port));
+  if (proto === "vless") {
+    wrap.appendChild(editFieldRow("fUuid", textInput("efUuid", f.uuid, true)));
+    wrap.appendChild(editFieldRow("fFlow", selectInput("efFlow", f.flow || "",
+      [["", t("secNone")], ["xtls-rprx-vision", "xtls-rprx-vision"]])));
+    wrap.appendChild(editFieldRow("fPacketEncoding", selectInput("efPacketEncoding", f.packetEncoding || "",
+      [["", t("secNone")], ["xudp", "xudp"], ["packet", "packet"], ["packetaddr", "packetaddr"]])));
+  }
+  if (proto === "trojan" || proto === "hysteria2" || proto === "anytls") {
+    wrap.appendChild(editFieldRow("fPassword", textInput("efPassword", f.password, true)));
+  }
+  if (proto === "socks" || proto === "http") {
+    wrap.appendChild(editFieldRow("fUsername", textInput("efUsername", f.username)));
+    wrap.appendChild(editFieldRow("fPassword", textInput("efPassword", f.password, true)));
+  }
+  if (proto === "hysteria2") {
+    wrap.appendChild(editFieldRow("fObfs", textInput("efObfs", f.obfs)));
+    wrap.appendChild(editFieldRow("fObfsPassword", textInput("efObfsPassword", f.obfsPassword, true)));
+    const up = document.createElement("input");
+    up.id = "efUpMbps"; up.type = "number"; up.min = "0"; up.value = f.upMbps || "";
+    wrap.appendChild(editFieldRow("fUpMbps", up));
+    const down = document.createElement("input");
+    down.id = "efDownMbps"; down.type = "number"; down.min = "0"; down.value = f.downMbps || "";
+    wrap.appendChild(editFieldRow("fDownMbps", down));
+  }
+  if (proto === "vless" || proto === "trojan" || proto === "anytls") {
+    wrap.appendChild(sectionTitle("secTransport"));
+    const transport = selectInput("efTransport", f.transport || "tcp",
+      [["tcp", "tcp"], ["ws", "ws"], ["grpc", "grpc"], ["http", "http"], ["h2", "h2"], ["httpupgrade", "httpupgrade"], ["quic", "quic"]]);
+    wrap.appendChild(editFieldRow("fTransport", transport));
+    const hostRow = editFieldRow("fHost", textInput("efHost", f.host));
+    const pathRow = editFieldRow("fPath", textInput("efPath", f.path));
+    const svcRow = editFieldRow("fServiceName", textInput("efServiceName", f.serviceName));
+    wrap.append(hostRow, pathRow, svcRow);
+    const syncTransport = () => {
+      const v = transport.value;
+      hostRow.hidden = !(v === "ws" || v === "http" || v === "httpupgrade");
+      pathRow.hidden = !(v === "ws" || v === "http" || v === "httpupgrade");
+      svcRow.hidden = v !== "grpc";
+    };
+    transport.onchange = syncTransport;
+    syncTransport();
+  }
+  if (proto !== "socks") {
+    wrap.appendChild(sectionTitle("secTls"));
+    let security;
+    if (proto === "vless") {
+      security = selectInput("efSecurity", f.security || "none",
+        [["reality", "reality"], ["tls", "tls"], ["none", t("secNone")]]);
+    } else if (proto === "http") {
+      security = selectInput("efSecurity", f.security || "none",
+        [["tls", "tls"], ["none", t("secNone")]]);
+    } else {
+      security = selectInput("efSecurity", "tls", [["tls", "tls"]]);
+      security.disabled = true;
+    }
+    wrap.appendChild(editFieldRow("fSecurity", security));
+    const sniRow = editFieldRow("fSni", textInput("efSni", f.sni));
+    const alpnRow = editFieldRow("fAlpn", textInput("efAlpn", f.alpn));
+    const fpRow = editFieldRow("fFp", selectInput("efFp", f.fp || "",
+      [["", t("secNone")], ["chrome", "chrome"], ["firefox", "firefox"], ["safari", "safari"],
+       ["edge", "edge"], ["ios", "ios"], ["android", "android"], ["360", "360"], ["qq", "qq"], ["random", "random"], ["randomized", "randomized"]]));
+    const pbkRow = editFieldRow("fPublicKey", textInput("efPublicKey", f.publicKey, true));
+    const sidRow = editFieldRow("fShortId", textInput("efShortId", f.shortId));
+    const insecureWrap = document.createElement("label");
+    insecureWrap.className = "sortToggle";
+    const insecure = document.createElement("input");
+    insecure.id = "efInsecure"; insecure.type = "checkbox"; insecure.checked = !!f.insecure;
+    insecureWrap.append(insecure, document.createTextNode(" " + t("fInsecure")));
+    const insecureRow = editFieldRow("fInsecure", insecureWrap);
+    insecureRow.querySelector("label").hidden = true;
+    wrap.append(sniRow, alpnRow, fpRow, pbkRow, sidRow, insecureRow);
+    const syncTls = () => {
+      const v = security.value;
+      const tlsOn = v === "tls" || v === "reality";
+      sniRow.hidden = !tlsOn;
+      alpnRow.hidden = !tlsOn;
+      fpRow.hidden = !tlsOn;
+      insecureRow.hidden = !tlsOn;
+      pbkRow.hidden = v !== "reality";
+      sidRow.hidden = v !== "reality";
+    };
+    security.onchange = syncTls;
+    syncTls();
+  }
+}
+function collectEditFields() {
+  const val = (id) => { const el = $(id); return el ? el.value.trim() : ""; };
+  const num = (id) => { const el = $(id); return el ? (parseInt(el.value, 10) || 0) : 0; };
+  const base = editingFields || {};
+  return {
+    name: val("efName"), protocol: base.protocol || "",
+    server: val("efServer"), port: num("efPort"),
+    uuid: val("efUuid"), password: ($("efPassword") ? $("efPassword").value : ""),
+    username: val("efUsername"), flow: val("efFlow"), packetEncoding: val("efPacketEncoding"),
+    transport: val("efTransport") || "tcp", host: val("efHost"), path: val("efPath"),
+    serviceName: val("efServiceName"), security: val("efSecurity") || "none",
+    sni: val("efSni"), alpn: val("efAlpn"), fp: val("efFp"),
+    publicKey: val("efPublicKey"), shortId: val("efShortId"),
+    insecure: !!($("efInsecure") && $("efInsecure").checked),
+    obfs: val("efObfs"), obfsPassword: ($("efObfsPassword") ? $("efObfsPassword").value : ""),
+    upMbps: num("efUpMbps"), downMbps: num("efDownMbps"),
+  };
+}
+async function openNodeDetail(n) {
+  if (!hasMethod("GetNodeDetailByID")) { setMessage(t("editUnsupported")); return; }
+  try {
+    const d = await App().GetNodeDetailByID(n.id);
+    const body = $("nodeDetailBody");
+    body.textContent = "";
+    const rows = [
+      ["fConfigName", d.name], ["fServer", d.server], ["fPort", d.port],
+      ["fUuid", d.account], ["fFlow", d.flow], ["fPacketEncoding", d.packetEncoding],
+      ["fTransport", d.transport], ["fHost", d.host], ["fPath", d.path],
+      ["fServiceName", d.serviceName], ["fSecurity", d.security], ["fSni", d.sni],
+      ["fAlpn", d.alpn], ["fFp", d.fp], ["fPublicKey", d.publicKey], ["fShortId", d.shortId],
+      ["fObfs", d.obfs],
+    ];
+    rows.forEach(([key, value]) => {
+      if (value === undefined || value === null || value === "" || value === 0) return;
+      const row = document.createElement("div");
+      row.className = "infoRow";
+      const k = document.createElement("span");
+      k.textContent = t(key);
+      const v = document.createElement("span");
+      v.className = "muted";
+      v.textContent = String(value);
+      row.append(k, v);
+      body.appendChild(row);
+    });
+    const panel = $("nodeDetailPanel");
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) {
+    setMessage(t("opFailed", { err: errText(e) }));
+  }
+}
+$("nodeDetailClose").onclick = () => { $("nodeDetailPanel").hidden = true; };
+
+function openCreateNode() {
+  creatingNode = true;
+  editingNodeId = "";
+  editingCandidates = [];
+  editingGroup = "";
+  const protoRow = document.createElement("div");
+  protoRow.className = "fieldRow";
+  const label = document.createElement("label");
+  label.textContent = "协议";
+  const sel = document.createElement("select");
+  sel.id = "createProtocol";
+  ["vless", "trojan", "hysteria2", "anytls", "socks", "http"].forEach((p) => {
+    const o = document.createElement("option");
+    o.value = p; o.textContent = p.toUpperCase();
+    sel.appendChild(o);
+  });
+  sel.onchange = () => {
+    const keep = collectEditFields();
+    keep.protocol = sel.value;
+    renderEditFields(keep);
+    $("manualEditFields").prepend(protoRow);
+  };
+  protoRow.append(label, sel);
+  renderEditFields({ protocol: "vless", name: "", server: "", port: 443, security: "tls", transport: "tcp" });
+  $("manualEditFields").prepend(protoRow);
+  $("manualEditError").textContent = "";
+  renderManualCandidates();
+  const panel = $("manualEditPanel");
+  panel.hidden = false;
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function openManualEdit(n) {
+  creatingNode = false;
+  if (!hasMethod("GetManualNodeEdit")) { setMessage(t("editUnsupported")); return; }
+  try {
+    const data = await App().GetManualNodeEdit(n.id);
+    editingNodeId = (data && data.id) || n.id;
+    renderEditFields((data && data.fields) || { name: n.name || "", protocol: n.protocol || "" });
+    editingCandidates = ((data && data.candidates) || []).map((c) => ({
+      name: c.name || "",
+      groupName: c.groupName || "",
+      delayMs: c.delayMs || 0,
+      disabled: !!c.disabled,
+      checked: !!c.checked,
+      country: c.country || "",
+      protocol: c.protocol || "",
+    }));
+    const checkedCandidate = editingCandidates.find((c) => c.checked);
+    editingGroup = checkedCandidate ? (checkedCandidate.groupName || t("selfBuilt")) : "";
+    $("manualEditError").textContent = "";
+    renderManualCandidates();
+    const panel = $("manualEditPanel");
+    panel.hidden = false;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const nameInput = $("efName");
+    if (nameInput) nameInput.focus();
+  } catch (e) {
+    setMessage(t("opFailed", { err: errText(e) }));
+  }
+}
+$("manualEditSave").onclick = async () => {
+  const fields = collectEditFields();
+  const name = fields.name;
+  if (!name) {
+    $("manualEditError").textContent = t("fillNodeName");
+    setMessage(t("fillNodeName"));
+    const nameInput = $("efName");
+    if (nameInput) nameInput.focus();
+    return;
+  }
+  if (creatingNode && !hasMethod("CreateManualNode")) {
+    $("manualEditError").textContent = "当前版本不支持手动添加节点";
+    return;
+  }
+  if (!creatingNode && !hasMethod("EditManualNodeFull") && !hasMethod("EditManualNode")) {
+    $("manualEditError").textContent = t("editUnsupported");
+    setMessage(t("editUnsupported"));
+    return;
+  }
+  captureCandidateChecks();
+  const frontNames = editingCandidates.filter((c) => c.checked).map((c) => c.name);
+  const saveBtn = $("manualEditSave");
+  saveBtn.disabled = true;
+  saveBtn.textContent = t("saving");
+  try {
+    let st;
+    if (creatingNode) {
+      const sum = await App().CreateManualNode(fields, frontNames);
+      if (sum && sum.errors && sum.errors.length) {
+        $("manualEditError").textContent = sum.errors.join("；");
+        setMessage(sum.errors.join("；"));
+        return;
+      }
+      st = { message: (sum && sum.message) || "已添加节点" };
+      creatingNode = false;
+    } else {
+      st = hasMethod("EditManualNodeFull")
+        ? await App().EditManualNodeFull(editingNodeId, fields, frontNames)
+        : await App().EditManualNode(editingNodeId, name, frontNames);
+    }
+    if (st && st.message && /不能为空|无效|缺少|必须|不能|不支持|已被占用|不存在|只有自建/.test(st.message)) {
+      $("manualEditError").textContent = st.message;
+      setMessage(st.message);
+      return;
+    }
+    $("manualEditPanel").hidden = true;
+    $("manualEditError").textContent = "";
+    editingNodeId = "";
+    await refresh();
+    setMessage((st && st.message) || t("editSaved"));
+  } catch (e) {
+    const msg = t("opFailed", { err: errText(e) });
+    $("manualEditError").textContent = msg;
+    setMessage(msg);
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = t("save");
+  }
+};
+
+/* ---------- ＋添加菜单 / 手动 SOCKS / 剪贴板导入 ---------- */
+function closeSocksDialog(clearAll) {
+  $("socksOverlay").hidden = true;
+  $("socksPassword").value = "";
+  $("socksError").textContent = "";
+  if (clearAll) {
+    $("socksName").value = "";
+    $("socksServer").value = "";
+    $("socksPort").value = "";
+    $("socksUsername").value = "";
+  }
+}
+function openSocksDialog() {
+  $("socksError").textContent = "";
+  $("socksOverlay").hidden = false;
+  $("socksName").focus();
+}
+$("socksCancelBtn").onclick = () => closeSocksDialog(false);
+$("socksOverlay").addEventListener("click", (ev) => {
+  if (ev.target === $("socksOverlay")) closeSocksDialog(false);
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if (!$("importPreviewOverlay").hidden) closeImportPreview(true);
+  else if (!$("socksOverlay").hidden) closeSocksDialog(false);
+  else closeMenus();
+});
+$("socksSaveBtn").onclick = async () => {
+  const name = $("socksName").value.trim();
+  const server = $("socksServer").value.trim();
+  const portText = $("socksPort").value.trim();
+  const fail = (msg, focusId) => {
+    $("socksError").textContent = msg;
+    setMessage(msg);
+    if (focusId) $(focusId).focus();
+  };
+  if (!name || !server || !portText) {
+    fail(t("socksFillRequired"), !name ? "socksName" : (!server ? "socksServer" : "socksPort"));
+    return;
+  }
+  const port = Number(portText);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    fail(t("socksPortInvalid"), "socksPort");
+    return;
+  }
+  if (!hasMethod("AddSocksNode")) { fail(t("socksUnsupported")); return; }
+  const saveBtn = $("socksSaveBtn");
+  saveBtn.disabled = true;
+  saveBtn.textContent = t("saving");
+  try {
+    const res = await App().AddSocksNode(
+      name, server, port, $("socksUsername").value.trim(), $("socksPassword").value);
+    const added = res && typeof res.added === "number" ? res.added : null;
+    if (added !== null && added <= 0) {
+      const parts = [];
+      if (res.message) parts.push(res.message);
+      if (res.errors && res.errors.length) parts.push(t("errorsPrefix", { errors: res.errors.join("；") }));
+      fail(parts.join(" ") || t("socksAddFailed"));
+      return;
+    }
+    closeSocksDialog(true);
+    await refresh();
+    if (res) showResult(res);
+    else setMessage(t("socksAdded"));
+  } catch (e) {
+    fail(t("opFailed", { err: errText(e) }));
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = t("save");
+  }
+};
+/* 订阅选项弹窗（安卓对齐）：导入保存前确认与分组选项共用，
+   自动更新 / DNS 预解析+服务器三选一 / DNS 覆写，状态同源 */
+let importPreviewToken = "";
+let importPreviewDone = null;
+let groupOptionsId = "";
+function setOptionsDialog(autoUpdate, dnsPreResolve, server, dnsOverride) {
+  $("optAutoUpdate").checked = !!autoUpdate;
+  $("importPreviewDns").checked = dnsPreResolve !== false;
+  $("optDnsOverride").checked = !!dnsOverride;
+  document.querySelectorAll('input[name="optDnsServer"]').forEach((r) => {
+    r.checked = r.value === (server || "cloudflare");
+  });
+}
+function readOptionsDialog() {
+  const radio = document.querySelector('input[name="optDnsServer"]:checked');
+  return {
+    autoUpdate: $("optAutoUpdate").checked,
+    dnsPreResolve: $("importPreviewDns").checked,
+    server: radio ? radio.value : "cloudflare",
+    dnsOverride: $("optDnsOverride").checked,
+  };
+}
+function fillImportTargetGroups(preview) {
+  const sel = $("importTargetGroup");
+  sel.textContent = "";
+  for (const g of groups) {
+    const opt = document.createElement("option");
+    opt.value = g.id;
+    opt.textContent = g.name;
+    sel.appendChild(opt);
+  }
+  const opt = document.createElement("option");
+  opt.value = "__new__";
+  opt.textContent = t("newGroup");
+  sel.appendChild(opt);
+  // 默认落组：订阅已存在选原分组，新订阅默认新建同名分组（保持原行为），
+  // 文本节点链接默认自建节点。用户改选已有分组则节点进所选分组。
+  if (preview && preview.kind === "subscription") {
+    sel.value = preview.existingGroupId && groups.some((g) => g.id === preview.existingGroupId)
+      ? preview.existingGroupId : "__new__";
+    $("importNewGroupName").value = preview.name || "";
+  } else {
+    sel.value = groups.some((g) => g.id === "manual") ? "manual" : (groups[0] ? groups[0].id : "__new__");
+    $("importNewGroupName").value = "";
+  }
+  $("importNewGroupName").hidden = sel.value !== "__new__";
+}
+$("importTargetGroup").onchange = () => {
+  $("importNewGroupName").hidden = $("importTargetGroup").value !== "__new__";
+  if (!$("importNewGroupName").hidden) $("importNewGroupName").focus();
+};
+function openImportPreview(preview, onSaved) {
+  groupOptionsId = "";
+  importPreviewToken = preview.token || "";
+  importPreviewDone = onSaved || null;
+  $("importPreviewTitle").textContent = t("confirmSaveImport");
+  $("optAutoUpdateRow").hidden = preview.kind === "text";
+  $("importTargetRow").hidden = false;
+  fillImportTargetGroups(preview);
+  $("importPreviewInfo").textContent = t(
+    preview.existing ? "importPreviewExisting" : "importPreviewInfo",
+    { name: preview.name || "", n: preview.nodeCount || 0 });
+  setOptionsDialog(preview.autoUpdate, preview.dnsPreResolve,
+    preview.dnsPreResolveServer, preview.dnsOverride);
+  $("importPreviewError").textContent =
+    (preview.errors && preview.errors.length) ? preview.errors.join("；") : "";
+  $("importPreviewOverlay").hidden = false;
+  $("importPreviewSaveBtn").focus();
+}
+function openGroupOptions(g) {
+  importPreviewToken = "";
+  importPreviewDone = null;
+  groupOptionsId = g.id;
+  $("importPreviewTitle").textContent = t("subOptions");
+  $("optAutoUpdateRow").hidden = false;
+  $("importTargetRow").hidden = true;
+  $("importPreviewInfo").textContent = g.name || "";
+  setOptionsDialog(g.autoUpdate, g.dnsPreResolve, g.dnsPreResolveServer, g.dnsOverride);
+  $("importPreviewError").textContent = "";
+  $("importPreviewOverlay").hidden = false;
+  $("importPreviewSaveBtn").focus();
+}
+function closeImportPreview(cancelBackend) {
+  const token = importPreviewToken;
+  importPreviewToken = "";
+  importPreviewDone = null;
+  groupOptionsId = "";
+  $("importPreviewOverlay").hidden = true;
+  if (cancelBackend && token && hasMethod("CancelImportPreview")) {
+    App().CancelImportPreview(token);
+  }
+}
+$("importPreviewCancelBtn").onclick = () => closeImportPreview(true);
+$("importPreviewBackBtn").onclick = () => { closeImportPreview(true); goBackPage(); };
+$("addSubBackBtn").onclick = () => { $("addSubOverlay").hidden = true; goBackPage(); };
+$("importBackBtn").onclick = () => { $("importOverlay").hidden = true; goBackPage(); };
+$("nodeDetailBack").onclick = () => { $("nodeDetailPanel").hidden = true; goBackPage(); };
+$("socksBackBtn").onclick = () => { $("socksOverlay").hidden = true; goBackPage(); };
+$("importPreviewOverlay").addEventListener("click", (ev) => {
+  if (ev.target === $("importPreviewOverlay")) closeImportPreview(true);
+});
+$("importPreviewSaveBtn").onclick = () => run(async () => {
+  const opts = readOptionsDialog();
+  if (groupOptionsId) {
+    if (!hasMethod("SetGroupOptions")) { setMessage(t("importPreviewUnsupported")); return; }
+    const id = groupOptionsId;
+    closeImportPreview(false);
+    renderStatus(await App().SetGroupOptions(
+      id, opts.autoUpdate, opts.dnsPreResolve, opts.server, opts.dnsOverride));
+    await refresh();
+    return;
+  }
+  if (!importPreviewToken || !hasMethod("ConfirmImportPreview")) {
+    setMessage(t("importPreviewUnsupported"));
+    return;
+  }
+  const token = importPreviewToken;
+  const done = importPreviewDone;
+  closeImportPreview(false);
+  const targetSel = $("importTargetGroup").value;
+  const newName = targetSel === "__new__" ? $("importNewGroupName").value.trim() : "";
+  const res = await App().ConfirmImportPreview(
+    token, opts.autoUpdate, opts.dnsPreResolve, opts.server, opts.dnsOverride,
+    targetSel === "__new__" ? "" : targetSel, newName);
+  if (done) done();
+  await refresh();
+  if (res) showResult(res);
+});
+async function importFromClipboard() {
+  if (!hasMethod("PreviewClipboardImport")) { setMessage(t("clipboardUnsupported")); return; }
+  setMessage(t("clipboardImporting"));
+  const preview = await App().PreviewClipboardImport();
+  if (!preview || !preview.token) {
+    const errors = (preview && preview.errors) || [];
+    if (errors.length) showResult({ added: 0, skipped: 0, errors, message: "" });
+    else setMessage(t("clipboardNoResult"));
+    return;
+  }
+  openImportPreview(preview, null);
+}
+function handleAddAction(action) {
+  if (action === "sub") {
+    $("addSubOverlay").hidden = false;
+    $("subUrl").focus();
+  } else if (action === "import") {
+    $("importOverlay").hidden = false;
+    $("importText").focus();
+  } else if (action === "create") {
+    gotoPage("nodes");
+    openCreateNode();
+  } else if (action === "clipboard") {
+    run(importFromClipboard);
+  }
+}
+[["nodesAddBtn", "nodesAddMenu"]].forEach(([btnId, menuId]) => {
+  $(btnId).onclick = (ev) => {
+    ev.stopPropagation();
+    const menu = $(menuId);
+    const willShow = menu.hidden;
+    closeMenus();
+    menu.hidden = !willShow;
+    $(btnId).setAttribute("aria-expanded", willShow ? "true" : "false");
+  };
+});
+document.querySelectorAll("[data-add-action]").forEach((item) => {
+  item.onclick = () => {
+    const action = item.dataset.addAction;
+    closeMenus();
+    handleAddAction(action);
+  };
+});
+
+/* ---------- 管理规则集：更新时间 / 单个更新 / 更新全部 ---------- */
+const ruleSetsByKey = new Map();
+let ruleSetsLoaded = false;
+let ruleSetBusy = false;
+function canonicalRuleSetKey(info) {
+  const table = {
+    "geosite-cn": "geosite-cn", "geoip-cn": "geoip-cn",
+    "geosite-geolocation-!cn": "geolocation-!cn", "geolocation-!cn": "geolocation-!cn",
+    "geosite-category-ads-all": "ads", "category-ads-all": "ads", "ads-all": "ads", "ads": "ads",
+    "geosite-private": "private", "private": "private",
+  };
+  const raw = [info && info.key, info && info.tag];
+  for (const r of raw) {
+    if (typeof r === "string" && table[r.trim().toLowerCase()]) return table[r.trim().toLowerCase()];
+  }
+  return (info && (info.key || info.tag)) || "";
+}
+function ruleSetUpdatedText(info) {
+  if (!ruleSetsLoaded) return "—";
+  const v = info ? info.updatedAt : 0;
+  if (!v) return t("ruleSetNeverUpdated");
+  let ms = 0;
+  if (typeof v === "number") ms = v < 1e11 ? v * 1000 : v;
+  else ms = Date.parse(v);
+  if (!ms || isNaN(ms)) return t("ruleSetNeverUpdated");
+  return t("ruleSetUpdatedAt", { time: fmtUpdatedAt(ms) });
+}
+function renderRuleSetTimes() {
+  document.querySelectorAll(".rsUpdateBtn").forEach((btn) => {
+    const row = btn.closest(".switchRow");
+    const el = row ? row.querySelector(".rsUpdated") : null;
+    if (el) el.textContent = ruleSetUpdatedText(ruleSetsByKey.get(btn.dataset.rsKey));
+  });
+}
+async function loadRuleSets(reportError) {
+  if (!hasMethod("ListRuleSets")) { ruleSetsLoaded = false; renderRuleSetTimes(); return; }
+  try {
+    const list = (await App().ListRuleSets()) || [];
+    ruleSetsByKey.clear();
+    list.forEach((info) => {
+      const key = canonicalRuleSetKey(info);
+      if (key) ruleSetsByKey.set(key, info);
+    });
+    ruleSetsLoaded = true;
+  } catch (e) {
+    if (reportError) setMessage(t("opFailed", { err: errText(e) }));
+  }
+  renderRuleSetTimes();
+}
+function setRuleSetBusy(busy, activeBtn) {
+  ruleSetBusy = busy;
+  document.querySelectorAll(".rsUpdateBtn").forEach((b) => {
+    b.disabled = busy;
+    b.textContent = busy && b === activeBtn ? t("ruleSetUpdating") : t("menuUpdate");
+  });
+  const allBtn = $("updateAllRuleSetsBtn");
+  allBtn.disabled = busy;
+  allBtn.textContent = busy && allBtn === activeBtn ? t("ruleSetUpdating") : t("ruleSetUpdateAll");
+}
+async function updateRuleSets(method, invoke, btn, doneKey) {
+  if (ruleSetBusy) return;
+  if (!hasMethod(method)) { setMessage(t("ruleSetUpdateUnsupported")); return; }
+  setRuleSetBusy(true, btn);
+  try {
+    const st = await invoke();
+    await loadRuleSets(true);
+    setMessage((st && st.message) || t(doneKey));
+  } catch (e) {
+    setMessage(t("opFailed", { err: errText(e) }));
+  } finally {
+    setRuleSetBusy(false, null);
+  }
+}
+document.querySelectorAll(".rsUpdateBtn").forEach((btn) => {
+  btn.onclick = () => {
+    const info = ruleSetsByKey.get(btn.dataset.rsKey);
+    const backendKey = (info && info.key) || btn.dataset.rsKey;
+    updateRuleSets("UpdateRuleSet", () => App().UpdateRuleSet(backendKey), btn, "ruleSetUpdated");
+  };
+});
+$("updateAllRuleSetsBtn").onclick = (ev) =>
+  updateRuleSets("UpdateAllRuleSets", () => App().UpdateAllRuleSets(), ev.currentTarget, "ruleSetsUpdatedAll");
+
+/* ---------- 刷新 / 轮询 ---------- */
+async function loadAppInfo() {
+  if (!hasMethod("GetAppInfo")) return;
+  const info = await App().GetAppInfo();
+  if (!info) return;
+  const set = (id, v) => { const el = $(id); if (el && v) el.textContent = v; };
+  set("aboutProduct", pick(info, "productName", "ProductName"));
+  const v = pick(info, "version", "Version");
+  set("aboutVersion", v ? "v" + v : "");
+  set("aboutCompany", pick(info, "companyName", "CompanyName"));
+  set("aboutLicense", pick(info, "license", "License"));
+  set("aboutKernel", pick(info, "kernelVersion", "KernelVersion"));
+}
+async function refresh() {
+  // Parallel first paint (Liu: 启动慢): the old serial chain —
+  // app info, nodes, groups, settings, installed-software scan,
+  // rule sets, status — blocked the UI on every bridge round-trip
+  // in turn. Core data renders as soon as it lands; app info,
+  // rule-set times and the one-time domestic scan finish behind it.
+  loadAppInfo().catch(() => null);
+  const [nodeList, groupList, rawSettings, st] = await Promise.all([
+    App().ListNodes().catch(() => []),
+    hasMethod("ListGroups") ? App().ListGroups().catch(() => []) : Promise.resolve([]),
+    App().GetSettings(),
+    App().GetStatus().catch(() => status || {}),
+  ]);
+  nodes = nodeList || [];
+  groups = groupList || [];
+  settings = normalizeSettings(rawSettings);
+  syncSettingsUI();
+  renderStatus(st);
+  renderNodes();
+  renderProcessRules();
+  loadRuleSets(false).catch(() => null);
+  if ((settings.autoDirectVersion || 0) < 2 && hasMethod("AutoSelectDomesticProcesses")) {
+    App().AutoSelectDomesticProcesses()
+      .then(async () => {
+        settings = normalizeSettings(await App().GetSettings());
+        syncSettingsUI();
+        renderProcessRules();
+      })
+      .catch(() => null);
+  }
+  if (typeof renderRemaining === "function") renderRemaining().catch(() => null);
+}
+
+/* ---------- 对齐轮：诊断/日志导出/备份文件/定位当前 ---------- */
+function downloadText(filename, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$("dnsQueryBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
+  $("dnsQueryResult").textContent = "查询中…";
+  const text = hasMethod("DNSQueryDiag")
+    ? await App().DNSQueryDiag($("dnsQueryHost").value.trim()) : "当前版本不支持";
+  if (seq !== diagRunSeq) return;
+  $("dnsQueryResult").textContent = text;
+});
+function showCollapsible(resultId, toggleId) {
+  const el = $(resultId), btn = $(toggleId);
+  el.hidden = false;
+  if (btn) { btn.hidden = false; btn.textContent = "折叠"; btn.setAttribute("aria-expanded", "true"); }
+}
+function wireCollapseToggle(resultId, toggleId) {
+  const btn = $(toggleId);
+  if (!btn) return;
+  btn.onclick = () => {
+    const el = $(resultId);
+    el.hidden = !el.hidden;
+    btn.textContent = el.hidden ? "展开" : "折叠";
+    btn.setAttribute("aria-expanded", String(!el.hidden));
+  };
+}
+wireCollapseToggle("trafficRankResult", "trafficRankToggleBtn");
+wireCollapseToggle("exportConfigResult", "exportConfigToggleBtn");
+$("exportConfigBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
+  const el = $("exportConfigResult");
+  showCollapsible("exportConfigResult", "exportConfigToggleBtn");
+  const text = hasMethod("ExportRunningConfig") ? await App().ExportRunningConfig() : "当前版本不支持";
+  if (seq !== diagRunSeq) return;
+  el.textContent = text;
+});
+$("exportLog").onclick = () => run(async () => {
+  const text = hasMethod("GetRunningLog") ? await App().GetRunningLog() : "";
+  if (hasMethod("SaveTextToFile")) setMessage(await App().SaveTextToFile("mubox-running.log", text || ""));
+  else downloadText("mubox-running.log", text || "");
+});
+$("exportBackupFile").onclick = () => run(async () => {
+  setMessage(hasMethod("ExportBackupToFile") ? await App().ExportBackupToFile() : "当前版本不支持文件导出");
+});
+$("importBackupFileBtn").onclick = () => run(async () => {
+  if (!window.confirm("从文件导入备份将覆盖当前节点与订阅，继续？")) return;
+  if (!hasMethod("ImportBackupFromFile")) { setMessage("当前版本不支持文件导入"); return; }
+  showResult(await App().ImportBackupFromFile());
+  await refresh();
+});
+$("importNodesFileBtn").onclick = () => run(async () => {
+  if (!hasMethod("ImportNodesFromFile")) { setMessage("当前版本不支持文件导入"); return; }
+  showResult(await App().ImportNodesFromFile());
+  await refresh();
+});
+$("locateCurrentBtn").onclick = () => {
+  const selNode = nodes.find((n) => n.selected);
+  if (selNode) { selectedNodeGroup = selNode.groupName || selNode.source || t("selfBuilt"); $("nodeSearch").value = ""; renderNodes(); }
+  const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
+  if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
+  else setMessage("未找到当前节点（可能被搜索过滤）");
+};
+
+try {
+  const savedLang = window.localStorage.getItem("mubox-language");
+  if (savedLang === "en-US" || savedLang === "zh-CN") applyLanguage(savedLang);
+} catch (e) { /* 本地存储不可用时默认中文，settings 到达后恢复 */ }
+run(refresh);
+let polling = false;
+function pollStatus() {
+  // Hidden to tray: do not wake the renderer/bridge every 2s; nobody
+  // sees the status and the wakeups block Chromium memory trimming.
+  // visibilitychange below refreshes immediately on restore, so the
+  // first frame back is never stale.
+  if (polling || connecting || document.hidden || trayHidden) return;
+  polling = true;
+  App().GetStatus()
+    .then(renderStatus)
+    .catch(() => { /* 轮询失败静默，下轮再试 */ })
+    .finally(() => { polling = false; });
+}
+setInterval(pollStatus, 2000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { pollStatus(); updateConnDuration(); }
+});
+// A second launch surfaces this window directly (single-instance),
+// bypassing the backend show path: focus means visible again.
+window.addEventListener("focus", () => {
+  if (trayHidden) { trayHidden = false; pollStatus(); updateConnDuration(); }
+});
+// Started minimized/autostart-hidden: learn it before first poll.
+if (hasMethod("WindowHidden")) {
+  App().WindowHidden().then((h) => { trayHidden = !!h; }).catch(() => {});
+}
+
+/* 固定标准大小：不再监听 resize 保存尺寸；位置由后端 window.json 恢复 */
+
+/* ---------- remaining projects ---------- */
+async function toggleGroupCollapse(id) {
+  if (!settings) return;
+  const list = new Set(settings.collapsedGroups || []);
+  if (list.has(id)) list.delete(id); else list.add(id);
+  settings.collapsedGroups = Array.from(list);
+  if (hasMethod("SetCollapsedGroups")) await App().SetCollapsedGroups(settings.collapsedGroups);
+  else await saveSettings();
+  renderNodes();
+}
+function fmtBytes(n) {
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+  return n + " B";
+}
+async function renderRemaining() {
+  const crsWrap = $("customRuleSetList");
+  if (crsWrap && hasMethod("ListCustomRuleSets")) {
+    const list = await App().ListCustomRuleSets();
+    crsWrap.textContent = "";
+    (list || []).forEach((r) => {
+      const row = document.createElement("div"); row.className = "switchRow";
+      const label = document.createElement("span"); label.className = "rowText";
+      label.textContent = r.name + " · " + r.action + (r.enabled ? "" : " · 已禁用") +
+        (r.updatedAt ? " · 更新 " + fmtUpdatedAt(r.updatedAt) : " · 未下载");
+      const upd = document.createElement("button"); upd.type = "button"; upd.className = "smallBtn"; upd.textContent = "更新";
+      upd.onclick = () => run(async () => { renderStatus(await App().UpdateCustomRuleSet(r.name)); await refresh(); renderRemaining(); });
+      const tog = document.createElement("button"); tog.type = "button"; tog.className = "smallBtn";
+      tog.textContent = r.enabled ? "禁用" : "启用";
+      tog.onclick = () => run(async () => { renderStatus(await App().SaveCustomRuleSet(r.name, r.url, r.action, !r.enabled)); await refresh(); renderRemaining(); });
+      const del = document.createElement("button"); del.type = "button"; del.className = "smallBtn"; del.textContent = "删除";
+      del.onclick = () => run(async () => { renderStatus(await App().DeleteCustomRuleSet(r.name)); await refresh(); renderRemaining(); });
+      row.append(label, upd, tog, del); crsWrap.appendChild(row);
+    });
+  }
+  const comboWrap = $("comboList");
+  if (comboWrap && settings) {
+    comboWrap.textContent = "";
+    (settings.combos || []).forEach((c) => {
+      const row = document.createElement("div"); row.className = "switchRow";
+      const label = document.createElement("span"); label.className = "rowText";
+      label.textContent = c.name + "：" + (c.fronts && c.fronts.length ? c.fronts.join("/") + " → " : "") +
+        c.exitNode + " · " + (c.mode === "global" ? "全局" : "智能") +
+        (settings.activeCombo === c.name ? " · 当前" : "");
+      const apply = document.createElement("button"); apply.type = "button"; apply.className = "smallBtn"; apply.textContent = "应用";
+      apply.onclick = () => run(async () => { renderStatus(await App().ApplyCombo(c.name)); await refresh(); renderRemaining(); });
+      const del = document.createElement("button"); del.type = "button"; del.className = "smallBtn"; del.textContent = "删除";
+      del.onclick = () => run(async () => { renderStatus(await App().DeleteCombo(c.name)); await refresh(); renderRemaining(); });
+      row.append(label, apply, del); comboWrap.appendChild(row);
+    });
+    const exitSel = $("comboExit");
+    if (exitSel) {
+      const prev = exitSel.value; exitSel.textContent = "";
+      nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
+        const o = document.createElement("option"); o.value = n.name; o.textContent = n.name; exitSel.appendChild(o);
+      });
+      if (prev) exitSel.value = prev;
+    }
+    if ($("failoverEnabled")) $("failoverEnabled").checked = !!settings.failoverEnabled;
+    if ($("failoverCandidates")) $("failoverCandidates").value = (settings.failoverCandidates || []).join(",");
+    if ($("healthInterval")) $("healthInterval").value = settings.healthIntervalSec || 60;
+  }
+}
+if ($("crsAdd")) $("crsAdd").onclick = () => run(async () => {
+  renderStatus(await App().SaveCustomRuleSet($("crsName").value.trim(), $("crsUrl").value.trim(), $("crsAction").value, true));
+  await refresh(); renderRemaining();
+});
+if ($("comboSave")) $("comboSave").onclick = () => run(async () => {
+  const fronts = $("comboFronts").value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  renderStatus(await App().SaveCombo($("comboName").value.trim(), $("comboExit").value, fronts, $("comboMode").value));
+  await refresh(); renderRemaining();
+});
+if ($("failoverSave")) $("failoverSave").onclick = () => run(async () => {
+  if (!settings) return;
+  settings.failoverEnabled = $("failoverEnabled").checked;
+  settings.failoverCandidates = $("failoverCandidates").value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  settings.healthIntervalSec = parseInt($("healthInterval").value, 10) || 60;
+  await saveSettings(); setMessage("健康监测已保存");
+});
+if ($("trafficRankBtn")) $("trafficRankBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
+  showCollapsible("trafficRankResult", "trafficRankToggleBtn");
+  if (!hasMethod("TrafficRanking")) { $("trafficRankResult").textContent = "不支持"; return; }
+  const list = await App().TrafficRanking();
+  if (seq !== diagRunSeq) return;
+  $("trafficRankResult").textContent = (list && list.length)
+    ? list.map((r, i) => (i + 1) + ". " + r.key + "  ↓" + fmtBytes(r.download) + " ↑" + fmtBytes(r.upload)).join("\n")
+    : "今日暂无流量明细（连接后产生流量再看）";
+});
+if ($("downloadUpdateBtn")) $("downloadUpdateBtn").onclick = () => run(async () => {
+  if (!hasMethod("DownloadAndInstallUpdate")) { $("checkUpdateResult").textContent = "不支持"; return; }
+  $("downloadUpdateBtn").disabled = true;
+  $("checkUpdateResult").textContent = "正在下载更新…";
+  try {
+    const res = await App().DownloadAndInstallUpdate();
+    $("checkUpdateResult").textContent = (res && res.message) || "";
+  } finally { $("downloadUpdateBtn").disabled = false; }
 });
