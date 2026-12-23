@@ -1954,15 +1954,10 @@ $("clearLog").onclick = () => run(async () => {
 });
 
 /* ---------- 备份与恢复 ---------- */
+// Native save dialog (WebView2 Blob downloads / hidden file inputs
+// do not reliably open; Liu: 导入备份无法开启).
 $("exportBackup").onclick = () => run(async () => {
-  const text = await App().ExportBackup();
-  const blob = new Blob([text], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "mubox-backup.json";
-  a.click();
-  URL.revokeObjectURL(a.href);
-  setMessage(t("backupExported"));
+  setMessage(hasMethod("ExportBackupToFile") ? await App().ExportBackupToFile() : "当前版本不支持文件导出");
 });
 $("importBackupBtn").onclick = () => run(async () => {
   const text = $("backupText").value.trim();
@@ -2783,28 +2778,21 @@ $("exportConfigBtn").onclick = () => run(async () => {
 });
 $("exportLog").onclick = () => run(async () => {
   const text = hasMethod("GetRunningLog") ? await App().GetRunningLog() : "";
-  downloadText("mubox-running.log", text || "");
+  if (hasMethod("SaveTextToFile")) setMessage(await App().SaveTextToFile("mubox-running.log", text || ""));
+  else downloadText("mubox-running.log", text || "");
 });
 $("exportBackupFile").onclick = () => run(async () => {
-  const text = await App().ExportBackup();
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  downloadText("mubox_backup_" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()) + ".json", text || "");
+  setMessage(hasMethod("ExportBackupToFile") ? await App().ExportBackupToFile() : "当前版本不支持文件导出");
 });
-$("importBackupFileBtn").onclick = () => $("importBackupFile").click();
-$("importBackupFile").onchange = () => run(async () => {
-  const f = $("importBackupFile").files[0];
-  if (!f) return;
-  const text = await f.text();
-  if (!window.confirm("从文件「" + f.name + "」导入备份将覆盖当前节点与订阅，继续？")) return;
-  showResult(await App().ImportBackup(text));
+$("importBackupFileBtn").onclick = () => run(async () => {
+  if (!window.confirm("从文件导入备份将覆盖当前节点与订阅，继续？")) return;
+  if (!hasMethod("ImportBackupFromFile")) { setMessage("当前版本不支持文件导入，请粘贴备份内容导入"); return; }
+  showResult(await App().ImportBackupFromFile());
   await refresh();
 });
-$("importNodesFileBtn").onclick = () => $("importNodesFile").click();
-$("importNodesFile").onchange = () => run(async () => {
-  const f = $("importNodesFile").files[0];
-  if (!f) return;
-  showResult(await App().ImportText(await f.text()));
+$("importNodesFileBtn").onclick = () => run(async () => {
+  if (!hasMethod("ImportNodesFromFile")) { setMessage("当前版本不支持文件导入"); return; }
+  showResult(await App().ImportNodesFromFile());
   await refresh();
 });
 $("locateCurrentBtn").onclick = () => {

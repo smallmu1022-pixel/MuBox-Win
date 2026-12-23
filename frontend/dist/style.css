@@ -1731,3 +1731,36 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .socksDialog { width: min(380px, 94vw); }
 .menu { max-width: 220px; }
 .addMenu { min-width: 164px; }
+
+/* 主界面重新调整布局（Liu 2026-12-23 截图：内容挤在上半部、
+   下半部大片空白）。860x600 固定窗不变：仪表盘改纵向 flex
+   撑满内容区高度，猫区 flex:1 居中吸收剩余空间，流量卡与
+   底部三卡贴底；连接/未连接（时长行显隐）都一屏不滚动、
+   不留大片空白。顺序不变：状态/模式→配置/节点→猫→链式行
+   →流量卡→底部三卡。 */
+#page-dashboard.active {
+  display: flex; flex-direction: column;
+  min-height: calc(100vh - 86px);
+}
+#page-dashboard .homeHead { justify-content: center; }
+#page-dashboard .capsuleRow { justify-content: center; margin-top: 10px; }
+#page-dashboard .statusCapsule { padding: 6px 18px; font-size: 13px; }
+#page-dashboard .modeCapsule button { padding: 6px 18px; font-size: 13px; }
+#page-dashboard .infoCapsule { padding: 7px 16px; font-size: 13px; }
+#page-dashboard .catWrap {
+  flex: 1 1 auto; display: flex; align-items: center;
+  justify-content: center; padding: 6px 0 2px; min-height: 0;
+}
+#page-dashboard .catBtn { width: 148px; height: 148px; }
+#page-dashboard .chainSlot {
+  min-height: 18px; margin: 0 0 8px;
+  display: flex; align-items: center; justify-content: center;
+}
+#page-dashboard .trafficCard { padding: 8px 16px; margin-bottom: 0; }
+#page-dashboard .trafficCardRow { padding: 6px 2px; font-size: 13px; }
+#page-dashboard .homeBottomBar { margin-top: 12px; gap: 10px; }
+#page-dashboard .bottomCell { padding: 12px 6px 10px; gap: 3px; }
+#page-dashboard .bottomRoundIcon { width: 36px; height: 36px; font-size: 15px; }
+#page-dashboard .bottomCellTitle { font-size: 13.5px; }
+#bottomTraffic { margin-top: 10px; }
+#page-dashboard .homeFoot { margin-top: 6px; min-height: 0; }
