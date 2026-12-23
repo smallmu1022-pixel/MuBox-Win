@@ -143,6 +143,7 @@
     <section class="page" id="page-nodes">
       <div class="pageTitleRow">
         <h1 class="pageTitle" data-i18n="navNodes">节点列表</h1>
+        <button id="nodeLayoutBtn" class="layoutIconBtn" type="button" aria-label="节点布局" title="单排/双排/四排"></button>
         <div class="addMenuWrap">
           <button id="nodesAddBtn" class="addBtn" type="button" aria-label="添加" data-i18n-aria="addAria" aria-haspopup="menu" aria-expanded="false">＋</button>
           <div id="nodesAddMenu" class="menu addMenu" role="menu" hidden>
@@ -164,10 +165,6 @@
             <option value="default" data-i18n="sortDefault">默认顺序</option>
           </select>
         </label>
-        <span class="layoutToggle">
-          <span data-i18n="layoutLabel">布局</span>
-          <span class="layoutSeg" role="group" aria-label="节点布局" data-i18n-aria="layoutLabel"><button type="button" class="layoutBtn" data-layout="1" data-i18n="layout1">单排</button><button type="button" class="layoutBtn" data-layout="2" data-i18n="layout2">双排</button><button type="button" class="layoutBtn" data-layout="4" data-i18n="layout4">四排</button></span>
-        </span>
         <button id="fastestBtn" type="button" data-i18n="fastest">选最快</button>
         <button id="clearDelaysBtn" type="button" data-i18n="clearDelays">清空延迟</button>
         <button id="locateCurrentBtn" type="button">定位当前节点</button>

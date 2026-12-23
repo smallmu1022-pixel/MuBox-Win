@@ -1080,10 +1080,5 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 #page-nodes.nodeLayout2 .nodeList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #page-nodes.nodeLayout4 .nodeList { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .nodeRow { min-width: 0; }
-.layoutToggle { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
-/* 组合分段控件（Liu）：单排|双排|四排 一个连体胶囊 */
-.layoutSeg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--surface); }
-.layoutSeg .layoutBtn { padding: 6px 14px; border: 0; border-radius: 0; background: transparent; }
-.layoutSeg .layoutBtn + .layoutBtn { border-left: 1px solid var(--border); }
-.layoutSeg .layoutBtn:hover { background: var(--accent-soft); }
-.layoutSeg .layoutBtn.active { background: var(--accent); color: #fff; font-weight: 700; }
+.layoutIconBtn { width:40px;height:40px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;padding:0;margin-left:auto; }
+.layoutIconBtn + .addMenuWrap { margin-left:10px; }

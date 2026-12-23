@@ -1114,25 +1114,29 @@ $("nodeSortMode").onchange = () => run(async () => {
   if (settings) { settings.nodeSortMode = $("nodeSortMode").value; await saveSettings(); }
   renderNodes();
 });
-// 节点布局按钮（Liu）：单排/双排/四排切换，选择存 settings 记住。
+// 节点布局图标按钮（Android 样子）：右上角圆钮点击循环单排→双排→四排，图标随之变，记住。
+function layoutIcon(cols){
+  const cell=(x,y,w,h)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="2"/>';
+  let r='';
+  if(cols===1){for(let i=0;i<3;i++)r+=cell(3,4+i*7,18,4);}
+  else if(cols===2){for(let i=0;i<3;i++){r+=cell(3,4+i*7,8,4);r+=cell(13,4+i*7,8,4);}}
+  else{for(let i=0;i<2;i++)for(let j=0;j<4;j++)r+=cell(2+j*5.5,5+i*9,4,7);}
+  return '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">'+r+'</svg>';
+}
 function applyNodeLayout() {
   const cols = settings && [1, 2, 4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
   const page = $("page-nodes");
   page.classList.remove("nodeLayout1", "nodeLayout2", "nodeLayout4");
   page.classList.add("nodeLayout" + cols);
-  document.querySelectorAll(".layoutBtn").forEach((b) => {
-    const active = Number(b.dataset.layout) === cols;
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-pressed", active ? "true" : "false");
-  });
+  const btn = $("nodeLayoutBtn");
+  if (btn) { btn.innerHTML = layoutIcon(cols); btn.title = (cols===1?"单排":cols===2?"双排":"四排") + " · 点击切换布局"; }
 }
-document.querySelectorAll(".layoutBtn").forEach((b) => {
-  b.onclick = () => run(async () => {
-    if (!settings) return;
-    settings.nodeLayout = Number(b.dataset.layout);
-    applyNodeLayout();
-    await saveSettings();
-  });
+$("nodeLayoutBtn").onclick = () => run(async () => {
+  if (!settings) return;
+  const cur = [1,2,4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
+  settings.nodeLayout = cur===1 ? 2 : cur===2 ? 4 : 1;
+  applyNodeLayout();
+  await saveSettings();
 });
 $("nodeSearch").oninput = () => renderNodes();
 $("clearDelaysBtn").onclick = () => run(async () => {
