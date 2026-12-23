@@ -32,7 +32,7 @@ const Copyright = "Copyright (c) 2026 MuBox. Licensed under GPL-3.0."
 // License is the SPDX licence identifier.
 const License = "GPL-3.0"
 
-// KernelVersion is the embedded slim sing-box kernel version.
+// KernelVersion is the embedded full sing-box kernel version.
 const KernelVersion = "sing-box 1.15.0-beta.4"
 
 // Version is the MuBox-Win version. It is a var (not const) so CI

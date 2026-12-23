@@ -524,6 +524,7 @@ function gotoPage(page, isBack) {
     b.classList.toggle("active", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
+  if (page === "log") loadLog(); // 进日志页自动读取，不用再点查看（Liu: 日志读取不了）
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
     const mep = $("manualEditPanel");
@@ -1919,10 +1920,15 @@ function renderLog() {
   const shown = query ? lines.filter((l) => l.toLowerCase().includes(query)) : lines;
   $("logView").textContent = shown.length ? shown.join("\n") : t("logNoMatch");
 }
-$("showLog").onclick = () => run(async () => {
-  fullLog = (await App().GetRunningLog()) || "";
-  renderLog();
-});
+function loadLog() {
+  run(async () => {
+    fullLog = (await App().GetRunningLog()) || "";
+    renderLog();
+    const view = $("logView");
+    view.scrollTop = view.scrollHeight; // 最新日志在底部
+  });
+}
+$("showLog").onclick = () => loadLog();
 $("logSearch").oninput = () => { if (fullLog) renderLog(); };
 $("clearLog").onclick = () => run(async () => {
   if (hasMethod("ClearRunningLog")) {

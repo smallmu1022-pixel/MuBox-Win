@@ -28,7 +28,7 @@ AnyTLS/SOCKS/HTTP；Win 版不做 XHTTP，XHTTP 链接明确报错拒绝）。
   `internal/frontcache` 前置 IP 缓存/DNS 竞速/唤醒预热；
   `internal/tray` Windows 托盘；`internal/processlist` 进程列表；
   `internal/core` 内核启停（`mubox_core` 标签外明确报错不假连接）
-- `slim/` — 六协议 slim patch（与安卓版同一份；Win 版无 XHTTP overlay）
+- `slim/kernel-slim.patch` — 全量 sing-box 内核 + VLESS encryption 客户端补丁（文件名保留兼容 CI；Win 版无 XHTTP overlay）
 - `frontend/dist/` — 静态前端（玻璃拟态，无构建步骤）
 - `.github/workflows/windows-build.yml` — Windows 构建
 

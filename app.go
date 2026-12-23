@@ -412,15 +412,25 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		frontNames = append(frontNames, f.Name)
 	}
 	hitExit := a.fronts.Cached(exit.Server)
-	// Parallel pre-resolution (Liu: connect was slow). Only DNS-
-	// override nodes block connect (their IP goes into the config),
-	// and those resolve concurrently; plain pre-resolve just warms
-	// the cache in the background and never delays connecting.
+	// Parallel pre-resolution, pinned into the config. A domain
+	// node server otherwise resolves at dial time through the
+	// kernel bootstrap DoH — inside TUN that dial is captured by
+	// the TUN it is trying to bring up (own-process rule / WFP),
+	// so every domain airport node timed out while the same node
+	// worked via system proxy (Liu 2026-12-23). Resolving here,
+	// before the core starts, via the group's chosen DoH server
+	// (IP-literal endpoint, cache-raced, <=2.5s, concurrent) and
+	// writing the IP into the outbound (SNI preserved by
+	// configgen) removes that circular dependency. Applies when
+	// DNS pre-resolve (default on) or DNS override is enabled for
+	// the node's group; both off keeps the domain + bootstrap
+	// path exactly as configured. Resolution failure keeps the
+	// domain fallback, never blocks the connect outright.
 	type resolveJob struct {
 		n        *node.Node
 		serverIP string
 	}
-	var overrideJobs []resolveJob
+	var jobs []resolveJob
 	seen := map[string]bool{}
 	collect := func(n *node.Node) {
 		if seen[n.Name] {
@@ -431,11 +441,8 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		if g, ok := a.groupByIDLocked(n.GroupID); ok {
 			preResolve, serverIPAddr, override = g.PreResolveEnabled(), g.PreResolveServerIP(), g.DNSOverrideEnabled()
 		}
-		switch {
-		case override:
-			overrideJobs = append(overrideJobs, resolveJob{n, serverIPAddr})
-		case preResolve:
-			go func(server, host string) { _, _, _ = a.fronts.ResolveVia(server, host) }(serverIPAddr, n.Server)
+		if preResolve || override {
+			jobs = append(jobs, resolveJob{n, serverIPAddr})
 		}
 	}
 	for _, f := range fronts {
@@ -445,10 +452,10 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	for _, e := range exits {
 		collect(e.Node)
 	}
-	if len(overrideJobs) > 0 {
+	if len(jobs) > 0 {
 		var wg sync.WaitGroup
 		var mu sync.Mutex
-		for _, job := range overrideJobs {
+		for _, job := range jobs {
 			wg.Add(1)
 			go func(job resolveJob) {
 				defer wg.Done()
@@ -465,7 +472,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if g, ok := a.groupByIDLocked(exit.GroupID); ok {
 		exitOverride = g.DNSOverrideEnabled()
 	}
-	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v dns_preresolve cache_hit=%v dns_override=%v", exit.Name, frontNames, hitExit, exitOverride))
+	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d", exit.Name, frontNames, hitExit, exitOverride, len(serverIP), len(jobs)))
 	logLevel := "warn"
 	logOutputPath := ""
 	if a.settings.RunningLog {
@@ -473,6 +480,10 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		if p, perr := configFilePath("core.log"); perr == nil {
 			logOutputPath = p
 			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+			// Info-level kernel log is append-only; cap it before
+			// the core starts so it cannot grow to hundreds of MB
+			// and make the log page unreadable.
+			capLogFile(p, 8<<20, 1<<20)
 		}
 	}
 	mixedListen := "127.0.0.1"
@@ -861,41 +872,85 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	}
 }
 
-// GetRunningLog returns the running log when enabled (default off).
+// GetRunningLog returns the tail of the running log plus the
+// kernel log. Reading is never gated on the RunningLog switch:
+// the switch controls recording, and gating the read made an
+// existing log unreadable the moment the switch was off (Liu:
+// 日志读取不了). Files are tail-read by seek, never loaded whole:
+// core.log at info level grows unbounded between clears, and
+// reading it entire before truncating to 96 KB hung the log page
+// exactly when the log was needed most.
 func (a *App) GetRunningLog() string {
 	a.mu.Lock()
 	enabled := a.settings.RunningLog
 	a.mu.Unlock()
+	var b strings.Builder
+	hasContent := false
 	if !enabled {
-		return "运行日志未开启（设置里开启后，连接/断开/错误会记录到本地）"
+		b.WriteString("（运行日志记录未开启，以下为此前已记录的内容；开启开关后重新连接会继续记录）\n")
 	}
-	path, err := configFilePath("running.log")
+	if path, err := configFilePath("running.log"); err == nil {
+		if tail := readLogTail(path, 64<<10); tail != "" {
+			hasContent = true
+			b.WriteString(tail)
+		}
+	}
+	// Kernel logs (core.log) carry the actual dial/handshake
+	// errors; without them a dead chain showed only "connected"
+	// in the app log.
+	if corePath, cerr := configFilePath("core.log"); cerr == nil {
+		if tail := readLogTail(corePath, 64<<10); tail != "" {
+			hasContent = true
+			b.WriteString("\n--- 内核日志 core.log ---\n")
+			b.WriteString(tail)
+		}
+	}
+	if !hasContent {
+		return b.String() + "暂无日志（开启运行日志开关后重新连接，再点查看）"
+	}
+	return b.String()
+}
+
+// readLogTail returns at most maxBytes from the end of path,
+// dropping a partial first line. Missing/unreadable file = "".
+func readLogTail(path string, maxBytes int64) string {
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		data = nil
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return ""
 	}
-	// Kernel logs (core.log) carry the actual dial/handshake
-	// errors; without them a dead SOCKS chain showed only
-	// "connected" in the app log.
-	if corePath, cerr := configFilePath("core.log"); cerr == nil {
-		if coreData, rerr := os.ReadFile(corePath); rerr == nil && len(coreData) > 0 {
-			if len(coreData) > 48<<10 {
-				coreData = coreData[len(coreData)-(48<<10):]
-			}
-			data = append(data, []byte("\n--- 内核日志 core.log ---\n")...)
-			data = append(data, coreData...)
+	start := info.Size() - maxBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil {
+		return ""
+	}
+	if start > 0 {
+		if i := strings.IndexByte(string(data), '\n'); i >= 0 {
+			data = data[i+1:]
 		}
 	}
-	if len(data) == 0 {
-		return "暂无日志"
-	}
-	if len(data) > 96<<10 {
-		data = data[len(data)-(96<<10):]
-	}
 	return string(data)
+}
+
+// capLogFile keeps a log file from growing without bound: over
+// maxBytes it is rewritten to its last keepBytes. Best-effort.
+func capLogFile(path string, maxBytes, keepBytes int64) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() <= maxBytes {
+		return
+	}
+	tail := readLogTail(path, keepBytes)
+	_ = os.WriteFile(path, []byte(tail), 0o600)
 }
 
 func (a *App) logLocked(line string) {
@@ -907,6 +962,7 @@ func (a *App) logLocked(line string) {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	capLogFile(path, 2<<20, 512<<10)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return

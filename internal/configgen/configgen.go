@@ -16,6 +16,7 @@ package configgen
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -333,16 +334,23 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			// (tun0) collides with other sing-box clients'
 			// adapters/routes on the same PC, and a stale tun0
 			// from a crashed session can leave auto_route
-			// pointing at a dead adapter — TUN then shows
-			// connected while no webpage opens, even though
-			// the same node works via system proxy (Liu
-			// 2026-12-23). endpoint_independent_nat keeps UDP
-			// (QUIC/DNS) mappings stable across destinations.
+			// pointing at a dead adapter. endpoint_independent_nat
+			// keeps UDP (QUIC/DNS) mappings stable across
+			// destinations.
+			// strict_route stays OFF on Windows: its WFP filters
+			// block egress outside the TUN interface, including
+			// the core's own bootstrap/node dials when the
+			// exemption does not match — TUN then shows connected
+			// while no webpage opens, even though the same node
+			// works via system proxy (Liu 2026-12-23, #87 still
+			// dead). auto_route still captures the default route
+			// and the hijack-dns rules below still own DNS, so
+			// leak protection does not depend on strict_route.
 			"interface_name":           "MuBox",
 			"address":                  []string{"172.19.0.1/30", "fd00::1/126"},
 			"mtu":                      1400,
 			"auto_route":               true,
-			"strict_route":             true,
+			"strict_route":             false,
 			"endpoint_independent_nat": true,
 		}}, inbounds...)
 	}
@@ -378,8 +386,11 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// dead SOCKS exit fake-passes as healthy (Liu log: chain
 	// connected, SOCKS delay 503/504, nothing flagged it).
 	rules = append(rules, map[string]any{
-		"inbound":      []string{"tun-in"},
-		"process_name": []string{"mubox.exe"}, "outbound": "direct",
+		"inbound": []string{"tun-in"},
+		// The exe on disk is MuBox.exe; list both cases so the
+		// self-direct rule matches whether the kernel's process
+		// lookup preserves case or not.
+		"process_name": []string{"MuBox.exe", "mubox.exe"}, "outbound": "direct",
 	})
 	rules = append(rules, map[string]any{"port": 853, "action": "reject"})
 	if opts.BlockQUIC {
@@ -486,21 +497,40 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"type": "https", "tag": "remote-dns", "server": remoteHost, "path": remotePath,
 		"detour": "proxy", "connect_timeout": dnsTimeout(opts.DNSTimeoutSec),
 	}
+	if !isIPLiteral(remoteHost) {
+		// A domain remote-DoH host (e.g. mozilla.cloudflare-dns.com,
+		// Liu's setting) must resolve through the IP-literal
+		// bootstrap server, never through itself / the hijacked
+		// system resolver inside TUN.
+		remoteServer["domain_resolver"] = "dns-bootstrap"
+	}
 	if effectiveRemote != nil {
 		// App health check switched remote DNS to the backup: the
 		// remote-dns tag/final stay, only its address changes.
 		remoteServer = effectiveRemote
 	}
+	// The bootstrap server must be dialable without any DNS: if
+	// the configured local DoH host is a domain, bootstrap falls
+	// back to the Ali IP literal and direct-dns resolves its
+	// domain through bootstrap.
+	bootstrapHost, bootstrapPath := localHost, localPath
+	if !isIPLiteral(localHost) {
+		bootstrapHost, bootstrapPath = "223.5.5.5", "/dns-query"
+	}
+	directServer := map[string]any{
+		"type": "https", "tag": "direct-dns", "server": localHost, "path": localPath,
+	}
+	if !isIPLiteral(localHost) {
+		directServer["domain_resolver"] = "dns-bootstrap"
+	}
 	dnsServers := []map[string]any{
-		{"type": "https", "tag": "dns-bootstrap", "server": localHost, "path": localPath},
+		{"type": "https", "tag": "dns-bootstrap", "server": bootstrapHost, "path": bootstrapPath},
 		remoteServer,
 	}
 	if backupServer != nil {
 		dnsServers = append(dnsServers, backupServer)
 	}
-	dnsServers = append(dnsServers, map[string]any{
-		"type": "https", "tag": "direct-dns", "server": localHost, "path": localPath,
-	})
+	dnsServers = append(dnsServers, directServer)
 	dns := map[string]any{
 		"servers": dnsServers,
 		"final":   "remote-dns", "strategy": strategy,
@@ -773,6 +803,9 @@ func dohServer(tag, rawURL, detour, connectTimeout string) (map[string]any, erro
 	if detour != "" {
 		srv["detour"] = detour
 	}
+	if !isIPLiteral(u.Hostname()) {
+		srv["domain_resolver"] = "dns-bootstrap"
+	}
 	if p := u.Port(); p != "" {
 		port, err := strconv.Atoi(p)
 		if err != nil || port < 1 || port > 65535 {
@@ -810,4 +843,10 @@ func dnsTimeout(sec int) string {
 		return fmt.Sprintf("%ds", sec)
 	}
 	return "10s"
+}
+
+// isIPLiteral reports whether host is an IP literal (no DNS
+// resolution needed before dialing it).
+func isIPLiteral(host string) bool {
+	return net.ParseIP(strings.Trim(host, "[]")) != nil
 }

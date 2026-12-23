@@ -13,9 +13,9 @@ import (
 	singjson "github.com/sagernet/sing/common/json"
 )
 
-// New returns the real engine backed by the embedded sing-box kernel
-// (pinned v1.15.0-beta.4 + MuBox slim patch, wired in CI; no XHTTP
-// overlay on Windows).
+// New returns the real engine backed by the embedded full sing-box
+// kernel (pinned v1.15.0-beta.4, all protocols registered, plus the
+// VLESS encryption client patch; no XHTTP overlay on Windows).
 func New() Engine { return &singBoxEngine{} }
 
 type singBoxEngine struct {

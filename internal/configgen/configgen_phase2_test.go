@@ -87,8 +87,8 @@ func TestSmartProcessAndRuleSetsGlobalExcludes(t *testing.T) {
 			t.Fatalf("global config must not contain %s", banned)
 		}
 	}
-	if !strings.Contains(s, `"mubox.exe"`) {
-		t.Fatal("global config missing mubox.exe self-direct rule")
+	if !strings.Contains(s, `"mubox.exe"`) || !strings.Contains(s, `"MuBox.exe"`) {
+		t.Fatal("global config missing MuBox.exe/mubox.exe self-direct rule (exe on disk is MuBox.exe)")
 	}
 }
 
@@ -239,5 +239,30 @@ func TestEncryptionInGeneratedConfig(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"encryption"`) {
 		t.Fatalf("encryption missing from delay config: %s", raw)
+	}
+}
+
+// A domain remote-DoH host must resolve via the IP-literal
+// bootstrap server, and a domain local-DoH host must not make
+// the bootstrap server itself unresolvable (Liu: TUN DNS
+// exchange timeout for mozilla.cloudflare-dns.com).
+func TestDomainDoHHostsResolveViaBootstrap(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#exit")
+	raw, err := Generate(exit, Options{
+		TUNEnabled: true,
+		RemoteDNS:  "https://mozilla.cloudflare-dns.com/dns-query",
+		LocalDNS:   "https://dns.alidns.com/dns-query",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"server": "mozilla.cloudflare-dns.com"`) ||
+		!strings.Contains(s, `"domain_resolver": "dns-bootstrap"`) {
+		t.Fatalf("domain remote DoH must carry domain_resolver dns-bootstrap: %s", s)
+	}
+	if !strings.Contains(s, `"tag": "dns-bootstrap"`) ||
+		!strings.Contains(s, `"server": "223.5.5.5"`) {
+		t.Fatalf("bootstrap must fall back to an IP literal when local DoH is a domain: %s", s)
 	}
 }

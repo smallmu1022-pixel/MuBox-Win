@@ -31,7 +31,7 @@ func TestGenerateGlobalTUN(t *testing.T) {
 		t.Fatalf("want tun+mixed inbounds, got %v", inbounds)
 	}
 	tun := inbounds[0].(map[string]any)
-	if tun["type"] != "tun" || tun["auto_route"] != true || tun["strict_route"] != true {
+	if tun["type"] != "tun" || tun["auto_route"] != true || tun["strict_route"] != false {
 		t.Fatalf("tun inbound wrong: %v", tun)
 	}
 	if tun["interface_name"] != "MuBox" || tun["endpoint_independent_nat"] != true {
