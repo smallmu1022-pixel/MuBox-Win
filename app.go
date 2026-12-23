@@ -12,10 +12,12 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"mubox-win/internal/appinfo"
 	"mubox-win/internal/backup"
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
@@ -93,8 +95,9 @@ type App struct {
 	stopPoll         chan struct{}
 	quitting         bool
 	windowHidden     bool           // hidden to tray: frontend polling must stop
-	exitOnce         sync.Once      // real-exit watchdog, armed once
+	exitArmed        atomic.Bool    // real-exit watchdog armed (CAS, never consumed silently)
 	quitOnce         sync.Once      // real-exit body runs once, however many paths ask
+	logMu            sync.Mutex     // serializes running.log appends, independent of mu
 	pendingImp       *pendingImport // fetched import awaiting save confirmation
 	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
 	saveMu           sync.Mutex     // orders async nodes.json writes
@@ -115,6 +118,10 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.loadState()
+	// Proof of which build actually ran (a stale resident process
+	// from before an upgrade install otherwise looks exactly like
+	// "the fix does not work") and whether the Job Object bound.
+	a.appendLogLine(fmt.Sprintf("start version=%s pid=%d job_bound=%v", appinfo.Version, os.Getpid(), winreg.JobBound()))
 	a.restoreWindowState(ctx)
 	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
@@ -195,11 +202,11 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	}
 	a.mu.Unlock()
 	if action == lifecycle.Quit {
-		// quitApp owns the exit (bounded disconnect, tray icon
+		// requestQuit owns the exit (bounded disconnect, tray icon
 		// removal, WebView2 group kill, os.Exit). Prevent the
 		// Wails close so shutdown cannot race it or hang the
 		// main thread in a second Disconnect.
-		go a.quitApp()
+		a.requestQuit()
 		return true
 	}
 	runtime.WindowHide(ctx)
@@ -230,34 +237,32 @@ func (a *App) HideToTray() {
 		return
 	}
 	if action == lifecycle.Quit {
-		a.quitApp()
+		a.requestQuit()
 		return
 	}
 	runtime.WindowHide(a.ctx)
 	a.setWindowHidden(true)
 }
 
-// quitApp is the one real-exit path (tray 退出, window X while
-// disconnected, or X with close-to-tray off). It must kill the
-// whole background process group unconditionally (Liu 2026-12-23,
-// fourth report: 退出杀后台进程怎么又不行了). Three holes made
-// the old version fail:
-//
-//   - It took a.mu before arming the watchdog: a Connect / node
-//     switch holding a.mu (config build + DNS pre-resolution +
-//     core start) blocked exit before the watchdog even existed.
-//   - Disconnect ran unbounded on the caller's thread (the tray
-//     message loop), so a hung core Close stalled everything.
-//   - It ended in runtime.Quit / bare os.Exit, which can orphan
-//     the six WebView2 child processes in Task Manager.
-//
-// Now: watchdog armed first, before any lock; disconnect bounded
-// to 1.5s in its own goroutine; tray icon removed; the WebView2
-// group killed explicitly; then os.Exit. TUN/system proxy restore
-// happens inside the bounded Disconnect (engine stop + proxy
-// clear are normally well under the bound).
-func (a *App) quitApp() {
+// requestQuit is the one real-exit entry (tray 退出, window X while
+// disconnected, or X with close-to-tray off). It returns
+// immediately: the watchdog is armed synchronously, then the exit
+// body runs in its own goroutine so the tray message loop / Wails
+// binding thread that asked for quit is never the thread that has
+// to finish it. Liu confirmed tray quit still left background
+// processes after the #112 exit-time killtree fix (2026-12-23), so
+// this round does not rely on exit-time enumeration alone: the
+// WebView2 group is born inside a KILL_ON_JOB_CLOSE Job Object
+// (main.go), the sweep below is only the fallback, and every step
+// leaves an unconditional log line that does not need a.mu — the
+// old proof line sat behind TryLock and could silently not write.
+func (a *App) requestQuit() {
 	a.armExitWatchdog()
+	a.appendLogLine(fmt.Sprintf("quit: requested pid=%d version=%s job_bound=%v", os.Getpid(), appinfo.Version, winreg.JobBound()))
+	go a.quitBody()
+}
+
+func (a *App) quitBody() {
 	a.quitOnce.Do(func() {
 		if a.mu.TryLock() {
 			a.quitting = true
@@ -274,25 +279,32 @@ func (a *App) quitApp() {
 		}
 		tray.RemoveIcon()
 		killed := winreg.KillWebViewChildren()
-		if a.mu.TryLock() {
-			// Always recorded, even with the running-log switch
-			// off: this line is the proof exit really ran and
-			// how much of the process group it took with it.
-			a.writeLogLocked(fmt.Sprintf("quit: exit process group webview_killed=%d", killed))
-			a.mu.Unlock()
-		}
-		os.Exit(0)
+		a.appendLogLine(fmt.Sprintf("quit: exit process group webview_killed=%d", killed))
+		winreg.TerminateSelf()
 	})
 }
 
+// armExitWatchdog guarantees process death within 3s of a quit
+// request even if Disconnect, the tray loop or the Wails shutdown
+// hangs. CAS-armed instead of sync.Once: a Once consumed by an
+// earlier path can never fire again, while the atomic flag makes
+// the armed state explicit and testable.
+// tryArmExitWatchdog claims the watchdog slot exactly once;
+// split out so the claim logic is testable without spawning the
+// goroutine that terminates the process.
+func (a *App) tryArmExitWatchdog() bool {
+	return a.exitArmed.CompareAndSwap(false, true)
+}
+
 func (a *App) armExitWatchdog() {
-	a.exitOnce.Do(func() {
-		go func() {
-			time.Sleep(3 * time.Second)
-			winreg.KillWebViewChildren()
-			os.Exit(0)
-		}()
-	})
+	if !a.tryArmExitWatchdog() {
+		return
+	}
+	go func() {
+		time.Sleep(3 * time.Second)
+		winreg.KillWebViewChildren()
+		winreg.TerminateSelf()
+	}()
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -1187,7 +1199,17 @@ func (a *App) logLocked(line string) {
 	a.writeLogLocked(line)
 }
 
+// appendLogLine writes one running.log line without needing a.mu,
+// for exit/startup proof lines that must land even while another
+// goroutine holds mu (connect, node switch) or the log switch is
+// off.
+func (a *App) appendLogLine(line string) {
+	a.writeLogLocked(line)
+}
+
 func (a *App) writeLogLocked(line string) {
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
 	path, err := configFilePath("running.log")
 	if err != nil {
 		return
@@ -1362,7 +1384,7 @@ func (a *App) runTray() {
 					a.Reconnect() // tray node switch truly changes exit
 				}
 			case id == trayQuit:
-				a.quitApp()
+				a.requestQuit()
 			}
 		},
 		OnDoubleClick: func() {

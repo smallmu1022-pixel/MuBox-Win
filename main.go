@@ -56,6 +56,13 @@ func main() {
 	// so any parentless WebView2 is a leftover: kill it now.
 	// WebView2 belonging to still-running apps is never touched.
 	winreg.KillOrphanedWebView()
+	// Bind this process to a KILL_ON_JOB_CLOSE Job Object BEFORE
+	// Wails spawns the WebView2 group, so the group is born inside
+	// the job and the kernel kills it whenever MuBox dies — tray
+	// quit, crash, or the installer's taskkill. Exit-time
+	// descendant enumeration alone still left background processes
+	// on Liu's device (2026-12-23, tray quit confirmed).
+	winreg.BindKillOnCloseJob()
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title: "MuBox",

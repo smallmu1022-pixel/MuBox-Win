@@ -37,3 +37,27 @@ func TestOrphanedWebView(t *testing.T) {
 		t.Fatalf("got %v, want [301]", got)
 	}
 }
+
+func TestKillOrderLeavesFirst(t *testing.T) {
+	got := KillOrder([]uint32{101, 102, 103})
+	want := []uint32{103, 102, 101}
+	if len(got) != len(want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v want %v (browser process must die last)", got, want)
+		}
+	}
+	if len(KillOrder(nil)) != 0 {
+		t.Fatal("empty input must stay empty")
+	}
+}
+
+func TestJobLimitKillOnJobCloseValue(t *testing.T) {
+	// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE per Win32 headers; a wrong
+	// flag value would silently bind a job that kills nothing.
+	if JobLimitKillOnJobClose != 0x00002000 {
+		t.Fatalf("got %#x want 0x2000", JobLimitKillOnJobClose)
+	}
+}

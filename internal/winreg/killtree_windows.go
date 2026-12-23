@@ -62,7 +62,7 @@ func terminatePID(pid uint32) bool {
 
 func killPIDs(pids []uint32) int {
 	killed := 0
-	for _, pid := range pids {
+	for _, pid := range KillOrder(pids) {
 		if terminatePID(pid) {
 			killed++
 		}
@@ -77,7 +77,23 @@ func killPIDs(pids []uint32) int {
 // exit kills them explicitly instead of hoping they notice the
 // parent died (Liu 2026-12-23: 退出杀后台进程怎么又不行了).
 func KillWebViewChildren() int {
-	return killPIDs(WebViewDescendants(snapshotProcesses(), uint32(os.Getpid())))
+	// Two descendant passes plus an orphan sweep: killing the
+	// browser process breaks the parent chain to any child the
+	// first snapshot missed (spawned late, or reparented), so a
+	// single snapshot-and-kill can leave renderer/GPU processes
+	// behind. The orphan sweep then selects exactly those
+	// parentless WebView2 leftovers. This is the fallback path;
+	// the Job Object bound at startup is the primary guarantee.
+	killed := 0
+	for pass := 0; pass < 2; pass++ {
+		n := killPIDs(WebViewDescendants(snapshotProcesses(), uint32(os.Getpid())))
+		killed += n
+		if n == 0 {
+			break
+		}
+	}
+	killed += KillOrphanedWebView()
+	return killed
 }
 
 // KillOrphanedWebView terminates WebView2 processes whose parent is

@@ -10,6 +10,23 @@ type ProcInfo struct {
 	Exe    string
 }
 
+// JobLimitKillOnJobClose is JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE:
+// when the last handle to the job closes (including the host
+// process dying by any route), the kernel terminates every process
+// in the job. Kept platform-neutral so the value is testable.
+const JobLimitKillOnJobClose uint32 = 0x00002000
+
+// KillOrder reverses a breadth-first descendant list so leaf
+// processes (renderer/GPU/utility) die before the WebView2 browser
+// process that could respawn them.
+func KillOrder(pids []uint32) []uint32 {
+	out := make([]uint32, len(pids))
+	for i, pid := range pids {
+		out[len(pids)-1-i] = pid
+	}
+	return out
+}
+
 func isWebView(exe string) bool {
 	return strings.EqualFold(exe, "msedgewebview2.exe")
 }
