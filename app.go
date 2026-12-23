@@ -580,17 +580,16 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		LogOutputPath:     logOutputPath,
 		// 接通轮 settings, passed through verbatim (A 路 configgen
 		// owns their config semantics).
-		ICMPEcho:               a.settings.ICMPEcho,
-		GitHubMirror:           a.settings.GitHubMirror,
-		BackupDNSEnabled:       a.settings.BackupDNSEnabled,
-		BackupDNS:              a.settings.BackupDNS,
-		DNSStrategy:            a.settings.EffectiveDNSStrategy(),
-		ExcludeSystemProcesses: a.settings.ExcludeSystemProcesses,
-		DelayTestURL:           a.settings.DelayTestURL,
-		EffectiveRemoteDNS:     effectiveRemoteDNS,
-		BlockProcesses:         a.settings.BlockProcesses,
-		CustomRules:            customRulesForConfig(a.settings.CustomRules),
-		DNSTimeoutSec:          a.settings.DNSTimeoutSec,
+		ICMPEcho:           a.settings.ICMPEcho,
+		GitHubMirror:       a.settings.GitHubMirror,
+		BackupDNSEnabled:   a.settings.BackupDNSEnabled,
+		BackupDNS:          a.settings.BackupDNS,
+		DNSStrategy:        a.settings.EffectiveDNSStrategy(),
+		DelayTestURL:       a.settings.DelayTestURL,
+		EffectiveRemoteDNS: effectiveRemoteDNS,
+		BlockProcesses:     a.settings.BlockProcesses,
+		CustomRules:        customRulesForConfig(a.settings.CustomRules),
+		DNSTimeoutSec:      a.settings.DNSTimeoutSec,
 	})
 	return cfg, frontNames, err
 }

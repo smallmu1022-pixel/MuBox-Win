@@ -12,7 +12,7 @@ func TestWiringDefaults(t *testing.T) {
 		d.GitHubMirror != "https://raw.githubusercontent.com/" ||
 		d.SubUpdateTimeoutSec != 30 ||
 		!d.BackupDNSEnabled || d.BackupDNS != "https://8.8.8.8/dns-query" ||
-		d.DNSStrategy != "auto" || d.ExcludeSystemProcesses ||
+		d.DNSStrategy != "auto" ||
 		d.DelayTestURL != "https://www.gstatic.com/generate_204" {
 		t.Fatalf("wiring defaults wrong: %+v", d)
 	}
@@ -26,7 +26,7 @@ func TestWiringJSONFieldNames(t *testing.T) {
 	for _, key := range []string{
 		`"language"`, `"icmpEcho"`, `"githubMirror"`, `"subUpdateTimeoutSec"`,
 		`"backupDnsEnabled"`, `"backupDns"`, `"dnsStrategy"`,
-		`"excludeSystemProcesses"`, `"delayTestUrl"`,
+		`"delayTestUrl"`,
 	} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("settings JSON missing %s: %s", key, raw)
@@ -47,9 +47,18 @@ func TestWiringJSONFieldNames(t *testing.T) {
 		s.GitHubMirror != "https://cdn.jsdelivr.net/gh/" ||
 		s.SubUpdateTimeoutSec != 45 || s.BackupDNSEnabled ||
 		s.BackupDNS != "https://9.9.9.9/dns-query" ||
-		s.DNSStrategy != "ipv6_only" || !s.ExcludeSystemProcesses ||
+		s.DNSStrategy != "ipv6_only" ||
 		s.DelayTestURL != "https://example.com/generate_204" {
 		t.Fatalf("round-trip wrong: %+v", s)
+	}
+	// 排除系统进程已删除: a legacy true in an old file is dropped,
+	// never re-saved or acted on.
+	out, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "excludeSystemProcesses") {
+		t.Fatalf("legacy excludeSystemProcesses must be dropped: %s", out)
 	}
 }
 

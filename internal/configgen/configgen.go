@@ -22,7 +22,6 @@ import (
 	"strings"
 
 	"mubox-win/internal/node"
-	"mubox-win/internal/processlist"
 )
 
 // RuleSet is one remote rule set definition. Key is the settings
@@ -163,9 +162,6 @@ type Options struct {
 	// empty = prefer_ipv4. Applies to dns.strategy and the route
 	// default_domain_resolver alike.
 	DNSStrategy string
-	// ExcludeSystemProcesses routes Windows system processes direct
-	// in both smart and global mode, ahead of user process rules.
-	ExcludeSystemProcesses bool
 	// DelayTestURL is the front urltest probe URL; empty = gstatic
 	// generate_204.
 	DelayTestURL string
@@ -395,13 +391,6 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	rules = append(rules, map[string]any{"port": 853, "action": "reject"})
 	if opts.BlockQUIC {
 		rules = append(rules, map[string]any{"protocol": "quic", "action": "reject"})
-	}
-	if opts.ExcludeSystemProcesses {
-		// Both modes, ahead of user process rules: system processes
-		// never enter the proxy, even in global mode.
-		rules = append(rules, map[string]any{
-			"process_name": processlist.SystemProcesses(), "outbound": "direct",
-		})
 	}
 	var ruleSetDefs []map[string]any
 	if opts.Smart {

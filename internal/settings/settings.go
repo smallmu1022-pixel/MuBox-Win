@@ -21,7 +21,7 @@ const (
 // Defaults for the wiring-round settings. Default() and Normalize()
 // share these so a fresh install and an upgraded settings file agree.
 // Boolean defaults (BackupDNSEnabled=true, ICMPEcho=false,
-// ExcludeSystemProcesses=false) cannot be distinguished from an
+// ICMPEcho=false) cannot be distinguished from an
 // explicit false in an old file, so the app layer fills missing
 // booleans from Default() when loading; Normalize never forces them.
 const (
@@ -93,15 +93,14 @@ type Settings struct {
 	RuleSetUpdateInterval int    `json:"ruleSetUpdateInterval"` // minutes
 	AutoCheckUpdate       bool   `json:"autoCheckUpdate"`
 	// Wiring-round settings (language/ICMP/mirror/backup DNS/...).
-	Language               string `json:"language"` // zh-CN|en-US
-	ICMPEcho               bool   `json:"icmpEcho"`
-	GitHubMirror           string `json:"githubMirror"` // mirror prefix, default raw.githubusercontent.com
-	SubUpdateTimeoutSec    int    `json:"subUpdateTimeoutSec"`
-	BackupDNSEnabled       bool   `json:"backupDnsEnabled"` // Android default on
-	BackupDNS              string `json:"backupDns"`
-	DNSStrategy            string `json:"dnsStrategy"` // auto|prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
-	ExcludeSystemProcesses bool   `json:"excludeSystemProcesses"`
-	DelayTestURL           string `json:"delayTestUrl"`
+	Language            string `json:"language"` // zh-CN|en-US
+	ICMPEcho            bool   `json:"icmpEcho"`
+	GitHubMirror        string `json:"githubMirror"` // mirror prefix, default raw.githubusercontent.com
+	SubUpdateTimeoutSec int    `json:"subUpdateTimeoutSec"`
+	BackupDNSEnabled    bool   `json:"backupDnsEnabled"` // Android default on
+	BackupDNS           string `json:"backupDns"`
+	DNSStrategy         string `json:"dnsStrategy"` // auto|prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only
+	DelayTestURL        string `json:"delayTestUrl"`
 	// Alignment round (Android parity).
 	TakeoverMode   string       `json:"takeoverMode"` // tun|proxy|system
 	BlockProcesses []string     `json:"blockProcesses"`
@@ -169,7 +168,7 @@ func Default() Settings {
 		Language: DefaultLanguage, ICMPEcho: false,
 		GitHubMirror: DefaultGitHubMirror, SubUpdateTimeoutSec: DefaultSubUpdateTimeout,
 		BackupDNSEnabled: true, BackupDNS: DefaultBackupDNS,
-		DNSStrategy: DefaultDNSStrategy, ExcludeSystemProcesses: false,
+		DNSStrategy:  DefaultDNSStrategy,
 		DelayTestURL: DefaultDelayTestURL,
 		TakeoverMode: "tun", DNSTimeoutSec: 10,
 	}

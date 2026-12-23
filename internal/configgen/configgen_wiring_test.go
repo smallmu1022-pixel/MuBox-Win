@@ -281,76 +281,26 @@ func TestDNSStrategy(t *testing.T) {
 	}
 }
 
-func TestExcludeSystemProcesses(t *testing.T) {
+func TestNoSystemProcessExclusion(t *testing.T) {
+	// 排除系统进程已删除 (Liu: 打开后无法正常上网): no system-process
+	// direct rule in either mode; user process rules still work.
 	exit := testNode(t)
-	pinned := mustParse(t, "socks://u:p@203.0.113.4:1080#pinned")
-	opts := Options{
-		TUNEnabled: true, Smart: true, ExcludeSystemProcesses: true,
-		DirectProcesses: []string{"wechat.exe"},
-		ProcessExits:    []ProcessExit{{Process: "chrome.exe", Node: pinned}},
-	}
-	raw, err := Generate(exit, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rules := routeRules(t, raw)
-	sys := ruleIndex(rules, func(r map[string]any) bool {
-		for _, n := range processNames(r) {
-			if n == "svchost.exe" {
-				return true
+	for _, smart := range []bool{true, false} {
+		raw, err := Generate(exit, Options{
+			TUNEnabled: true, Smart: smart,
+			DirectProcesses: []string{"wechat.exe"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"svchost.exe", "lsass.exe", "csrss.exe", "msmpeng.exe"} {
+			if strings.Contains(string(raw), name) {
+				t.Fatalf("smart=%v: system process %q must not appear: %s", smart, name, raw)
 			}
 		}
-		return false
-	})
-	user := ruleIndex(rules, func(r map[string]any) bool {
-		names := processNames(r)
-		return len(names) == 1 && names[0] == "wechat.exe"
-	})
-	if sys < 0 || rules[sys]["outbound"] != "direct" {
-		t.Fatalf("system-process direct rule missing: %v", rules)
-	}
-	names := processNames(rules[sys])
-	for _, want := range []string{"lsass.exe", "csrss.exe", "msmpeng.exe", "system"} {
-		found := false
-		for _, n := range names {
-			if n == want {
-				found = true
-			}
+		if smart && !strings.Contains(string(raw), "wechat.exe") {
+			t.Fatal("user direct-process rule must survive")
 		}
-		if !found {
-			t.Fatalf("system rule missing %q: %v", want, names)
-		}
-	}
-	for _, n := range names {
-		if n == "explorer.exe" || n == "chrome.exe" {
-			t.Fatalf("user process %q must not be system-excluded", n)
-		}
-	}
-	if user < 0 || sys > user {
-		t.Fatalf("system rule must precede user process rules: sys=%d user=%d", sys, user)
-	}
-	// Global mode: system rule present, user process rules absent.
-	opts.Smart = false
-	raw, err = Generate(exit, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(raw)
-	if !strings.Contains(s, "svchost.exe") || strings.Contains(s, "wechat.exe") ||
-		strings.Contains(s, "rule_set") {
-		t.Fatalf("global+exclude-system wrong: %s", s)
-	}
-	if decode(t, raw)["route"].(map[string]any)["final"] != "proxy" {
-		t.Fatal("global final must stay proxy")
-	}
-	// Off: no system processes anywhere.
-	opts.ExcludeSystemProcesses = false
-	raw, err = Generate(exit, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "svchost.exe") {
-		t.Fatal("system processes must be absent when toggle off")
 	}
 }
 

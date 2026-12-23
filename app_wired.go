@@ -15,7 +15,6 @@ import (
 
 	"mubox-win/internal/appinfo"
 	"mubox-win/internal/diag"
-	"mubox-win/internal/processlist"
 	"mubox-win/internal/settings"
 )
 
@@ -104,13 +103,11 @@ func (a *App) RouteTest(target, process string) diag.RouteResult {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	in := diag.RouteInput{
-		Mode:                   a.settings.Mode,
-		DefaultRule:            a.settings.DefaultRule,
-		BypassLAN:              a.settings.BypassLAN,
-		DirectProcesses:        a.settings.DirectProcesses,
-		ExcludeSystemProcesses: a.settings.ExcludeSystemProcesses,
-		SystemProcesses:        processlist.SystemProcesses(),
-		GeositeCNEnabled:       geositeCNEnabled(a.settings),
+		Mode:             a.settings.Mode,
+		DefaultRule:      a.settings.DefaultRule,
+		BypassLAN:        a.settings.BypassLAN,
+		DirectProcesses:  a.settings.DirectProcesses,
+		GeositeCNEnabled: geositeCNEnabled(a.settings),
 	}
 	for _, e := range a.settings.ProcessExits {
 		in.ProcessExits = append(in.ProcessExits,

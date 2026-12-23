@@ -495,15 +495,11 @@ type ProcessExitRef struct {
 
 // RouteInput is the settings snapshot a route deduction runs on.
 type RouteInput struct {
-	Mode                   string // global|smart
-	DefaultRule            string // smart final: direct|proxy|reject
-	BypassLAN              bool
-	DirectProcesses        []string
-	ProcessExits           []ProcessExitRef
-	ExcludeSystemProcesses bool
-	// SystemProcesses is the exclusion list (processlist package
-	// owns it; passed in so there is one source of truth).
-	SystemProcesses  []string
+	Mode             string // global|smart
+	DefaultRule      string // smart final: direct|proxy|reject
+	BypassLAN        bool
+	DirectProcesses  []string
+	ProcessExits     []ProcessExitRef
 	GeositeCNEnabled bool
 	ExitNodeName     string // current exit, for display
 }
@@ -515,23 +511,6 @@ type RouteResult struct {
 	Outbound string `json:"outbound"`
 	Rule     string `json:"rule"`
 	Detail   string `json:"detail"`
-}
-
-// IsSystemProcess reports whether process is in the given
-// system-process exclusion list (case-insensitive, directory
-// prefix and missing .exe suffix tolerated).
-func IsSystemProcess(process string, list []string) bool {
-	proc := normalizeProcess(process)
-	if proc == "" {
-		return false
-	}
-	for _, name := range list {
-		n := normalizeProcess(name)
-		if proc == n || proc+".exe" == n {
-			return true
-		}
-	}
-	return false
 }
 
 func normalizeProcess(p string) string {
@@ -569,8 +548,7 @@ func isPrivateIP(ip net.IP) bool {
 }
 
 // RouteTest deduces where a target would go under the given
-// settings, mirroring configgen's rule order: system-process
-// exclusion (both modes, ahead of user process rules), smart
+// settings, mirroring configgen's rule order: smart
 // process rules, geosite-cn rule set (.cn suffix deduction — the
 // real rule set content decides at runtime), private-IP bypass,
 // then the mode's final rule. It performs no DNS resolution, so
@@ -592,13 +570,6 @@ func RouteTest(in RouteInput, target, process string) RouteResult {
 	ip := net.ParseIP(host)
 	private := ip != nil && isPrivateIP(ip)
 
-	if in.ExcludeSystemProcesses && proc != "" &&
-		IsSystemProcess(proc, in.SystemProcesses) {
-		res.Action, res.Outbound = "direct", "direct（直连）"
-		res.Rule = "排除系统进程"
-		res.Detail = fmt.Sprintf("%s 是 Windows 系统进程，已开启排除系统进程，走直连（全局/智能均生效）", proc)
-		return res
-	}
 	if in.Mode == "smart" && proc != "" {
 		for _, d := range in.DirectProcesses {
 			if normalizeProcess(d) == proc {

@@ -111,7 +111,6 @@ const I18N = {
     perAppHint: "勾选直连 = 本地 IP；未勾选默认代理；可指定出口。仅智能分流生效，全局代理不生效，改动需重连。",
     perAppGlobalHint: "当前是全局代理模式，下面的进程规则不会生效；切到智能分流并重连后生效。",
     processSearchPh: "搜索进程", filterAria: "筛选", filterAll: "全部", filterPinned: "指定节点",
-    excludeSystemOn: "排除系统进程：开", excludeSystemOff: "排除系统进程：关",
     addProcess: "添加进程", processNamePh: "进程名，如 chrome.exe",
     refreshProcesses: "刷新进程列表", autoDomestic: "自动判定国内直连", setDirect: "设为直连", exitNodeAria: "指定出口节点",
     setPinned: "指定出口",
@@ -277,7 +276,6 @@ const I18N = {
     perAppHint: "Checked direct = local IP; unchecked = proxy by default; a specific exit can be pinned. Smart routing only, not global; reconnect to apply.",
     perAppGlobalHint: "Global proxy mode is active, so the process rules below will not apply; switch to smart routing and reconnect.",
     processSearchPh: "Search processes", filterAria: "Filter", filterAll: "All", filterPinned: "Pinned",
-    excludeSystemOn: "Exclude System Processes: On", excludeSystemOff: "Exclude System Processes: Off",
     addProcess: "Add Process", processNamePh: "Process name, e.g. chrome.exe",
     refreshProcesses: "Refresh Process List", autoDomestic: "Auto Direct (Domestic)", setDirect: "Set Direct", exitNodeAria: "Pinned exit node",
     setPinned: "Pin Exit",
@@ -375,14 +373,6 @@ function t(key, vars) {
   if (vars) Object.keys(vars).forEach((k) => { text = text.split("{" + k + "}").join(String(vars[k])); });
   return text;
 }
-function syncExcludeCapsule() {
-  const btn = $("excludeSystemCapsule");
-  if (!btn) return;
-  const on = !!(settings && settings.excludeSystemProcesses);
-  btn.setAttribute("aria-pressed", on ? "true" : "false");
-  btn.classList.toggle("active", on);
-  btn.textContent = t(on ? "excludeSystemOn" : "excludeSystemOff");
-}
 function applyLanguage(lang) {
   currentLang = lang === "en-US" ? "en-US" : "zh-CN";
   document.documentElement.lang = currentLang;
@@ -393,7 +383,6 @@ function applyLanguage(lang) {
   document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
   const sel = $("languageSelect");
   if (sel) sel.value = currentLang;
-  syncExcludeCapsule();
   if (status) renderStatus(status);
   renderNodes();
   renderProcessRules();
@@ -480,7 +469,7 @@ function normalizeSettings(s) {
   s.backupDns = typeof s.backupDns === "string" ? s.backupDns.trim() : "";
   s.dnsStrategy = ["auto", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].includes(s.dnsStrategy)
     ? s.dnsStrategy : "auto";
-  s.excludeSystemProcesses = bool(s.excludeSystemProcesses, false);
+  delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
@@ -1008,6 +997,13 @@ function renderNodes() {
   };
   const capsuleBar = document.createElement("div");
   capsuleBar.className = "groupCapsuleBar";
+  // 分组横杠回最初（Liu）：不显示横向滚动条，滚轮横向滚动胶囊栏。
+  capsuleBar.onwheel = (ev) => {
+    if (capsuleBar.scrollWidth > capsuleBar.clientWidth && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+      capsuleBar.scrollLeft += ev.deltaY;
+      ev.preventDefault();
+    }
+  };
   for (const name of nonEmpty) {
     const cap = document.createElement("button");
     cap.type = "button";
@@ -1646,14 +1642,6 @@ $("languageSelect").onchange = () => run(async () => {
   $("languageSelect").value = sel;
   if (settings) { settings.language = sel; await saveSettings(); }
 });
-$("excludeSystemCapsule").onclick = () => run(async () => {
-  if (!settings) return;
-  settings.excludeSystemProcesses = !settings.excludeSystemProcesses;
-  syncExcludeCapsule();
-  await saveSettings();
-  syncExcludeCapsule();
-});
-
 $("routeModeSmart").onchange = () => { if ($("routeModeSmart").checked) setMode("smart"); };
 $("routeModeGlobal").onchange = () => { if ($("routeModeGlobal").checked) setMode("global"); };
 [["defaultRuleDirect", "direct"], ["defaultRuleProxy", "proxy"], ["defaultRuleBlock", "block"]]
@@ -1720,7 +1708,6 @@ function syncSettingsUI() {
   $("dnsTimeoutSec").value = String(settings.dnsTimeoutSec);
   $("customRulesText").value = (settings.customRules || []).map((r) => r.type + ":" + r.value + ":" + r.outbound).join("\n");
   $("blockProcessesText").value = (settings.blockProcesses || []).join("\n");
-  syncExcludeCapsule();
   const effectiveLang = settings.language === "auto"
     ? (navigator.language && navigator.language.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US")
     : settings.language;

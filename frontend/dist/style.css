@@ -1000,7 +1000,8 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 #manualEditFields .fieldRow[hidden] { display: none; }
 
 /* 横向分组胶囊（节点页） */
-.groupCapsuleBar { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: thin; }
+.groupCapsuleBar { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: none; }
+.groupCapsuleBar::-webkit-scrollbar { display: none; height: 0; }
 .groupCapsule { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border, rgba(255,255,255,.18)); background: var(--card, rgba(255,255,255,.06)); color: inherit; cursor: pointer; font-size: 13px; white-space: nowrap; transition: background .2s, border-color .2s; }
 .groupCapsule:hover { border-color: rgba(80,200,140,.55); }
 .groupCapsule.active { background: linear-gradient(135deg, rgba(46,160,110,.32), rgba(40,110,200,.28)); border-color: rgba(80,220,150,.75); font-weight: 600; }

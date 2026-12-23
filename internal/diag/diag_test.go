@@ -239,11 +239,10 @@ func TestCheckUpdate(t *testing.T) {
 func TestRouteTest(t *testing.T) {
 	smart := RouteInput{
 		Mode: "smart", DefaultRule: "proxy", BypassLAN: true,
-		DirectProcesses:        []string{"wechat.exe"},
-		ProcessExits:           []ProcessExitRef{{Process: "chrome.exe", NodeName: "UK-Vision"}},
-		ExcludeSystemProcesses: true, GeositeCNEnabled: true,
-		SystemProcesses: []string{"svchost.exe", "lsass.exe", "system"},
-		ExitNodeName:    "HK-03",
+		DirectProcesses:  []string{"wechat.exe"},
+		ProcessExits:     []ProcessExitRef{{Process: "chrome.exe", NodeName: "UK-Vision"}},
+		GeositeCNEnabled: true,
+		ExitNodeName:     "HK-03",
 	}
 	cases := []struct {
 		in               RouteInput
@@ -252,7 +251,7 @@ func TestRouteTest(t *testing.T) {
 	}{
 		{smart, "example.com", "WeChat.exe", "direct", "direct（直连）"},
 		{smart, "example.com", `C:\Program Files\Chrome\chrome.exe`, "proxy", "UK-Vision"},
-		{smart, "example.com", "svchost.exe", "direct", "direct（直连）"},
+		{smart, "example.com", "svchost.exe", "proxy", "HK-03"},
 		{smart, "www.baidu.cn", "", "direct", "direct（直连）"},
 		{smart, "192.168.1.1", "", "direct", "direct（直连）"},
 		{smart, "https://example.com:8443/path", "", "proxy", "HK-03"},
@@ -271,12 +270,6 @@ func TestRouteTest(t *testing.T) {
 	if got := RouteTest(noCN, "www.baidu.cn", ""); got.Action != "proxy" {
 		t.Errorf("cn disabled = %+v", got)
 	}
-	// Exclude-system off: svchost falls to default proxy.
-	noExcl := smart
-	noExcl.ExcludeSystemProcesses = false
-	if got := RouteTest(noExcl, "example.com", "svchost.exe"); got.Action != "proxy" {
-		t.Errorf("exclude off = %+v", got)
-	}
 	// Default reject.
 	rej := smart
 	rej.DefaultRule = "reject"
@@ -293,8 +286,8 @@ func TestRouteTest(t *testing.T) {
 	if got := RouteTest(global, "10.0.0.5", ""); got.Action != "direct" {
 		t.Errorf("global private = %+v", got)
 	}
-	if got := RouteTest(global, "example.com", "svchost.exe"); got.Action != "direct" {
-		t.Errorf("global system process = %+v", got)
+	if got := RouteTest(global, "example.com", "svchost.exe"); got.Action != "proxy" {
+		t.Errorf("global system process (exclusion removed) = %+v", got)
 	}
 	global.BypassLAN = false
 	if got := RouteTest(global, "10.0.0.5", ""); got.Action != "proxy" {
