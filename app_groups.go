@@ -882,17 +882,18 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	concurrency := a.settings.LatencyConcurrency
 	// Chain exit in the test set measures through its checked
 	// fronts (real chained delay), never a direct dial to the exit.
-	var chainFronts map[string][]*node.Node
+	chainFronts := map[string][]*node.Node{}
 	for _, n := range nodes {
-		if a.settings.ChainExit != "" && n.Name == a.settings.ChainExit {
-			fronts, ferr := a.settings.ResolveFronts(a.nodes, n)
-			if ferr != nil {
-				a.mu.Unlock()
-				return failAll(ferr.Error())
-			}
-			if len(fronts) > 0 {
-				chainFronts = map[string][]*node.Node{n.Name: fronts}
-			}
+		if len(a.settings.FrontNamesFor(n.Name)) == 0 {
+			continue
+		}
+		fronts, ferr := a.settings.ResolveFronts(a.nodes, n)
+		if ferr != nil {
+			a.mu.Unlock()
+			return failAll(ferr.Error())
+		}
+		if len(fronts) > 0 {
+			chainFronts[n.Name] = fronts
 		}
 	}
 	a.mu.Unlock()

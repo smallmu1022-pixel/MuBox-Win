@@ -53,8 +53,15 @@ type Settings struct {
 	// ChainExit is the exit node ChainFronts belong to. Fronts apply
 	// only to that exit; switching to another node must not inherit
 	// the chain (Liu: 更换节点后无法启动). Empty = legacy, apply.
-	ChainExit       string   `json:"chainExit"`
-	DirectProcesses []string `json:"directProcesses"`
+	ChainExit string `json:"chainExit"`
+	// ChainFrontsByExit stores fronts PER exit node (Liu: SOCKS
+	// chain失效 — editing VPS-Vision overwrote the single global
+	// ChainExit/ChainFronts, so selecting UK-SOCKS afterwards
+	// resolved no fronts and silently went direct). Legacy
+	// ChainExit/ChainFronts mirror the last-edited exit and are
+	// migrated into this map by Normalize.
+	ChainFrontsByExit map[string][]string `json:"chainFrontsByExit"`
+	DirectProcesses   []string            `json:"directProcesses"`
 	// ManualProcesses: user-changed process rules; auto判定 never overwrites.
 	ManualProcesses []string `json:"manualProcesses"`
 	AutoDirectDone  bool     `json:"autoDirectDone"`
@@ -355,17 +362,89 @@ func (s *Settings) Normalize() {
 		exits = append(exits, e)
 	}
 	s.ProcessExits = exits
-	fronts := s.ChainFronts[:0]
-	seenF := map[string]bool{}
-	for _, f := range s.ChainFronts {
-		f = strings.TrimSpace(f)
-		if f == "" || seenF[f] {
+	s.ChainFronts = normalizeNames(s.ChainFronts)
+	s.ChainExit = strings.TrimSpace(s.ChainExit)
+	if s.ChainFrontsByExit == nil {
+		s.ChainFrontsByExit = map[string][]string{}
+	}
+	for exit, fronts := range s.ChainFrontsByExit {
+		exit = strings.TrimSpace(exit)
+		clean := normalizeNames(fronts)
+		// An exit never fronts itself.
+		kept := clean[:0]
+		for _, f := range clean {
+			if f != exit {
+				kept = append(kept, f)
+			}
+		}
+		if exit == "" || len(kept) == 0 {
+			delete(s.ChainFrontsByExit, exit)
 			continue
 		}
-		seenF[f] = true
-		fronts = append(fronts, f)
+		s.ChainFrontsByExit[exit] = kept
 	}
-	s.ChainFronts = fronts
+	// Migrate the legacy single-exit chain into the per-exit map.
+	if s.ChainExit != "" && len(s.ChainFronts) > 0 {
+		if _, ok := s.ChainFrontsByExit[s.ChainExit]; !ok {
+			s.ChainFrontsByExit[s.ChainExit] = append([]string(nil), s.ChainFronts...)
+		}
+	}
+}
+
+// FrontNamesFor returns the saved chain fronts for one exit node.
+func (s Settings) FrontNamesFor(exitName string) []string {
+	if fronts, ok := s.ChainFrontsByExit[exitName]; ok {
+		return append([]string(nil), fronts...)
+	}
+	if s.ChainExit == exitName || s.ChainExit == "" {
+		// Legacy settings not yet normalized/migrated; empty
+		// ChainExit historically applied to the selected exit.
+		return append([]string(nil), s.ChainFronts...)
+	}
+	return nil
+}
+
+// SetChainFronts saves fronts for one exit without touching any
+// other exit's chain; legacy fields mirror this exit.
+func (s *Settings) SetChainFronts(exitName string, fronts []string) {
+	if s.ChainFrontsByExit == nil {
+		s.ChainFrontsByExit = map[string][]string{}
+	}
+	clean := normalizeNames(fronts)
+	if len(clean) == 0 {
+		delete(s.ChainFrontsByExit, exitName)
+	} else {
+		s.ChainFrontsByExit[exitName] = clean
+	}
+	s.ChainExit = exitName
+	s.ChainFronts = clean
+}
+
+// RenameChainNode follows a node rename in every exit's fronts,
+// the per-exit map key, and the legacy mirror.
+func (s *Settings) RenameChainNode(oldName, newName string) {
+	if s.ChainFrontsByExit != nil {
+		if fronts, ok := s.ChainFrontsByExit[oldName]; ok {
+			delete(s.ChainFrontsByExit, oldName)
+			s.ChainFrontsByExit[newName] = fronts
+		}
+		for exit, fronts := range s.ChainFrontsByExit {
+			for i, f := range fronts {
+				if f == oldName {
+					fronts[i] = newName
+				}
+			}
+			s.ChainFrontsByExit[exit] = fronts
+		}
+	}
+	for i, f := range s.ChainFronts {
+		if f == oldName {
+			s.ChainFronts[i] = newName
+		}
+	}
+	if s.ChainExit == oldName {
+		s.ChainExit = newName
+	}
 }
 
 // normalizeMirror canonicalises a GitHub mirror prefix: empty or
@@ -450,11 +529,12 @@ func FindNode(nodes []*node.Node, name string) (*node.Node, error) {
 
 // ResolveFronts resolves chain front names to nodes, in saved order.
 func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.Node, error) {
-	if s.ChainExit != "" && exit != nil && exit.Name != s.ChainExit {
-		return nil, nil
+	names := s.ChainFronts
+	if exit != nil {
+		names = s.FrontNamesFor(exit.Name)
 	}
 	var fronts []*node.Node
-	for _, name := range s.ChainFronts {
+	for _, name := range names {
 		n, err := FindNode(nodes, name)
 		if err != nil {
 			return nil, fmt.Errorf("链式前置%s", err)

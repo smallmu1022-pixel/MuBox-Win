@@ -324,6 +324,7 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	// must not wipe checked fronts (Liu: 勾选前置后出口不对).
 	s.ChainFronts = a.settings.ChainFronts
 	s.ChainExit = a.settings.ChainExit
+	s.ChainFrontsByExit = a.settings.ChainFrontsByExit
 	if s.AutoDirectVersion < a.settings.AutoDirectVersion {
 		s.AutoDirectVersion = a.settings.AutoDirectVersion
 	}
@@ -622,7 +623,16 @@ func (a *App) Reconnect() Status {
 func (a *App) GetStatus() Status {
 	a.mu.Lock()
 	hosts := []string{}
+	frontNames := map[string]bool{}
+	for _, fronts := range a.settings.ChainFrontsByExit {
+		for _, name := range fronts {
+			frontNames[name] = true
+		}
+	}
 	for _, name := range a.settings.ChainFronts {
+		frontNames[name] = true
+	}
+	for name := range frontNames {
 		if n, err := settings.FindNode(a.nodes, name); err == nil {
 			hosts = append(hosts, n.Server)
 		}

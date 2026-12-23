@@ -86,3 +86,37 @@ func TestChainFrontsOnlyForChainExit(t *testing.T) {
 		t.Fatalf("front as exit must not inherit chain: %v %v", fronts, err)
 	}
 }
+
+// Liu: SOCKS chain失效 after editing another exit — fronts are
+// per exit, editing VPS-Vision must not wipe UK-SOCKS' chain, and
+// selecting UK-SOCKS must resolve its own fronts again.
+func TestChainFrontsPerExit(t *testing.T) {
+	s := Settings{}
+	s.SetChainFronts("UK-SOCKS", []string{"JP01", "HK01"})
+	s.SetChainFronts("VPS-Vision", []string{"JP02"})
+	if got := s.FrontNamesFor("UK-SOCKS"); len(got) != 2 || got[0] != "JP01" {
+		t.Fatalf("UK-SOCKS fronts lost: %v", got)
+	}
+	if got := s.FrontNamesFor("VPS-Vision"); len(got) != 1 || got[0] != "JP02" {
+		t.Fatalf("VPS-Vision fronts: %v", got)
+	}
+	if got := s.FrontNamesFor("airport-node"); len(got) != 0 {
+		t.Fatalf("unrelated node inherited fronts: %v", got)
+	}
+	// Clearing one exit leaves the other.
+	s.SetChainFronts("VPS-Vision", nil)
+	if got := s.FrontNamesFor("UK-SOCKS"); len(got) != 2 {
+		t.Fatalf("clearing Vision wiped SOCKS: %v", got)
+	}
+	// Legacy single-exit settings migrate into the map.
+	legacy := Settings{ChainExit: "UK-SOCKS", ChainFronts: []string{"JP01"}}
+	legacy.Normalize()
+	if got := legacy.FrontNamesFor("UK-SOCKS"); len(got) != 1 {
+		t.Fatalf("legacy migration: %v", got)
+	}
+	// Rename follows key + front references.
+	s.RenameChainNode("UK-SOCKS", "UK-SOCKS2")
+	if got := s.FrontNamesFor("UK-SOCKS2"); len(got) != 2 {
+		t.Fatalf("rename key: %v", got)
+	}
+}

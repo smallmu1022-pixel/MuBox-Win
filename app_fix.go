@@ -86,9 +86,9 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 	if !a.isManualNode(self) {
 		return edit
 	}
-	edit.FrontNames = append(edit.FrontNames, a.settings.ChainFronts...)
+	edit.FrontNames = append(edit.FrontNames, a.settings.FrontNamesFor(self.Name)...)
 	checked := map[string]bool{}
-	for _, name := range a.settings.ChainFronts {
+	for _, name := range edit.FrontNames {
 		checked[name] = true
 	}
 	// Subscription candidates first, then other manual nodes; node
@@ -238,14 +238,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 		} else if err := self.Rename(name); err != nil {
 			return a.statusLocked(err.Error())
 		}
-		for i, frontName := range a.settings.ChainFronts {
-			if frontName == oldName {
-				a.settings.ChainFronts[i] = name
-			}
-		}
-		if a.settings.ChainExit == oldName {
-			a.settings.ChainExit = name
-		}
+		a.settings.RenameChainNode(oldName, name)
 		for i := range a.settings.ProcessExits {
 			if a.settings.ProcessExits[i].NodeName == oldName {
 				a.settings.ProcessExits[i].NodeName = name
@@ -257,8 +250,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 			a.saveDelaysLocked()
 		}
 	}
-	a.settings.ChainFronts = fronts
-	a.settings.ChainExit = name
+	a.settings.SetChainFronts(name, fronts)
 	a.selected = idx
 	a.saveNodesLocked()
 	a.saveSettingsLocked()

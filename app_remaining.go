@@ -249,8 +249,7 @@ func (a *App) ApplyCombo(name string) Status {
 			a.selected = i
 		}
 	}
-	a.settings.ChainFronts = combo.Fronts
-	a.settings.ChainExit = combo.ExitNode
+	a.settings.SetChainFronts(combo.ExitNode, combo.Fronts)
 	a.settings.Mode = combo.Mode
 	a.settings.ActiveCombo = name
 	a.settings.Normalize()
@@ -369,11 +368,9 @@ func (a *App) failoverNow() {
 	next := candidates[0]
 	a.logLocked(fmt.Sprintf("health failover: %s -> %s", current.Name, a.nodes[next].Name))
 	a.selected = next
-	// Chain fronts belong to the old exit; do not carry them over.
-	if a.settings.ChainExit == current.Name {
-		a.settings.ChainFronts = nil
-		a.settings.ChainExit = ""
-	}
+	// Fronts are stored per exit: the old exit keeps its chain for
+	// when it is selected again, and the failover candidate uses
+	// its own saved fronts (never the old exit's).
 	a.saveSettingsLocked()
 	a.saveNodesLocked()
 	_ = a.disconnectLocked()
