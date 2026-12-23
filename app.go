@@ -83,6 +83,10 @@ type App struct {
 	activeMode       string
 	activeChain      []string
 	dnsNote          string // backup-DNS switch note for the connect message
+	dnsProbeKey      string // remote|backup|enabled of last backup-DNS probe
+	dnsProbeAt       time.Time
+	dnsProbeDNS      string
+	dnsProbeSwitched bool
 	traffic          *traffic.Tracker
 	fronts           *frontcache.Cache
 	stopPoll         chan struct{}
@@ -452,6 +456,19 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	for _, e := range exits {
 		collect(e.Node)
 	}
+	// Backup-DNS direct probe runs concurrently with the
+	// pre-resolution race below: serially they added 2.5s +
+	// 1.2s to every connect on a network where direct DoH is
+	// blocked (config_ms=3702, Liu log 2026-12-23).
+	type dnsResult struct {
+		dns string
+		err error
+	}
+	dnsCh := make(chan dnsResult, 1)
+	go func() {
+		dns, derr := a.effectiveRemoteDNSLocked()
+		dnsCh <- dnsResult{dns, derr}
+	}()
 	if len(jobs) > 0 {
 		var wg sync.WaitGroup
 		var mu sync.Mutex
@@ -499,9 +516,10 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if a.settings.RuleSetAutoUpdate && a.settings.RuleSetUpdateInterval >= 15 {
 		interval = fmt.Sprintf("%dm", a.settings.RuleSetUpdateInterval)
 	}
-	effectiveRemoteDNS, err := a.effectiveRemoteDNSLocked()
-	if err != nil {
-		return nil, nil, err
+	dnsRes := <-dnsCh
+	effectiveRemoteDNS := dnsRes.dns
+	if dnsRes.err != nil {
+		return nil, nil, dnsRes.err
 	}
 	cfg, err := configgen.Generate(exit, configgen.Options{
 		MixedPort:       a.settings.ProxyPort,
@@ -601,6 +619,12 @@ func (a *App) connectLocked() Status {
 		modeName = "智能分流"
 	}
 	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds()))
+	if a.settings.TakeoverMode == "proxy" {
+		// Pure proxy only listens on the mixed port: browsers
+		// show no traffic in core.log until pointed at it.
+		// Liu's 2026-12-23 log looked dead for exactly this.
+		a.logLocked(fmt.Sprintf("takeover=proxy 纯代理：仅监听 127.0.0.1:%d，浏览器不会自动走代理（需切 TUN/系统代理或手动指向该端口）", a.settings.ProxyPort))
+	}
 	// Discriminating chain check in every mode whose final
 	// outbound is the proxy (global, and smart with default rule
 	// proxy — Liu's smart-mode chain never probed before, so a

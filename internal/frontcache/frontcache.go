@@ -17,7 +17,13 @@ import (
 )
 
 const (
-	TTL            = 1800 * time.Second
+	TTL = 1800 * time.Second
+	// NegativeTTL bounds how long a failed pre-resolution is
+	// remembered. Direct DoH is unreachable on Liu's network, so
+	// every connect paid the full 2.5s race timeout again and
+	// again (config_ms=3702 on every reconnect, 2026-12-23);
+	// inside this window the domain fallback is used at once.
+	NegativeTTL    = 30 * time.Second
 	FallbackMax    = 24 * time.Hour
 	RaceTimeout    = 2500 * time.Millisecond
 	WarmupDebounce = 60 * time.Second
@@ -84,6 +90,9 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	if ok && c.now().Sub(e.at) < TTL && len(e.ips) > 0 {
 		return e.ips[0].String(), false, nil
 	}
+	if ok && len(e.ips) == 0 && c.now().Sub(e.at) < NegativeTTL {
+		return "", false, fmt.Errorf("解析 %s 失败（DoH %s，负缓存 %s 内不重试）", host, serverIP, NegativeTTL)
+	}
 	if fn == nil {
 		fn = dohLookup(serverIP)
 	}
@@ -102,6 +111,9 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	if ok && len(e.ips) > 0 && c.now().Sub(e.at) <= FallbackMax {
 		return e.ips[0].String(), true, nil
 	}
+	c.mu.Lock()
+	c.entries[key] = entry{at: c.now()} // negative cache
+	c.mu.Unlock()
 	if err != nil {
 		return "", false, fmt.Errorf("解析 %s 失败（DoH %s）: %w", host, serverIP, err)
 	}

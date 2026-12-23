@@ -17,10 +17,13 @@ func TestVlessVisionFlowVariantNormalized(t *testing.T) {
 	}
 }
 
-// Win kernel carries the VLESS encryption client half
-// (slim/kernel-slim.patch): outbound emits "encryption",
-// flow drops (mutually exclusive, Android rule).
-func TestVlessEncryptionEmittedAndDropsFlow(t *testing.T) {
+// Win kernel carries the VLESS encryption client half plus
+// lx_vision (slim/kernel-slim.patch): outbound emits both
+// "encryption" and Vision flow. Dropping flow left the
+// server response seed addons in the stream and the chain
+// SOCKS handshake read 18 as its version byte (Liu log
+// 2026-12-23, expected socks version 5, got 18).
+func TestVlessEncryptionEmittedAndKeepsFlow(t *testing.T) {
 	n := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&security=tls&sni=example.com&flow=xtls-rprx-vision&type=tcp#JP")
 	if !n.HasVLESSEncryption() {
 		t.Fatal("encryption not retained on node")
@@ -29,8 +32,8 @@ func TestVlessEncryptionEmittedAndDropsFlow(t *testing.T) {
 	if out["encryption"] != "mlkem768x25519plus.native.0rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" {
 		t.Fatalf("encryption must reach kernel config: %v", out)
 	}
-	if _, hasFlow := out["flow"]; hasFlow {
-		t.Fatalf("flow must drop when encryption is on: %v", out)
+	if out["flow"] != "xtls-rprx-vision" {
+		t.Fatalf("flow must survive encryption (Vision over encryption): %v", out)
 	}
 	// encryption=none stays off and keeps flow.
 	n2 := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=none&security=reality&sni=www.apple.com&pbk=PUBKEY&flow=xtls-rprx-vision&type=tcp#JP")

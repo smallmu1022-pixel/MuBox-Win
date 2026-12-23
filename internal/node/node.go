@@ -640,9 +640,14 @@ func (n *Node) Outbound(tag string) map[string]any {
 		out["uuid"] = n.UUID
 		if enc, ok := normalizeVLESSEncryption(n.Encryption); ok {
 			out["encryption"] = enc
-			// Vision flow is mutually exclusive with the
-			// encryption layer (Android OutboundFixer rule).
-		} else if n.Flow != "" {
+		}
+		if n.Flow != "" {
+			// Keep Vision flow on top of the encryption layer:
+			// the Win kernel patch carries lx_vision for exactly
+			// this combo, and dropping flow left the server's
+			// response seed addons unconsumed in the stream —
+			// chain SOCKS handshake then read 18 (seed addons
+			// header) as the SOCKS version (Liu log 2026-12-23).
 			out["flow"] = n.Flow
 		}
 		if pe := normalizePacketEncoding(n.PacketEncoding); pe != "" {

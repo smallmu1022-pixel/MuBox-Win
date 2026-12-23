@@ -518,7 +518,7 @@ diff --git a/protocol/vless/encryption/common.go b/protocol/vless/encryption/com
 new file mode 100644
 --- /dev/null
 +++ b/protocol/vless/encryption/common.go
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,285 @@
 +// lx: ported from github.com/starifly/sing-box (GPL-3.0, same upstream base).
 +// See SPECS/TASKS/032-VLESS_ENCRYPTION_MLKEM768.
 +package encryption
@@ -672,10 +672,6 @@ new file mode 100644
 +	return len(dst), nil
 +}
 +
-+// Upstream returns the underlying connection, allowing Vision to unwrap and access the TLS connection
-+func (c *CommonConn) Upstream() any {
-+	return c.Conn
-+}
 +
 +type AEAD struct {
 +	cipher.AEAD
@@ -896,7 +892,7 @@ diff --git a/protocol/vless/encryption/xor.go b/protocol/vless/encryption/xor.go
 new file mode 100644
 --- /dev/null
 +++ b/protocol/vless/encryption/xor.go
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,94 @@
 +// lx: ported from github.com/starifly/sing-box (GPL-3.0, same upstream base).
 +// See SPECS/TASKS/032-VLESS_ENCRYPTION_MLKEM768.
 +package encryption
@@ -990,9 +986,4 @@ new file mode 100644
 +		p = p[need:]
 +	}
 +	return n, err
-+}
-+
-+// Upstream returns the underlying connection, allowing Vision to unwrap and access the TLS connection
-+func (c *XorConn) Upstream() any {
-+	return c.Conn
 +}

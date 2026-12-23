@@ -38,6 +38,18 @@ const backupDNSProbeTimeout = 1200 * time.Millisecond
 // the connect message via a.dnsNote.
 func (a *App) effectiveRemoteDNSLocked() (string, error) {
 	a.dnsNote = ""
+	// Reconnects within a minute reuse the last probe verdict:
+	// direct DoH blocked means every probe burns the full
+	// 1.2s timeout (Liu log 2026-12-23, config_ms=3702 each
+	// reconnect). Settings change invalidates via the key.
+	probeKey := a.settings.RemoteDNS + "|" + a.settings.BackupDNS
+	if a.settings.BackupDNSEnabled && a.dnsProbeKey == probeKey &&
+		time.Since(a.dnsProbeAt) < time.Minute && a.dnsProbeDNS != "" {
+		if a.dnsProbeSwitched {
+			a.dnsNote = "已切换备用 DNS"
+		}
+		return a.dnsProbeDNS, nil
+	}
 	effective, switched, warning, err := diag.ResolveEffectiveRemoteDNSWithWarning(
 		a.settings.RemoteDNS, a.settings.BackupDNS, a.settings.BackupDNSEnabled,
 		func(serverURL string) error {
@@ -53,6 +65,10 @@ func (a *App) effectiveRemoteDNSLocked() (string, error) {
 		// still runs through the proxy): log only, never surface as
 		// a scary failure line under a working connection (Liu).
 		a.logLocked(warning)
+	}
+	if a.settings.BackupDNSEnabled {
+		a.dnsProbeKey, a.dnsProbeAt = probeKey, time.Now()
+		a.dnsProbeDNS, a.dnsProbeSwitched = effective, switched
 	}
 	if switched {
 		a.dnsNote = "已切换备用 DNS"

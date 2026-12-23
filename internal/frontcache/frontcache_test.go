@@ -159,3 +159,37 @@ func TestConcurrentCacheAccess(t *testing.T) {
 		}
 	}
 }
+
+// Direct DoH unreachable must not tax every reconnect with the
+// full race timeout: a failed ResolveVia is negative-cached for
+// NegativeTTL, then retried (Liu log 2026-12-23: config_ms=3702
+// on every connect, pinned_server_ip=0/1).
+func TestResolveViaNegativeCache(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 42, 0, 0, time.Local)
+	var calls atomic.Int32
+	c := NewWithServerLookups(func() time.Time { return now }, map[string]LookupFunc{
+		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, error) {
+			calls.Add(1)
+			return nil, errors.New("context deadline exceeded")
+		},
+	})
+	if _, _, err := c.ResolveVia("1.1.1.1", "jp.example.com"); err == nil {
+		t.Fatal("first resolve must fail")
+	}
+	if _, _, err := c.ResolveVia("1.1.1.1", "jp.example.com"); err == nil {
+		t.Fatal("negative-cached resolve must still fail explicitly")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("negative cache must suppress retry, calls=%d", calls.Load())
+	}
+	now = now.Add(NegativeTTL + time.Second)
+	if _, _, err := c.ResolveVia("1.1.1.1", "jp.example.com"); err == nil {
+		t.Fatal("resolve after negative TTL must retry and fail")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("retry after negative TTL expected, calls=%d", calls.Load())
+	}
+	if c.Cached("jp.example.com") {
+		t.Fatal("negative entry must not count as cached IP")
+	}
+}
