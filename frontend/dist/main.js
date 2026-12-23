@@ -996,6 +996,18 @@ function renderNodes() {
       else { expandedNodeGroups.has(name) ? expandedNodeGroups.delete(name) : expandedNodeGroups.add(name); renderNodes(); }
     };
     cap.appendChild(fold);
+    const bolt = document.createElement("span");
+    bolt.className = "groupCapsuleBolt";
+    bolt.textContent = "⚡";
+    bolt.title = "测速该分组";
+    bolt.onclick = (ev) => {
+      ev.stopPropagation();
+      selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes();
+      const gid = (grp && grp.id) || ((byGroup.get(name)[0] || {}).groupId) || "manual";
+      const total = nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid)).length;
+      run(() => testGroupDelays(gid, total));
+    };
+    cap.appendChild(bolt);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
     capsuleBar.appendChild(cap);
   }
@@ -1187,17 +1199,16 @@ function currentGroupNodes() {
   const gid = currentGroupId();
   return nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid));
 }
-$("testAllBtn").onclick = () => run(async () => {
+async function testGroupDelays(groupId, total) {
   if (testing) return;
   if (!hasMethod("TestGroupDelays") && !hasMethod("TestAllDelays")) { setMessage(t("testAllUnsupported")); return; }
   testing = true;
   $("testAllBtn").disabled = true;
   $("testProgress").hidden = false;
-  // 只测当前选中分组（自建 1 个只测 1 个，良心云 48 只测 48）
-  setProgress(0, currentGroupNodes().length);
+  setProgress(0, total);
   try {
     const results = hasMethod("TestGroupDelays")
-      ? await App().TestGroupDelays(currentGroupId())
+      ? await App().TestGroupDelays(groupId)
       : await App().TestAllDelays();
     (results || []).forEach((r) => {
       const n = nodes.find((x) => x.id === r.id);
@@ -1210,7 +1221,10 @@ $("testAllBtn").onclick = () => run(async () => {
     $("testProgress").hidden = true;
     renderNodes();
   }
-});
+}
+// 只测当前选中分组（自建 1 个只测 1 个，良心云 48 只测 48）；
+// 分组胶囊 ⚡ 测任意分组（Liu）。
+$("testAllBtn").onclick = () => run(() => testGroupDelays(currentGroupId(), currentGroupNodes().length));
 $("cancelTestBtn").onclick = () => run(async () => {
   if (hasMethod("CancelDelayTest")) await App().CancelDelayTest();
   setMessage(t("testCancelled"));

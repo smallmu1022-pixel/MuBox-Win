@@ -1061,6 +1061,8 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 
 .groupInfoLine{margin:6px 2px 10px;padding:8px 12px;border-radius:12px;background:var(--surface2,rgba(127,127,127,.12));font-size:13px}
 .groupCapsuleFold{margin-left:6px;opacity:.75}
+.groupCapsuleBolt{flex:0 0 auto;font-size:13px;opacity:.8;padding:0 2px;border-radius:50%}
+.groupCapsuleBolt:hover{opacity:1}
 .foldBtn{margin-right:4px}
 
 /* 主界面顶部防误触（Liu）：胶囊间距加大、模式两按钮分隔、点击区不贴边 */
