@@ -1659,3 +1659,75 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .bottomRoundIcon { width: 32px; height: 32px; font-size: 14px; }
 #bottomTraffic { margin-top: 7px; }
 #page-dashboard .homeFoot { margin-top: 4px; }
+
+/* 860x600 固定窗口全界面适配（Liu 2026-12-23 按预览图改：整体左右
+   太长，窗口 1024→860 宽、高 600 不变）。窗口在 app 代码固定
+   （DisableResize + Min/Max 同为 860x600，旧 window.json 大尺寸不恢复）。
+   布局定死：侧栏 148px（预览图），内容区约 676px、主界面 630px 居中，
+   主界面一屏不滚动（猫 124px 不变），其余页面纵向滚动、横向不溢出。
+   注意 860 < 980，旧媒体查询会触发（侧栏 164、四排降双排），本层在
+   文件末尾逐项覆盖：四排恢复真四排（卡约 160px，名称省略不重叠）。 */
+.sidebar {
+  width: 148px; flex: 0 0 148px;
+  margin: 2px 0 8px 8px; padding: 9px 7px;
+}
+.navItem { padding: 5px 7px; font-size: 12px; }
+.navGroup { padding: 8px 7px 2px; }
+.navRow { padding: 5px 7px; font-size: 12px; }
+.navRow select { width: 64px; padding: 3px 4px; font-size: 11.5px; }
+
+.content { padding: 10px 14px; overflow-x: hidden; }
+.page, .message { max-width: 676px; }
+#page-nodes { max-width: 676px; }
+#page-dashboard { max-width: 630px; }
+.card, .formCard { padding: 11px 12px; }
+.textInputWide { flex-basis: 220px; }
+
+/* 主界面：630px 居中，胶囊一行不换行、节点名省略，底部三卡各约 203px */
+#page-dashboard .homeHead { gap: 12px; flex-wrap: nowrap; }
+#page-dashboard .statusCapsule { padding: 4px 12px; font-size: 12.5px; white-space: nowrap; }
+#page-dashboard .modeCapsule button { padding: 4px 13px; white-space: nowrap; }
+#page-dashboard .capsuleRow { gap: 12px; flex-wrap: nowrap; }
+#page-dashboard .infoCapsule { padding: 5px 11px; max-width: 49%; min-width: 0; }
+#page-dashboard .trafficCardRow { gap: 10px; }
+#page-dashboard .homeBottomBar { gap: 8px; }
+#page-dashboard .bottomCell { padding: 6px 4px; min-width: 0; }
+#page-dashboard .bottomCellSub { font-size: 11px; }
+#bottomTraffic { font-size: 14px; white-space: nowrap; }
+
+/* 节点页：工具栏换行不溢出，搜索框收窄；四排恢复真四排 */
+.toolbar { gap: 5px; }
+.toolbar button, .toolbar select { padding: 5px 8px; font-size: 12px; }
+.searchInput { flex: 1 1 120px; min-width: 104px; }
+.groupCapsule { padding: 5px 9px; font-size: 11.5px; }
+#page-nodes.nodeLayout4 .nodeList {
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+}
+#page-nodes.nodeLayout4 .nodeRow { padding: 5px 6px; gap: 4px; }
+#page-nodes.nodeLayout4 .nodeRow .flagIcon { width: 15px; height: 11px; flex: none; }
+#page-nodes.nodeLayout4 .nodeRow .nName { font-size: 11.5px; }
+#page-nodes.nodeLayout4 .nodeRow .nSub { font-size: 9.5px; }
+#page-nodes.nodeLayout2 .nodeRow .nName { font-size: 12.5px; }
+
+/* 服务器配置：三列字段在 676px 内每列约 210px，前置双列保持 */
+#manualEditPanel .editFields { gap: 5px 9px; }
+#manualEditPanel .candidateList { max-height: 220px; }
+.candidateRow .cGroup { max-width: 84px; }
+
+/* 设置页行内控件：676px 内不挤压，宽输入/下拉收一档 */
+#page-route .rsActions { gap: 5px; }
+#crsUrl { flex-basis: 180px; }
+#comboExit { flex-basis: 150px; }
+#exitNodeSelect { max-width: 210px; }
+.ruleRowBtns select { max-width: 132px; }
+#page-connect select, #page-dns .editRow > select { max-width: 140px; }
+#routeTestTarget, #routeTestProcess, #dnsQueryHost { flex-basis: 160px; }
+#page-perapp .filterCapsule button { padding: 4px 9px; font-size: 11.5px; }
+#page-perapp .capsuleBtn { padding: 5px 9px; font-size: 11.5px; }
+#processRules { max-height: 280px; }
+#logView { max-height: 340px; }
+
+/* 弹窗/菜单：380px 在 860 窗内居中不超宽，菜单限宽限高 */
+.socksDialog { width: min(380px, 94vw); }
+.menu { max-width: 220px; }
+.addMenu { min-width: 164px; }
