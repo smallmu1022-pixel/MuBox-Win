@@ -1022,7 +1022,15 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
 .groupCapsule.active .groupCapsuleDot { background: #2ee06f; box-shadow: 0 0 8px rgba(46,224,111,.9); }
 .groupCapsuleCount { font-size: 11px; opacity: .75; background: rgba(127,140,160,.22); border-radius: 999px; padding: 1px 7px; }
 
-.radioRow { display: flex; align-items: center; gap: 10px; padding: 8px 2px; cursor: pointer; }
+/* 订阅选项弹窗紧凑排版（Liu）：单选+名称同行左对齐，不留大片空白 */
+.dnsServerGroup { padding: 8px 2px 6px; border-bottom: 1px solid var(--border); }
+.dnsServerTitle { font-size: 15px; margin-bottom: 4px; }
+.radioRow { display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 5px 2px; cursor: pointer; font-size: 14px; line-height: 1.35; }
+.radioRow input[type="radio"] { width: 16px; height: 16px; flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
+#importPreviewOverlay .socksDialog { width: min(400px, 94vw); }
+#importPreviewOverlay .switchRow { padding: 9px 2px; }
+#importPreviewOverlay h2 { margin-bottom: 4px; }
+#importPreviewOverlay .row { margin-top: 12px; }
 
 /* 主界面集中一屏（Liu）：900x600 及默认尺寸不上下滑动 */
 #page-dashboard { max-width: 760px; }

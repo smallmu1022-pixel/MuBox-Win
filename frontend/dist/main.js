@@ -1243,9 +1243,12 @@ function buildOptionsControls(g) {
   };
   const autoUpdate = mkSwitch("autoUpdate", null, g.autoUpdate);
   const dnsPreResolve = mkSwitch("dnsPreResolve", "dnsPreResolveSub", g.dnsPreResolve !== false);
+  const serverGroup = document.createElement("div");
+  serverGroup.className = "dnsServerGroup";
   const serverLabel = document.createElement("div");
+  serverLabel.className = "dnsServerTitle";
   serverLabel.textContent = t("dnsServer");
-  wrap.appendChild(serverLabel);
+  serverGroup.appendChild(serverLabel);
   const radios = [];
   [["cloudflare", "Cloudflare (1.1.1.1)"], ["google", "Google (8.8.8.8)"],
    ["alidns", t("aliDns") + " (223.5.5.5)"]].forEach(([value, label]) => {
@@ -1257,9 +1260,12 @@ function buildOptionsControls(g) {
     input.value = value;
     input.checked = (g.dnsPreResolveServer || "cloudflare") === value;
     radios.push(input);
-    row.append(input, document.createTextNode(" " + label));
-    wrap.appendChild(row);
+    const text = document.createElement("span");
+    text.textContent = label;
+    row.append(input, text);
+    serverGroup.appendChild(row);
   });
+  wrap.appendChild(serverGroup);
   const dnsOverride = mkSwitch("dnsOverride", "dnsOverrideSub", g.dnsOverride);
   return {
     el: wrap,

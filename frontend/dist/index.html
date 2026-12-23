@@ -617,11 +617,11 @@
         <span class="rowText"><span data-i18n="dnsPreResolve">DNS 预解析</span><span class="rowSub" data-i18n="dnsPreResolveSub">将节点域名预解析为 IP，绕过 DNS 污染</span></span>
         <span class="switch"><input type="checkbox" id="importPreviewDns" checked /><span class="track"></span></span>
       </label>
-      <div class="fieldRow">
-        <span data-i18n="dnsServer">DNS 服务器</span>
-        <label class="radioRow"><input type="radio" name="optDnsServer" value="cloudflare" checked /> Cloudflare (1.1.1.1)</label>
-        <label class="radioRow"><input type="radio" name="optDnsServer" value="google" /> Google (8.8.8.8)</label>
-        <label class="radioRow"><input type="radio" name="optDnsServer" value="alidns" /> <span data-i18n="aliDns">阿里 DNS</span> (223.5.5.5)</label>
+      <div class="dnsServerGroup">
+        <div class="dnsServerTitle" data-i18n="dnsServer">DNS 服务器</div>
+        <label class="radioRow"><input type="radio" name="optDnsServer" value="cloudflare" checked /><span>Cloudflare (1.1.1.1)</span></label>
+        <label class="radioRow"><input type="radio" name="optDnsServer" value="google" /><span>Google (8.8.8.8)</span></label>
+        <label class="radioRow"><input type="radio" name="optDnsServer" value="alidns" /><span><span data-i18n="aliDns">阿里 DNS</span> (223.5.5.5)</span></label>
       </div>
       <label class="switchRow">
         <span class="rowText"><span data-i18n="dnsOverride">DNS 覆写</span><span class="rowSub" data-i18n="dnsOverrideSub">将预解析的 IP 覆写进配置</span></span>
