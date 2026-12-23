@@ -21,6 +21,7 @@ import (
 	"mubox-win/internal/core"
 	"mubox-win/internal/frontcache"
 	"mubox-win/internal/group"
+	"mubox-win/internal/lifecycle"
 	"mubox-win/internal/node"
 	"mubox-win/internal/processlist"
 	"mubox-win/internal/settings"
@@ -91,6 +92,7 @@ type App struct {
 	fronts           *frontcache.Cache
 	stopPoll         chan struct{}
 	quitting         bool
+	windowHidden     bool           // hidden to tray: frontend polling must stop
 	exitOnce         sync.Once      // real-exit watchdog, armed once
 	pendingImp       *pendingImport // fetched import awaiting save confirmation
 	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
@@ -125,7 +127,7 @@ func (a *App) startup(ctx context.Context) {
 	autoStartLaunch := launchedByAutoStart()
 	if (a.settings.StartMinimized || autoStartLaunch) && a.ctx != nil {
 		runtime.WindowHide(a.ctx)
-		trimMemoryAsync()
+		a.setWindowHidden(true)
 	}
 	if a.settings.AutoCheckUpdate {
 		go func() {
@@ -140,22 +142,65 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-// beforeClose intercepts the window X button: hide to the system tray
-// instead of exiting, so the proxy connection and tray icon stay alive.
-// Only the tray menu's 退出 (which sets quitting) truly exits.
+// setWindowHidden records tray-hidden state and tells the
+// frontend, whose 2s status poll / 1s duration timer must stop
+// while hidden: WebView2 does not reliably report document.hidden
+// for a host-hidden window, so the renderer kept waking (and
+// GetStatus kept triggering front DNS warmup) after "closing"
+// (Liu 2026-12-23: 软件关闭，系统进程还在后台活跃）.
+func (a *App) setWindowHidden(hidden bool) {
+	a.mu.Lock()
+	a.windowHidden = hidden
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx != nil {
+		runtime.EventsEmit(ctx, "window-visibility", hidden)
+	}
+	if hidden {
+		trimMemoryAsync()
+	}
+}
+
+// WindowHidden lets the frontend learn the initial state when the
+// app starts minimized/autostart-hidden, before any event fires.
+func (a *App) WindowHidden() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.windowHidden
+}
+
+// showWindow is the one tray-restore path: unhide and resume
+// frontend polling immediately.
+func (a *App) showWindow() {
+	if a.ctx == nil {
+		return
+	}
+	runtime.WindowUnminimise(a.ctx)
+	runtime.WindowShow(a.ctx)
+	a.setWindowHidden(false)
+}
+
+// beforeClose intercepts the window X button. Auto判定
+// (lifecycle.DecideClose): connected + close-to-tray on hides to
+// tray so the proxy stays up; disconnected (or close-to-tray off)
+// truly exits, so no MuBox/WebView2 process group lingers in
+// Task Manager after the user closed the app.
 func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Lock()
-	quitting := a.quitting || !a.settings.CloseToTray
-	if quitting {
+	action := lifecycle.DecideClose(a.settings.CloseToTray, a.engine.Running(), a.quitting)
+	if action == lifecycle.Quit {
 		a.quitting = true
 	}
 	a.mu.Unlock()
-	if quitting {
+	if action == lifecycle.Quit {
 		a.armExitWatchdog()
+		// Restore TUN/system proxy before the window goes away;
+		// shutdown() also stops the engine, this is idempotent.
+		a.Disconnect()
 		return false // allow close: real exit path
 	}
 	runtime.WindowHide(ctx)
-	trimMemoryAsync()
+	a.setWindowHidden(true)
 	return true // prevent close: minimized to tray, connection untouched
 }
 
@@ -168,25 +213,25 @@ func trimMemoryAsync() {
 }
 
 // HideToTray is called directly by the self-drawn titlebar X
-// (frameless window): hide to tray, connection untouched. This
-// does not rely on OnBeforeClose firing for runtime.WindowClose,
-// which Liu's device showed exiting instead of hiding. Only the
-// tray 退出 (quitting) truly exits; if the user disabled
-// close-to-tray in settings, X quits as configured.
+// (frameless window). Same auto判定 as beforeClose
+// (lifecycle.DecideClose): connected hides to tray with the
+// connection untouched; disconnected truly exits instead of
+// leaving the process group resident. This does not rely on
+// OnBeforeClose firing for runtime.WindowClose, which Liu's
+// device showed exiting instead of hiding.
 func (a *App) HideToTray() {
 	a.mu.Lock()
-	quitting := a.quitting
-	closeToTray := a.settings.CloseToTray
+	action := lifecycle.DecideClose(a.settings.CloseToTray, a.engine.Running(), a.quitting)
 	a.mu.Unlock()
 	if a.ctx == nil {
 		return
 	}
-	if quitting || !closeToTray {
+	if action == lifecycle.Quit {
 		a.quitApp()
 		return
 	}
 	runtime.WindowHide(a.ctx)
-	trimMemoryAsync()
+	a.setWindowHidden(true)
 }
 
 // quitApp is the one real-exit path (tray 退出, or window X with
@@ -1213,10 +1258,7 @@ func (a *App) runTray() {
 		OnSelect: func(id int) {
 			switch {
 			case id == trayShow:
-				if a.ctx != nil {
-					runtime.WindowUnminimise(a.ctx)
-					runtime.WindowShow(a.ctx)
-				}
+				a.showWindow()
 			case id == trayConnect:
 				a.Connect()
 			case id == trayDisconnect:
@@ -1252,10 +1294,7 @@ func (a *App) runTray() {
 			}
 		},
 		OnDoubleClick: func() {
-			if a.ctx != nil {
-				runtime.WindowUnminimise(a.ctx)
-				runtime.WindowShow(a.ctx)
-			}
+			a.showWindow()
 		},
 	})
 }

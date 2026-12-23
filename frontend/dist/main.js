@@ -16,6 +16,7 @@ let fullLog = "";
 let processFilter = "all";
 let connectedSinceMs = 0;
 let wasConnected = false;
+let trayHidden = false; // backend window-visibility: hidden to tray, stop polling
 let exitIpFetchToken = 0;
 let lastExitNodeKey = "";
 const collapsedGroups = new Set();
@@ -81,7 +82,7 @@ const I18N = {
     addSubUnsupported: "此构建不支持添加订阅。", fillImport: "请先粘贴节点链接。",
     autoConnect: "自动连接", autoConnectSub: "启动应用后自动连接上次节点",
     autoStartNoConnect: "开机自启不连接", autoStartNoConnectSub: "登录后以管理员权限静默驻托盘、不自动连接，打开不再弹授权",
-    closeToTray: "关闭窗口最小化到托盘", closeToTraySub: "点窗口关闭按钮时隐藏到系统托盘，连接保持",
+    closeToTray: "关闭窗口最小化到托盘", closeToTraySub: "连接中点关闭隐藏到托盘保连接；未连接点关闭直接退出",
     proxyPort: "代理端口", proxyPortSub: "本地 Mixed 代理端口，改动需重连",
     allowLan: "允许来自局域网的连接", allowLanSub: "代理端口监听局域网地址",
     latencyConcurrency: "延迟测试并发数", latencyConcurrencySub: "一键测速时同时测试的节点数",
@@ -246,7 +247,7 @@ const I18N = {
     fillImport: "Paste node links first.",
     autoConnect: "Auto Connect", autoConnectSub: "Connect to the last node on startup",
     autoStartNoConnect: "Start at Logon Without Connecting", autoStartNoConnectSub: "Starts elevated in the tray at logon without connecting; no UAC prompt when opening",
-    closeToTray: "Close to Tray", closeToTraySub: "Closing the window hides it to the system tray; connection stays up",
+    closeToTray: "Close to Tray", closeToTraySub: "Connected: close hides to tray, connection stays up. Disconnected: close quits",
     proxyPort: "Proxy Port", proxyPortSub: "Local mixed proxy port; reconnect to apply",
     allowLan: "Allow LAN Connections", allowLanSub: "Listen on LAN addresses for the proxy port",
     latencyConcurrency: "Delay Test Concurrency", latencyConcurrencySub: "Nodes tested at once in Test All",
@@ -575,7 +576,7 @@ if (typeof systemDarkQuery.addEventListener === "function") {
 (function initWindowControls() {
   const rt = () => window.runtime || {};
   $("winMinBtn").onclick = () => { if (rt().WindowMinimise) rt().WindowMinimise(); };
-  // 红叉直达后端 HideToTray：点 X 隐藏进托盘不断连，托盘退出才真退出
+  // 红叉直达后端 HideToTray：连接中隐藏进托盘不断连，未连接真退出
   // （不依赖 WindowClose 触发 OnBeforeClose，真机曾直接退出）
   $("winCloseBtn").onclick = async () => {
     try { if (window.go && window.go.main && window.go.main.App) await window.go.main.App.HideToTray(); return; } catch (e) {}
@@ -734,7 +735,9 @@ function fmtDuration(ms) {
 function updateConnDuration() {
   // Hidden to tray: skip DOM writes so Chromium can trim/freeze the
   // renderer instead of being woken every second (memory, Liu 212MB).
-  if (document.hidden) return;
+  // trayHidden is backend-reported: WebView2 does not reliably set
+  // document.hidden when the host window is hidden to tray.
+  if (document.hidden || trayHidden) return;
   if (connectedSinceMs) $("connDuration").textContent = fmtDuration(Date.now() - connectedSinceMs);
 }
 setInterval(updateConnDuration, 1000);
@@ -1328,6 +1331,12 @@ try {
     });
     window.runtime.EventsOn("update-check", (ev) => {
       if (ev) showUpdateResult(ev);
+    });
+    // Backend tray hide/show: stop/start polling deterministically
+    // instead of trusting document.hidden in WebView2.
+    window.runtime.EventsOn("window-visibility", (hidden) => {
+      trayHidden = !!hidden;
+      if (!trayHidden) { pollStatus(); updateConnDuration(); }
     });
   }
 } catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
@@ -2861,7 +2870,7 @@ function pollStatus() {
   // sees the status and the wakeups block Chromium memory trimming.
   // visibilitychange below refreshes immediately on restore, so the
   // first frame back is never stale.
-  if (polling || connecting || document.hidden) return;
+  if (polling || connecting || document.hidden || trayHidden) return;
   polling = true;
   App().GetStatus()
     .then(renderStatus)
@@ -2872,6 +2881,15 @@ setInterval(pollStatus, 2000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { pollStatus(); updateConnDuration(); }
 });
+// A second launch surfaces this window directly (single-instance),
+// bypassing the backend show path: focus means visible again.
+window.addEventListener("focus", () => {
+  if (trayHidden) { trayHidden = false; pollStatus(); updateConnDuration(); }
+});
+// Started minimized/autostart-hidden: learn it before first poll.
+if (hasMethod("WindowHidden")) {
+  App().WindowHidden().then((h) => { trayHidden = !!h; }).catch(() => {});
+}
 
 /* 固定标准大小：不再监听 resize 保存尺寸；位置由后端 window.json 恢复 */
 
