@@ -518,12 +518,18 @@
         <div id="dnsQueryResult" class="diagResult muted" style="white-space:pre-line"></div>
         <div class="diagRow">
           <span class="rowText"><span>流量明细排行（今日）</span><span class="rowSub">按进程 / 域名聚合今日流量</span></span>
-          <button id="trafficRankBtn" type="button">查看排行</button>
+          <span class="diagBtns">
+            <button id="trafficRankBtn" type="button">查看排行</button>
+            <button id="trafficRankToggleBtn" type="button" aria-expanded="true" aria-controls="trafficRankResult" hidden>折叠</button>
+          </span>
         </div>
-        <div id="trafficRankResult" class="diagResult muted" style="white-space:pre-line"></div>
+        <div id="trafficRankResult" class="diagResult muted" style="white-space:pre-line" hidden></div>
         <div class="diagRow">
           <span class="rowText"><span>查看运行配置</span><span class="rowSub">当前生成的 sing-box 配置（凭据已打码）</span></span>
-          <button id="exportConfigBtn" type="button">查看</button>
+          <span class="diagBtns">
+            <button id="exportConfigBtn" type="button">查看</button>
+            <button id="exportConfigToggleBtn" type="button" aria-expanded="true" aria-controls="exportConfigResult" hidden>折叠</button>
+          </span>
         </div>
         <pre id="exportConfigResult" class="logView" hidden></pre>
       </div>

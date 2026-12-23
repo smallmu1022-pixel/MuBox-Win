@@ -443,6 +443,10 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 /* ---------- 诊断 / 流量 ---------- */
 .diagResult { font-size: 13px; padding: 0 2px 8px; min-height: 1em; word-break: break-all; }
 .diagResult:empty { display: none; }
+.diagBtns { display: flex; gap: 8px; flex: 0 0 auto; }
+.diagBtns > button { white-space: nowrap; }
+#trafficRankResult[hidden], #exportConfigResult[hidden],
+#trafficRankToggleBtn[hidden], #exportConfigToggleBtn[hidden] { display: none; }
 .statGrid3 { grid-template-columns: 1fr 1fr 1fr; margin-bottom: 16px; }
 
 .capsuleRow { display: flex; gap: 12px; justify-content: center; margin-top: 16px; flex-wrap: wrap; }

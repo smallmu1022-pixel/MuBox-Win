@@ -2759,9 +2759,26 @@ $("dnsQueryBtn").onclick = () => run(async () => {
   $("dnsQueryResult").textContent = hasMethod("DNSQueryDiag")
     ? await App().DNSQueryDiag($("dnsQueryHost").value.trim()) : "当前版本不支持";
 });
+function showCollapsible(resultId, toggleId) {
+  const el = $(resultId), btn = $(toggleId);
+  el.hidden = false;
+  if (btn) { btn.hidden = false; btn.textContent = "折叠"; btn.setAttribute("aria-expanded", "true"); }
+}
+function wireCollapseToggle(resultId, toggleId) {
+  const btn = $(toggleId);
+  if (!btn) return;
+  btn.onclick = () => {
+    const el = $(resultId);
+    el.hidden = !el.hidden;
+    btn.textContent = el.hidden ? "展开" : "折叠";
+    btn.setAttribute("aria-expanded", String(!el.hidden));
+  };
+}
+wireCollapseToggle("trafficRankResult", "trafficRankToggleBtn");
+wireCollapseToggle("exportConfigResult", "exportConfigToggleBtn");
 $("exportConfigBtn").onclick = () => run(async () => {
   const el = $("exportConfigResult");
-  el.hidden = false;
+  showCollapsible("exportConfigResult", "exportConfigToggleBtn");
   el.textContent = hasMethod("ExportRunningConfig") ? await App().ExportRunningConfig() : "当前版本不支持";
 });
 $("exportLog").onclick = () => run(async () => {
@@ -2897,6 +2914,7 @@ if ($("failoverSave")) $("failoverSave").onclick = () => run(async () => {
   await saveSettings(); setMessage("健康监测已保存");
 });
 if ($("trafficRankBtn")) $("trafficRankBtn").onclick = () => run(async () => {
+  showCollapsible("trafficRankResult", "trafficRankToggleBtn");
   if (!hasMethod("TrafficRanking")) { $("trafficRankResult").textContent = "不支持"; return; }
   const list = await App().TrafficRanking();
   $("trafficRankResult").textContent = (list && list.length)
