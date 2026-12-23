@@ -638,7 +638,21 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	if exit.Transport == "ws" {
 		wsDiag = fmt.Sprintf(" ws_path_len=%d ws_host=%v ws_max_early_data=%d", len(exit.Path), exit.Host != "", exit.MaxEarlyData)
 	}
-	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d%s", exit.Name, frontNames, exit.Transport, exit.Security, exit.HasVLESSEncryption(), hitExit, exitOverride, len(serverIP), len(jobs), wsDiag))
+	// Front field presence (flow/enc/fp/alpn/sni, never values
+	// beyond the flow/fp spellings): the exit line alone could
+	// not show whether a 良心云 front lost its encryption or
+	// flow, which is exactly what a garbage SOCKS version byte
+	// through the chain points at.
+	nodeDiag := func(n *node.Node) string {
+		return fmt.Sprintf("%s/%s/flow=%s/enc=%v/fp=%s/alpn=%v/sni=%v",
+			n.Transport, n.Security, n.Flow, n.HasVLESSEncryption(),
+			n.FP, n.ALPN, n.SNI != "")
+	}
+	frontDiag := make([]string, 0, len(fronts))
+	for _, f := range fronts {
+		frontDiag = append(frontDiag, nodeDiag(f))
+	}
+	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v exit_fields=%s front_fields=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d%s", exit.Name, frontNames, exit.Transport, exit.Security, exit.HasVLESSEncryption(), nodeDiag(exit), frontDiag, hitExit, exitOverride, len(serverIP), len(jobs), wsDiag))
 	// Kernel log always lands in core.log: info level when the
 	// running-log switch is on, warn level (errors only) when it
 	// is off. Gating the file on the switch meant a core that

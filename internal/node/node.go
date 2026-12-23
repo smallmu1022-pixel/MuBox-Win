@@ -471,7 +471,11 @@ func ParseLink(raw string) (*Node, error) {
 				n.Security = "tls"
 			}
 		default:
-			if n.SNI != "" && n.Transport != "tcp" {
+			// Android infers TLS from an explicit SNI on every
+			// transport, TCP included; excluding TCP dialed
+			// plaintext VLESS at a TLS server, which resets
+			// the connection.
+			if n.SNI != "" {
 				n.Security = "tls"
 			}
 		}
@@ -666,20 +670,40 @@ func normalizeVLESSEncryption(raw string) (string, bool) {
 	keys := 0
 	paddingPhase := true
 	for i, seg := range parts[3:] {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
+		// No TrimSpace: a leading space here is an unencoded
+		// "+" from the share link (see below), not padding.
+		if strings.TrimSpace(seg) == "" {
 			return "", false
 		}
 		if paddingPhase && len(seg) < 20 {
 			parts[3+i] = seg
 			continue
 		}
-		seg = strings.TrimRight(seg, "=")
-		data, err := base64.RawURLEncoding.DecodeString(seg)
+		// Panels emit key segments in standard base64 as often
+		// as rawurl, and an unencoded "+" in a share link
+		// reaches us as a space after query decoding. Rejecting
+		// those silently dropped the whole encryption layer
+		// (flow kept), so the client spoke Vision to a server
+		// expecting the encryption handshake: chained SOCKS
+		// read a garbage version byte and direct dials were
+		// forcibly closed (良心云 TCP nodes, Liu log
+		// 2026-12-23). Accept every base64 spelling and
+		// re-encode as the rawurl form the kernel parses.
+		seg = strings.ReplaceAll(seg, " ", "+")
+		var data []byte
+		var err error
+		for _, enc := range []*base64.Encoding{
+			base64.RawURLEncoding, base64.URLEncoding,
+			base64.StdEncoding, base64.RawStdEncoding,
+		} {
+			if data, err = enc.DecodeString(seg); err == nil {
+				break
+			}
+		}
 		if err != nil || (len(data) != 32 && len(data) != 1184) {
 			return "", false
 		}
-		parts[3+i] = seg
+		parts[3+i] = base64.RawURLEncoding.EncodeToString(data)
 		keys++
 		paddingPhase = false
 	}

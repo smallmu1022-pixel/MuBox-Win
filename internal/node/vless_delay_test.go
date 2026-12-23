@@ -144,3 +144,48 @@ func TestVlessEncryptionFromClashAndSingBox(t *testing.T) {
 		t.Fatal("sing-box encryption dropped")
 	}
 }
+
+// 良心云 TCP+TLS nodes (Liu log 2026-12-23 16:33): as chain
+// fronts the SOCKS handshake read garbage version byte 8 and
+// direct dials were forcibly closed — the signature of the
+// encryption layer being silently dropped while flow stayed.
+// Panels emit the encryption key segment in standard base64
+// (+, /, = padding), and an unencoded "+" in a share link
+// arrives as a space after query decoding; both spellings
+// must normalize to the rawurl form the kernel parses.
+func TestVlessEncryptionStandardBase64Key(t *testing.T) {
+	// 32-byte key whose standard base64 is
+	// +//+AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw= and whose
+	// rawurl form is -__-AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw.
+	want := "mlkem768x25519plus.native.0rtt.-__-AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw"
+	for _, link := range []string{
+		// Percent-encoded standard base64.
+		"vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.%2B%2F%2F%2BAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw%3D&security=tls&sni=example.com&flow=xtls-rprx-vision&type=tcp#SG",
+		// Raw "+" unencoded: query decoding turns it into a space.
+		"vless://00000000-1111-2222-3333-444444444444@example.com:443?encryption=mlkem768x25519plus.native.0rtt.+//+AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxw=&security=tls&sni=example.com&flow=xtls-rprx-vision&type=tcp#SG",
+	} {
+		n := mustParse(t, link)
+		if !n.HasVLESSEncryption() {
+			t.Fatalf("encryption dropped for %q", link)
+		}
+		out := n.Outbound("front-0")
+		if out["encryption"] != want {
+			t.Fatalf("encryption = %v, want %v", out["encryption"], want)
+		}
+		if _, has := out["flow"]; has {
+			t.Fatalf("flow must not be emitted over encryption: %v", out)
+		}
+	}
+}
+
+// Android infers TLS from an explicit SNI on TCP too; Win
+// excluded TCP and dialed plaintext at a TLS server.
+func TestVlessTcpSniInfersTls(t *testing.T) {
+	n := mustParse(t, "vless://00000000-1111-2222-3333-444444444444@example.com:443?sni=example.com&type=tcp#SG")
+	if n.Security != "tls" {
+		t.Fatalf("security = %q, want tls", n.Security)
+	}
+	if _, has := n.Outbound("proxy")["tls"]; !has {
+		t.Fatal("tls block missing from outbound")
+	}
+}
