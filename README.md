@@ -1,6 +1,9 @@
 # MuBox-Win
 
-![最新版本](https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.0.0-blue)
+[![最新版本](https://img.shields.io/github/v/release/smallmu1022-pixel/MuBox-Win?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/smallmu1022-pixel/MuBox-Win/releases/latest)
+[![许可证 GPL-3.0](https://img.shields.io/github/license/smallmu1022-pixel/MuBox-Win?label=%E8%AE%B8%E5%8F%AF%E8%AF%81)](LICENSE)
+[![下载量](https://img.shields.io/github/downloads/smallmu1022-pixel/MuBox-Win/total?label=%E4%B8%8B%E8%BD%BD%E9%87%8F)](https://github.com/smallmu1022-pixel/MuBox-Win/releases)
+![平台 Windows](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2F11%2064%E4%BD%8D-blue)
 
 MuBox 的 Windows 桌面版，界面与操作对齐安卓版 MuBox。内嵌
 sing-box v1.15.0-beta.4 内核，固定 800×600 窗口，关闭窗口最小化到
@@ -44,6 +47,7 @@ sing-box v1.15.0-beta.4 内核，固定 800×600 窗口，关闭窗口最小化�
 产物中下载安装包。构建使用 Go + Wails v2，内核为 sing-box
 v1.15.0-beta.4（含 VLESS encryption 客户端补丁）。
 
-## 许可证
+## 开源协议
 
-GPL-3.0，见 [LICENSE](LICENSE)。
+本项目采用 **GPL-3.0** 公开协议开源，完整协议文本见
+[LICENSE](LICENSE)。使用、分发与修改请遵守 GPL-3.0 条款。
