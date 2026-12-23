@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -112,6 +113,7 @@ func (a *App) startup(ctx context.Context) {
 	autoStartLaunch := launchedByAutoStart()
 	if (a.settings.StartMinimized || autoStartLaunch) && a.ctx != nil {
 		runtime.WindowHide(a.ctx)
+		trimMemoryAsync()
 	}
 	if a.settings.AutoCheckUpdate {
 		go func() {
@@ -140,7 +142,16 @@ func (a *App) beforeClose(ctx context.Context) bool {
 		return false // allow close: real exit path
 	}
 	runtime.WindowHide(ctx)
+	trimMemoryAsync()
 	return true // prevent close: minimized to tray, connection untouched
+}
+
+// trimMemoryAsync returns idle Go heap to the OS after the window
+// hides to tray or the core disconnects, so task manager does not
+// keep showing the peak RSS (Liu: 212 MB group). Async: the forced
+// GC never blocks the UI/tray action that triggered it.
+func trimMemoryAsync() {
+	go debug.FreeOSMemory()
 }
 
 // HideToTray is called directly by the self-drawn titlebar X
@@ -165,6 +176,7 @@ func (a *App) HideToTray() {
 		return
 	}
 	runtime.WindowHide(a.ctx)
+	trimMemoryAsync()
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -568,8 +580,13 @@ func (a *App) connectLocked() Status {
 // Disconnect stops the kernel and restores system routing.
 func (a *App) Disconnect() Status {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.disconnectLocked()
+	st := a.disconnectLocked()
+	a.mu.Unlock()
+	// Core stopped: its heap (rule sets, connection buffers) is now
+	// idle; hand it back instead of holding peak RSS. Not in
+	// disconnectLocked, so Reconnect does not pay a GC mid-restart.
+	trimMemoryAsync()
+	return st
 }
 
 func (a *App) disconnectLocked() Status {

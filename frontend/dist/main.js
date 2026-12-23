@@ -753,6 +753,9 @@ function fmtDuration(ms) {
   return h > 0 ? pad(h) + ":" + pad(m) + ":" + pad(sec) : pad(m) + ":" + pad(sec);
 }
 function updateConnDuration() {
+  // Hidden to tray: skip DOM writes so Chromium can trim/freeze the
+  // renderer instead of being woken every second (memory, Liu 212MB).
+  if (document.hidden) return;
   if (connectedSinceMs) $("connDuration").textContent = fmtDuration(Date.now() - connectedSinceMs);
 }
 setInterval(updateConnDuration, 1000);
@@ -2813,14 +2816,22 @@ try {
 } catch (e) { /* 本地存储不可用时默认中文，settings 到达后恢复 */ }
 run(refresh);
 let polling = false;
-setInterval(() => {
-  if (polling || connecting) return;
+function pollStatus() {
+  // Hidden to tray: do not wake the renderer/bridge every 2s; nobody
+  // sees the status and the wakeups block Chromium memory trimming.
+  // visibilitychange below refreshes immediately on restore, so the
+  // first frame back is never stale.
+  if (polling || connecting || document.hidden) return;
   polling = true;
   App().GetStatus()
     .then(renderStatus)
     .catch(() => { /* 轮询失败静默，下轮再试 */ })
     .finally(() => { polling = false; });
-}, 2000);
+}
+setInterval(pollStatus, 2000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { pollStatus(); updateConnDuration(); }
+});
 
 /* 固定标准大小：不再监听 resize 保存尺寸；位置由后端 window.json 恢复 */
 
