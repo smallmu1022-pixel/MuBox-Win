@@ -1073,3 +1073,10 @@ html[data-theme="dark"] .nodeRow, html[data-theme="dark"] .sidebar {
   #page-dashboard .capsuleRow { margin-top: 10px; gap: 22px; }
   #page-dashboard .homeHead { gap: 22px; }
 }
+
+/* 节点多列网格（Liu 双排/四排）：随窗口宽自适应 */
+.nodeList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 1280px) { .nodeList { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1600px) { .nodeList { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .nodeList { grid-template-columns: minmax(0, 1fr); } }
+.nodeRow { min-width: 0; }
