@@ -21,16 +21,9 @@ let selectedNodeGroup = "";
 const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
-let messageTimer = 0;
 function setMessage(text) {
-  // Bottom status line: never show long save/reconnect notices (Liu:
-  // 清除底部字样), and auto-clear so nothing lingers at the bottom.
-  const s = text || "";
-  if (/需断开重连|需重启核心|Reconnect to Apply|下次连接生效|当前连接未变更/.test(s)) { $("message").textContent = ""; return; }
-  const short = s.split("\n")[0];
-  $("message").textContent = short.length > 70 ? short.slice(0, 70) + "…" : short;
-  clearTimeout(messageTimer);
-  if (s) messageTimer = setTimeout(() => { $("message").textContent = ""; }, 4000);
+  // Bottom green hint text removed (Liu 2026-12-23: 下面的绿色
+  // 提示字样取消掉). Call sites stay harmless no-ops.
 }
 function errText(e) { return (e && e.message) ? e.message : String(e); }
 async function run(fn) {

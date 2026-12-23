@@ -171,14 +171,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .primaryBtn:hover { background: var(--accent); opacity: 0.88; }
 .smallBtn { padding: 5px 12px; font-size: 13px; border-radius: 8px; }
 
-.message {
-  max-width: 860px;
-  margin: 6px auto 0;
-  min-height: 1.4em;
-  font-size: 14px;
-  color: var(--accent-text);
-  word-break: break-all;
-}
 
 /* ---------- 主界面 ---------- */
 .homeHead { display: flex; align-items: center; gap: 18px; margin-bottom: 4px; }
@@ -1199,7 +1191,6 @@ button { padding: 6px 12px; font-size: 13px; border-radius: 10px; }
 input[type="text"], input[type="password"], input[type="number"], textarea, select {
   padding: 7px 11px; font-size: 13px; border-radius: 10px;
 }
-.message { max-width: min(980px, 100%); font-size: 13px; }
 .addBtn { width: 34px; height: 34px; font-size: 20px; }
 .addMenu { top: 40px; min-width: 180px; }
 .layoutIconBtn { width: 36px; height: 36px; }
@@ -1354,7 +1345,6 @@ button, input, select, textarea { font-family: inherit; letter-spacing: inherit;
 .page { max-width: 840px; }
 #page-nodes { max-width: 860px; }
 #page-dashboard { max-width: 720px; }
-.message { max-width: 840px; }
 
 /* 标题层级：所有页面/子页面一致 */
 .pageTitle { font-size: 18px; font-weight: 650; letter-spacing: .2px; margin: 0 0 9px; }
@@ -1368,7 +1358,7 @@ input[type="text"], input[type="password"], input[type="number"],
 textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 .diagRow, .ruleList li, .fieldRow, .radioRow, .radioGroup label,
 .candidateRow, .groupCapsule, .candidateGroupCapsule, .filterCapsule button,
-.socksDialog, .message, .sortToggle { font-size: 13px; }
+.socksDialog, .sortToggle { font-size: 13px; }
 .navItem { font-weight: 500; }
 .navItem.active { font-weight: 650; }
 .fieldRow { font-size: 12.5px; color: var(--muted); }
@@ -1435,7 +1425,7 @@ textarea, select, .searchInput, .infoRow, .switchRow, .editRow,
 .switch input:checked + .track::after { transform: translateX(15px); }
 
 .content { padding: 10px 16px; overflow-x: hidden; }
-.page, .message { max-width: 816px; }
+.page { max-width: 816px; }
 #page-nodes { max-width: 816px; }
 #page-dashboard { max-width: 680px; }
 .pageTitle { font-size: 17px; margin: 0 0 7px; }
@@ -1529,7 +1519,6 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .row > button { flex: 0 0 auto; white-space: nowrap; }
 .diagResult { font-size: 12px; line-height: 1.45; max-height: 132px; overflow-y: auto; }
 .logView { font-size: 11px; line-height: 1.4; max-height: 300px; }
-.message { font-size: 12px; margin: 6px auto 0; }
 
 /* 连接与启动：9 行一卡，600 高内一屏 */
 #page-connect .switchRow, #page-connect .editRow { padding: 5px 2px; }
@@ -1673,7 +1662,7 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .navRow select { width: 64px; padding: 3px 4px; font-size: 11.5px; }
 
 .content { padding: 10px 14px; overflow-x: hidden; }
-.page, .message { max-width: 676px; }
+.page { max-width: 676px; }
 #page-nodes { max-width: 676px; }
 #page-dashboard { max-width: 630px; }
 .card, .formCard { padding: 11px 12px; }
@@ -1788,7 +1777,7 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
    弹窗 380px、菜单限宽 220px 在 800 窗内不超宽；横向不溢出。
    主界面纵向布局（猫 flex 居中、信息卡下移、底部三卡贴边）
    高度不变，沿用上一层。 */
-.page, .message { max-width: 616px; }
+.page { max-width: 616px; }
 #page-nodes { max-width: 616px; }
 #page-dashboard { max-width: 600px; }
 #page-nodes.nodeLayout4 .nodeRow { padding: 5px 5px; gap: 3px; }
@@ -1844,21 +1833,15 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 
 /* 卡片信息缩小 + 主界面不可滑动（Liu 2026-12-23）。
    根因：.content overflow-y:auto 且仪表盘 min-height 用满后
-   底部 .message（min-height 1.4em+margin）把内容撑过一屏，
+   底部提示行把内容撑过一屏（提示行已按 Liu 要求删除），
    主界面能上下滑动。修法：仪表盘激活时内容区禁滚、仪表盘
-   高度精确一屏、message 改底部浮层不占高；信息卡/底部三卡
+   高度精确一屏；信息卡/底部三卡
    字号内边距再收一档，连接时长行+重连按钮出现也不溢出。 */
 .content:has(> #page-dashboard.active) { overflow-y: hidden; }
 #page-dashboard.active {
   height: calc(100vh - 50px); min-height: 0; overflow: hidden;
 }
-.content:has(> #page-dashboard.active) > .message {
-  position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: 6px; margin: 0; min-height: 0; max-width: 600px;
-  font-size: 11.5px; text-align: center; pointer-events: none;
-  z-index: 5;
-}
-#page-dashboard .trafficCard { padding: 5px 14px; }
+.content:has(> #page-dashboard.active) > #page-dashboard .trafficCard { padding: 5px 14px; }
 #page-dashboard .trafficCardRow { padding: 3px 2px; font-size: 12px; }
 #page-dashboard .trafficCardRow .statValue { font-size: 12.5px; }
 #page-dashboard .trafficCard .smallBtn { padding: 2px 9px; font-size: 11.5px; }
