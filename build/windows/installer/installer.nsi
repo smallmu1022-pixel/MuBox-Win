@@ -134,8 +134,14 @@ Section "MuBox" SecMain
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  ; If MuBox is currently running the exe is locked and NSIS shows its
-  ; retry/abort dialog; close MuBox (including the tray) and retry.
+  ; Close any running MuBox (including tray-resident) before
+  ; overwriting: a locked exe made NSIS prompt retry/abort, and
+  ; aborting left the old version in place while the finish page
+  ; launched the old tray instance, so the upgraded app appeared
+  ; unable to open (Liu 2026-12-23). User data in %AppData%\MuBox
+  ; is untouched.
+  nsExec::Exec 'taskkill /IM ${PRODUCT_EXE} /F'
+  Sleep 800
   File "/oname=${PRODUCT_EXE}" "${SOURCE_EXE}"
   File "/oname=LICENSE.txt" "${LICENSE_FILE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

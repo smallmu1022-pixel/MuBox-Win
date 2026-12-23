@@ -760,6 +760,13 @@ $("catBtn").onclick = () => run(async () => {
     connecting = false;
     renderStatus(st);
     if (st && st.message) setMessage(st.message);
+    // The green prompt line was removed at Liu's request, so a
+    // failed start was completely silent — the cat simply did
+    // nothing. Surface connect failures in a dialog he can
+    // screenshot; success/disconnect stay quiet.
+    if (st && !st.connected && st.message && st.message !== "已断开") {
+      window.alert("连接失败：" + st.message);
+    }
   } finally {
     connecting = false;
     renderStatus(await App().GetStatus().catch(() => status || {}));

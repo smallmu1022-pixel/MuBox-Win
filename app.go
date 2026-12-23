@@ -473,18 +473,23 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		exitOverride = g.DNSOverrideEnabled()
 	}
 	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d", exit.Name, frontNames, hitExit, exitOverride, len(serverIP), len(jobs)))
+	// Kernel log always lands in core.log: info level when the
+	// running-log switch is on, warn level (errors only) when it
+	// is off. Gating the file on the switch meant a core that
+	// refused to start left no log to send back at all (Liu
+	// 2026-12-23: cannot start, cannot send a log).
 	logLevel := "warn"
 	logOutputPath := ""
 	if a.settings.RunningLog {
 		logLevel = "info"
-		if p, perr := configFilePath("core.log"); perr == nil {
-			logOutputPath = p
-			_ = os.MkdirAll(filepath.Dir(p), 0o700)
-			// Info-level kernel log is append-only; cap it before
-			// the core starts so it cannot grow to hundreds of MB
-			// and make the log page unreadable.
-			capLogFile(p, 8<<20, 1<<20)
-		}
+	}
+	if p, perr := configFilePath("core.log"); perr == nil {
+		logOutputPath = p
+		_ = os.MkdirAll(filepath.Dir(p), 0o700)
+		// Kernel log is append-only; cap it before the core
+		// starts so it cannot grow to hundreds of MB and make
+		// the log page unreadable.
+		capLogFile(p, 8<<20, 1<<20)
 	}
 	mixedListen := "127.0.0.1"
 	if a.settings.AllowLAN {
@@ -556,12 +561,12 @@ func (a *App) connectLocked() Status {
 	a.logLocked(fmt.Sprintf("connect timing config_ms=%d", time.Since(connectStart).Milliseconds()))
 	if err != nil {
 		tray.SetConnected(false)
-		a.logLocked("connect config error: " + err.Error())
+		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
 	if err := a.engine.Start(cfg); err != nil {
 		tray.SetConnected(false)
-		a.logLocked("connect error: " + err.Error())
+		a.logErrorLocked("connect error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
 	if a.settings.TakeoverMode == "system" {
@@ -905,6 +910,13 @@ func (a *App) GetRunningLog() string {
 			b.WriteString(tail)
 		}
 	}
+	if crashPath, cerr := configFilePath("crash.log"); cerr == nil {
+		if tail := readLogTail(crashPath, 32<<10); tail != "" {
+			hasContent = true
+			b.WriteString("\n--- 启动崩溃 crash.log ---\n")
+			b.WriteString(tail)
+		}
+	}
 	if !hasContent {
 		return b.String() + "暂无日志（开启运行日志开关后重新连接，再点查看）"
 	}
@@ -953,10 +965,22 @@ func capLogFile(path string, maxBytes, keepBytes int64) {
 	_ = os.WriteFile(path, []byte(tail), 0o600)
 }
 
+// logErrorLocked records a failure line even when the running-log
+// switch is off: the switch controls routine recording, but a
+// connect that cannot start must always leave evidence in
+// running.log for the log page / export.
+func (a *App) logErrorLocked(line string) {
+	a.writeLogLocked(line)
+}
+
 func (a *App) logLocked(line string) {
 	if !a.settings.RunningLog {
 		return
 	}
+	a.writeLogLocked(line)
+}
+
+func (a *App) writeLogLocked(line string) {
 	path, err := configFilePath("running.log")
 	if err != nil {
 		return

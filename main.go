@@ -2,7 +2,10 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 
 	"github.com/wailsapp/wails/v2"
@@ -23,8 +26,27 @@ func main() {
 	// setting: no hard memory limit, so heavy traffic can still grow
 	// the heap instead of GC-thrashing against a cap.
 	debug.SetGCPercent(50)
+	// A startup crash must never be silent: record it where the
+	// log page reads from and show it, instead of the app simply
+	// "not opening" with nothing to send back (Liu 2026-12-23).
+	defer func() {
+		if r := recover(); r != nil {
+			msg := fmt.Sprintf("MuBox 启动崩溃: %v", r)
+			if dir, err := os.UserConfigDir(); err == nil {
+				p := filepath.Join(dir, "MuBox", "crash.log")
+				_ = os.MkdirAll(filepath.Dir(p), 0o700)
+				_ = os.WriteFile(p, []byte(msg+"\n\n"+string(debug.Stack())), 0o600)
+			}
+			winreg.ShowErrorBox(msg)
+			os.Exit(1)
+		}
+	}()
 	if !winreg.AcquireSingleInstance() {
-		return // another MuBox is already running (tray)
+		// Another MuBox is already running (usually hidden in the
+		// tray after an upgrade install): surface its window
+		// instead of exiting silently.
+		winreg.BringExistingToFront()
+		return
 	}
 	app := NewApp()
 	err := wails.Run(&options.App{

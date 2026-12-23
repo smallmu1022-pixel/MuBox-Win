@@ -9,3 +9,5 @@ func ClearSystemProxy() error                             { return nil }
 func ClearSystemProxyIfOurs(port int) error               { return nil }
 func FlushDNSCache()                                      {}
 func AcquireSingleInstance() bool                         { return true }
+func BringExistingToFront()                               {}
+func ShowErrorBox(text string)                            {}

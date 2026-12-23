@@ -191,6 +191,31 @@ func refreshWinInet() {
 	proc.Call(0, 37, 0, 0) // INTERNET_OPTION_REFRESH
 }
 
+// BringExistingToFront shows and foregrounds the already-running
+// MuBox window. A second launch used to exit silently when the
+// first instance sat hidden in the tray, which reads as "the app
+// cannot open at all" after an upgrade install (Liu 2026-12-23).
+func BringExistingToFront() {
+	user32 := syscall.NewLazyDLL("user32.dll")
+	title, _ := syscall.UTF16PtrFromString("MuBox")
+	hwnd, _, _ := user32.NewProc("FindWindowW").Call(0, uintptr(unsafe.Pointer(title)))
+	if hwnd == 0 {
+		return
+	}
+	user32.NewProc("ShowWindow").Call(hwnd, 9) // SW_RESTORE
+	user32.NewProc("SetForegroundWindow").Call(hwnd)
+}
+
+// ShowErrorBox displays a modal error dialog. Used for startup
+// crashes, where no window/log page exists yet to report through.
+func ShowErrorBox(text string) {
+	user32 := syscall.NewLazyDLL("user32.dll")
+	body, _ := syscall.UTF16PtrFromString(text)
+	caption, _ := syscall.UTF16PtrFromString("MuBox")
+	user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(body)),
+		uintptr(unsafe.Pointer(caption)), 0x10) // MB_ICONERROR
+}
+
 // AcquireSingleInstance creates a named mutex; false means another
 // MuBox instance already holds it. Fails open on errors.
 func AcquireSingleInstance() bool {

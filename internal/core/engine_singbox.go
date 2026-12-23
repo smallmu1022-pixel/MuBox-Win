@@ -24,9 +24,22 @@ type singBoxEngine struct {
 	cancel   context.CancelFunc
 }
 
-func (e *singBoxEngine) Start(configJSON []byte) error {
+func (e *singBoxEngine) Start(configJSON []byte) (err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// A kernel panic during create/start (full-kernel code paths
+	// the slim registry never reached) must surface as a connect
+	// error the UI can show, not kill the app silently.
+	defer func() {
+		if r := recover(); r != nil {
+			e.instance = nil
+			if e.cancel != nil {
+				e.cancel()
+				e.cancel = nil
+			}
+			err = fmt.Errorf("内核启动崩溃: %v", r)
+		}
+	}()
 	if e.instance != nil {
 		return fmt.Errorf("内核已在运行，请先断开")
 	}
