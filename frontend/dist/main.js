@@ -1415,14 +1415,17 @@ $("groupEditSave").onclick = () => run(async () => {
     renderStatus(await App().RenameGroup(g.id, $("groupEditName").value.trim()));
     await refresh();
     const fresh = groups.find((x) => x.id === g.id);
-    if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); openGroupEdit(fresh); }
+    if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); }
+    // Liu 2026-12-23: 保存后编辑画面消失，不再重开回显。
+    $("groupEditPanel").hidden = true;
+    grpEditing = null;
     return;
   }
   if (!hasMethod("EditSubscription") || !hasMethod("SetGroupOptions")) {
     setMessage(t("editSubUnsupported")); return;
   }
   // 先读勾选再保存，避免保存途中刷新重渲染把勾选冲掉；
-  // 选项先落盘，再改名/地址，最后刷新并重开编辑回显验证。
+  // 选项先落盘，再改名/地址，最后刷新；保存后画面消失（Liu 2026-12-23）。
   const o = grpEditOptions.read();
   const name = $("groupEditName").value.trim();
   const url = $("groupEditUrl").value.trim();
@@ -1431,7 +1434,10 @@ $("groupEditSave").onclick = () => run(async () => {
   showResult(await App().EditSubscription(g.id, name, url));
   await refresh();
   const fresh = groups.find((x) => x.id === g.id);
-  if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); openGroupEdit(fresh); setMessage("已保存"); }
+  if (fresh) { selectedNodeGroup = fresh.name; renderNodes(); }
+  $("groupEditPanel").hidden = true;
+  grpEditing = null;
+  setMessage("已保存");
 });
 function showGroupMenu(g, x, y) {
   const isSub = g.kind === "subscription";
