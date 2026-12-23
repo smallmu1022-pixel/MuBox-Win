@@ -509,7 +509,30 @@ async function saveSettings() {
 /* ---------- 页面切换 ---------- */
 let currentPage = "dashboard";
 const pageHistory = [];
+// 网络诊断：点返回（或切走）恢复原样——清空全部检测结果/输入、收起排行与运行配置，
+// 下次进入是初始页面；在途检测用序号作废，迟到结果不再回写已清空的页面（Liu 2026-12-23）
+let diagRunSeq = 0;
+function resetDiagnosePage() {
+  diagRunSeq++;
+  ["diagConnResult", "dnsLeakResult", "diagRouteResult", "dnsQueryResult",
+   "trafficRankResult", "exportConfigResult"].forEach((id) => {
+    const el = $(id); if (el) el.textContent = "";
+  });
+  ["routeTestTarget", "routeTestProcess", "dnsQueryHost"].forEach((id) => {
+    const el = $(id); if (el) el.value = "";
+  });
+  [["trafficRankResult", "trafficRankToggleBtn"],
+   ["exportConfigResult", "exportConfigToggleBtn"]].forEach(([resultId, toggleId]) => {
+    const el = $(resultId), btn = $(toggleId);
+    if (el) el.hidden = true;
+    if (btn) { btn.hidden = true; btn.textContent = "折叠"; btn.setAttribute("aria-expanded", "true"); }
+  });
+  const leakBtn = $("dnsLeakBtn"); if (leakBtn) leakBtn.disabled = false;
+  const content = document.querySelector(".content");
+  if (content) content.scrollTop = 0;
+}
 function gotoPage(page, isBack) {
+  if (currentPage === "diagnose" && page !== "diagnose") resetDiagnosePage();
   if (!isBack && page !== currentPage) pageHistory.push(currentPage);
   currentPage = page;
   document.querySelectorAll(".navItem").forEach((b) =>
@@ -1846,8 +1869,10 @@ $("addPinned").onclick = () => run(async () => {
 
 /* ---------- 网络诊断 / 检查更新 ---------- */
 $("diagConnBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
   $("diagConnResult").textContent = t("querying");
   const ip = await refreshExitIp();
+  if (seq !== diagRunSeq) return; // 已返回恢复原样，迟到结果不回写
   $("diagConnResult").textContent = ip
     ? t("diagConnOk", { ip: (settings && settings.hideExitIp) ? t("exitIpHidden") : ip })
     : t("diagConnFail");
@@ -1865,8 +1890,10 @@ $("diagRouteBtn").onclick = () => run(async () => {
   const process = $("routeTestProcess").value.trim();
   if (!target) { setMessage(t("routeTestNeedTarget")); $("routeTestTarget").focus(); return; }
   if (!hasMethod("RouteTest")) { $("diagRouteResult").textContent = t("routeTestUnsupported"); return; }
+  const seq = diagRunSeq;
   $("diagRouteResult").textContent = t("routeTesting");
   const res = await App().RouteTest(target, process);
+  if (seq !== diagRunSeq) return;
   const lines = [];
   const rTarget = pick(res, "target");
   const action = pick(res, "action");
@@ -1882,10 +1909,12 @@ $("diagRouteBtn").onclick = () => run(async () => {
 });
 $("dnsLeakBtn").onclick = () => run(async () => {
   if (!hasMethod("DNSLeakTest")) { $("dnsLeakResult").textContent = t("dnsLeakUnsupported"); return; }
+  const seq = diagRunSeq;
   $("dnsLeakBtn").disabled = true;
   $("dnsLeakResult").textContent = t("dnsLeakChecking");
   try {
     const res = await App().DNSLeakTest();
+    if (seq !== diagRunSeq) return;
     const lines = [];
     const verdict = pick(res, "verdict", "result", "message");
     const resolver = pick(res, "systemResolver", "resolver", "systemDns");
@@ -2806,9 +2835,12 @@ function downloadText(filename, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 $("dnsQueryBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
   $("dnsQueryResult").textContent = "查询中…";
-  $("dnsQueryResult").textContent = hasMethod("DNSQueryDiag")
+  const text = hasMethod("DNSQueryDiag")
     ? await App().DNSQueryDiag($("dnsQueryHost").value.trim()) : "当前版本不支持";
+  if (seq !== diagRunSeq) return;
+  $("dnsQueryResult").textContent = text;
 });
 function showCollapsible(resultId, toggleId) {
   const el = $(resultId), btn = $(toggleId);
@@ -2828,9 +2860,12 @@ function wireCollapseToggle(resultId, toggleId) {
 wireCollapseToggle("trafficRankResult", "trafficRankToggleBtn");
 wireCollapseToggle("exportConfigResult", "exportConfigToggleBtn");
 $("exportConfigBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
   const el = $("exportConfigResult");
   showCollapsible("exportConfigResult", "exportConfigToggleBtn");
-  el.textContent = hasMethod("ExportRunningConfig") ? await App().ExportRunningConfig() : "当前版本不支持";
+  const text = hasMethod("ExportRunningConfig") ? await App().ExportRunningConfig() : "当前版本不支持";
+  if (seq !== diagRunSeq) return;
+  el.textContent = text;
 });
 $("exportLog").onclick = () => run(async () => {
   const text = hasMethod("GetRunningLog") ? await App().GetRunningLog() : "";
@@ -2974,9 +3009,11 @@ if ($("failoverSave")) $("failoverSave").onclick = () => run(async () => {
   await saveSettings(); setMessage("健康监测已保存");
 });
 if ($("trafficRankBtn")) $("trafficRankBtn").onclick = () => run(async () => {
+  const seq = diagRunSeq;
   showCollapsible("trafficRankResult", "trafficRankToggleBtn");
   if (!hasMethod("TrafficRanking")) { $("trafficRankResult").textContent = "不支持"; return; }
   const list = await App().TrafficRanking();
+  if (seq !== diagRunSeq) return;
   $("trafficRankResult").textContent = (list && list.length)
     ? list.map((r, i) => (i + 1) + ". " + r.key + "  ↓" + fmtBytes(r.download) + " ↑" + fmtBytes(r.upload)).join("\n")
     : "今日暂无流量明细（连接后产生流量再看）";
