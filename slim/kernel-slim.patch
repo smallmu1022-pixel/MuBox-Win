@@ -84,7 +84,7 @@ diff --git a/protocol/vless/mubox_encryption.go b/protocol/vless/mubox_encryptio
 new file mode 100644
 --- /dev/null
 +++ b/protocol/vless/mubox_encryption.go
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,258 @@
 +package vless
 +
 +// lx: parsing for the VLESS `encryption` spec string (SPEC 032). Kept in its own
@@ -165,6 +165,11 @@ new file mode 100644
 +	headerDone bool
 +	pending    []byte
 +}
++
++// Upstream lets sing-vmess Vision / CastReader find the
++// encryption CommonConn beneath this wrapper; without it the
++// wrapper hides the TLS-like conn Vision looks for.
++func (c *responseAddonStripConn) Upstream() any { return c.Conn }
 +
 +func (c *responseAddonStripConn) Read(b []byte) (int, error) {
 +	if len(c.pending) > 0 {

@@ -861,9 +861,25 @@ func (a *App) currentFront() string {
 	return ""
 }
 
-// ExitIP queries the public exit IP through the current system route.
+// ExitIP queries the public exit IP. When connected it MUST go
+// through the mixed inbound: a plain request from MuBox.exe hits
+// the own-process direct rule inside TUN and exits locally (or is
+// refused outright on Liu's network — api.ipify.org direct was
+// actively refused, exit IP stayed blank while the proxy itself
+// carried DNS fine, log 2026-12-23 13:44). The own-process rule
+// is scoped to tun-in, so mixed-inbound traffic truly traverses
+// the selected exit/chain. Disconnected: direct system route.
 func (a *App) ExitIP() string {
+	a.mu.Lock()
+	running := a.engine.Running()
+	port := a.settings.ProxyPort
+	a.mu.Unlock()
 	client := &http.Client{Timeout: 10 * time.Second}
+	if running && port > 0 {
+		if proxyURL, perr := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port)); perr == nil {
+			client.Transport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+		}
+	}
 	resp, err := client.Get("https://api.ipify.org")
 	if err != nil {
 		return "查询失败: " + err.Error()

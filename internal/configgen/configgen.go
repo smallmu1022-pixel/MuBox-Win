@@ -684,13 +684,26 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 			if len(frontTags) == 1 {
 				out["detour"] = frontTags[0]
 			} else {
+				// Nested selector like the main config: default is
+				// the first checked front, urltest is a member.
+				// Detouring straight into urltest made the first
+				// clash delay dial depend on urltest history that
+				// does not exist yet in a throwaway core (self-built
+				// SOCKS/Vision chain delay stuck at 503/504 while
+				// fronts TCP-pinged fine, Liu log 2026-12-23).
 				gtag := fmt.Sprintf("test-%d-front", i)
 				outbounds = append(outbounds, map[string]any{
 					"type": "urltest", "tag": gtag, "outbounds": frontTags,
 					"url": delayTestURL(testURL), "interval": "5m", "tolerance": 50,
 					"interrupt_exist_connections": false,
 				})
-				out["detour"] = gtag
+				stag := fmt.Sprintf("test-%d-front-sel", i)
+				outbounds = append(outbounds, map[string]any{
+					"type": "selector", "tag": stag,
+					"outbounds": append([]string{frontTags[0], gtag}, frontTags[1:]...),
+					"default":   frontTags[0],
+				})
+				out["detour"] = stag
 			}
 		}
 		outbounds = append(outbounds, out)

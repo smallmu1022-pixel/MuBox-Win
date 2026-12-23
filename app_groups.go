@@ -987,6 +987,15 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		}
 	}
 
+	// Chain exits measure the WHOLE chain (front handshake +
+	// exit handshake + TLS to probe): the plain 5s latency
+	// timeout cut that off as 503/504 even when every front
+	// TCP-pinged at ~60ms (Liu self-built group, 2026-12-23).
+	// Floor the core timeout at 15s when any chain exit is in
+	// the set; single-node tests keep the configured timeout.
+	if len(chainFronts) > 0 && timeoutMs < 15000 {
+		timeoutMs = 15000
+	}
 	// Core URL-test phase (HY2 / QUIC / chain exit only).
 	if len(coreIdx) > 0 {
 		coreNodes := make([]*node.Node, len(coreIdx))
@@ -1065,6 +1074,34 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 					a.mu.Unlock()
 				}
 			}
+			// Per-front whole-chain retry: a multi-front exit
+			// measures through the selector default (first
+			// front); if that front is dead the whole chain
+			// showed timeout even though other checked fronts
+			// work. Retry each checked front alone (real whole
+			// chain each time) until one passes.
+			for j, n := range coreNodes {
+				fronts := chainFronts[n.Name]
+				if len(fronts) < 2 || coreResults[j].DelayMs > 0 {
+					continue
+				}
+				for _, f := range fronts {
+					one := map[string][]*node.Node{n.Name: {f}}
+					r, rerr := a.runDelayCore(ctx, []*node.Node{n}, one,
+						serverIP, delayTestURL, timeoutMs, 1,
+						func(res delay.Result) { emit(res, false) })
+					if rerr == "" && len(r) == 1 && r[0].DelayMs > 0 {
+						coreResults[j] = r[0]
+						results[coreIdx[j]] = r[0]
+						a.mu.Lock()
+						a.logLocked(fmt.Sprintf(
+							"delay test chain retry: %s ok via front %s (%dms)",
+							n.Name, f.Name, r[0].DelayMs))
+						a.mu.Unlock()
+						break
+					}
+				}
+			}
 		}
 	}
 	a.mu.Lock()
@@ -1091,11 +1128,16 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 	a.mu.Lock()
 	runningLog := a.settings.RunningLog
 	a.mu.Unlock()
+	// Delay core logs to its OWN file: sharing core.log meant the
+	// main core's next start truncated/overwrote the delay errors,
+	// so a self-built chain 503 left no cause in the exported log
+	// (Liu log 2026-12-23: only clash_api 503, no kernel error).
 	logOutputPath := ""
 	if runningLog {
-		if p, perr := configFilePath("core.log"); perr == nil {
+		if p, perr := configFilePath("delay-core.log"); perr == nil {
 			logOutputPath = p
 			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+			_ = os.WriteFile(p, nil, 0o600)
 		}
 	}
 	cfg, tags, err := configgen.GenerateDelayTestWithChainLog(nodes, delayClashPort, delayTestURL, chainFronts, serverIP, logOutputPath)
@@ -1140,7 +1182,49 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 				onResult(r)
 			}
 		})
+	a.logDelayCoreErrors(logOutputPath, results)
 	return results, ""
+}
+
+// logDelayCoreErrors copies the last kernel ERROR lines from the
+// delay core into the running log when any core-tested node
+// failed, so the exported log carries the real dial/handshake
+// cause instead of only clash_api 503/504. Lines are kernel log
+// text (outbound tags, destinations, errors) — no credentials.
+func (a *App) logDelayCoreErrors(path string, results []delay.Result) {
+	if path == "" {
+		return
+	}
+	failed := false
+	for _, r := range results {
+		if r.DelayMs <= 0 {
+			failed = true
+		}
+	}
+	if !failed {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if len(data) > 256<<10 {
+		data = data[len(data)-(256<<10):]
+	}
+	var errs []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, "ERROR") {
+			errs = append(errs, strings.TrimSpace(line))
+		}
+	}
+	if len(errs) > 12 {
+		errs = errs[len(errs)-12:]
+	}
+	a.mu.Lock()
+	for _, line := range errs {
+		a.logLocked("delay core: " + line)
+	}
+	a.mu.Unlock()
 }
 
 // logDelaySummary records per-protocol pass/fail counts and one

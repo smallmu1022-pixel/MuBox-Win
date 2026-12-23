@@ -266,3 +266,32 @@ func TestDomainDoHHostsResolveViaBootstrap(t *testing.T) {
 		t.Fatalf("bootstrap must fall back to an IP literal when local DoH is a domain: %s", s)
 	}
 }
+
+// Global mode + chain: final stays proxy (chain exit) even when
+// the smart DefaultRule is direct, remote DNS detours through the
+// chain, and no smart rule-set/process rules leak in.
+func TestGlobalChainConfig(t *testing.T) {
+	exit := mustParse(t, "socks://u:p@203.0.113.1:1080#UK-SOCKS")
+	f1 := mustParse(t, "socks://u:p@203.0.113.2:1080#JP01")
+	f2 := mustParse(t, "socks://u:p@203.0.113.3:1080#JP02")
+	raw, err := Generate(exit, Options{
+		TUNEnabled: true, Smart: false, DefaultRule: "direct",
+		Fronts: []*node.Node{f1, f2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := decode(t, raw)
+	if cfg["route"].(map[string]any)["final"] != "proxy" {
+		t.Fatalf("global final must be proxy chain exit: %s", raw)
+	}
+	s := string(raw)
+	for _, want := range []string{`"detour": "detour-sel"`, `"tag": "remote-dns"`, `"detour": "proxy"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("global chain config missing %s: %s", want, s)
+		}
+	}
+	if strings.Contains(s, "rule_set") {
+		t.Fatalf("global config must not carry smart rule sets: %s", s)
+	}
+}

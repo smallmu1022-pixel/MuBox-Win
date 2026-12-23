@@ -159,15 +159,21 @@ func TestGenerateDelayTestChainFronts(t *testing.T) {
 		order = append(order, m["tag"].(string))
 		byTag[m["tag"].(string)] = m
 	}
-	want := "[test-0-front-0 test-0-front-1 test-0-front test-0 direct]"
+	want := "[test-0-front-0 test-0-front-1 test-0-front test-0-front-sel test-0 direct]"
 	if fmt.Sprint(order) != want {
 		t.Fatalf("order=%v want %v", order, want)
 	}
-	if byTag["test-0"]["detour"] != "test-0-front" {
+	// Exit detours via nested selector (default first front), not
+	// straight into urltest with no history in a throwaway core.
+	if byTag["test-0"]["detour"] != "test-0-front-sel" {
 		t.Fatalf("exit detour=%v", byTag["test-0"]["detour"])
 	}
 	if byTag["test-0-front"]["type"] != "urltest" {
 		t.Fatal("front group not urltest")
+	}
+	if byTag["test-0-front-sel"]["type"] != "selector" ||
+		byTag["test-0-front-sel"]["default"] != "test-0-front-0" {
+		t.Fatalf("front selector wrong: %v", byTag["test-0-front-sel"])
 	}
 	// Single front: direct detour, no urltest.
 	raw, _, err = GenerateDelayTestWithChain([]*node.Node{exit}, 19090, "",

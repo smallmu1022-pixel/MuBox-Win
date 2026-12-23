@@ -113,8 +113,8 @@ func TestWiringNormalizeFillsAndValidates(t *testing.T) {
 }
 
 func TestDNSStrategyAuto(t *testing.T) {
-	if StrategyForIPv6(true) != "prefer_ipv4" || StrategyForIPv6(false) != "prefer_ipv4" {
-		t.Fatal("auto must stay dual-stack prefer_ipv4 even with global IPv6")
+	if StrategyForIPv6(true) != "ipv4_only" || StrategyForIPv6(false) != "ipv4_only" {
+		t.Fatal("auto must be ipv4_only even with global IPv6 (AAAA steers Edge into dead IPv6 egress)")
 	}
 	manual := Settings{DNSStrategy: "ipv4_only"}
 	if manual.EffectiveDNSStrategy() != "ipv4_only" {
@@ -125,7 +125,7 @@ func TestDNSStrategyAuto(t *testing.T) {
 	if auto.DNSStrategy != "auto" {
 		t.Fatal("auto must survive Normalize")
 	}
-	if e := auto.EffectiveDNSStrategy(); e != "prefer_ipv4" {
-		t.Fatalf("auto must resolve to prefer_ipv4, got %s", e)
+	if e := auto.EffectiveDNSStrategy(); e != "ipv4_only" {
+		t.Fatalf("auto must resolve to ipv4_only, got %s", e)
 	}
 }
