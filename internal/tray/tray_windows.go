@@ -139,7 +139,7 @@ func catIcon(connected bool) (uintptr, error) {
 	if icon, ok := catIcons[connected]; ok && icon != 0 {
 		return icon, nil
 	}
-	data, err := caticon.ICO(connected, []int{16, 20, 24, 32, 40, 48})
+	data, err := caticon.ICO(connected, caticon.TraySizes)
 	if err != nil {
 		return 0, err
 	}
@@ -159,11 +159,17 @@ func catIcon(connected bool) (uintptr, error) {
 	cx, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
 	cy, _, _ := procGetSystemMetrics.Call(smCySmIcon)
 	if cx == 0 {
-		cx = 32
+		cx = 16
 	}
 	if cy == 0 {
-		cy = 32
+		cy = 16
 	}
+	// Load at 2x the tray slot (clamped 32-64, all exact entries in
+	// TraySizes): the shell downscales to the slot, which stays
+	// sharp on high-DPI taskbars instead of upscaling a 16px bitmap
+	// (the blurry tray cat Liu reported).
+	cx = min(max(cx*2, 32), 64)
+	cy = min(max(cy*2, 32), 64)
 	icon, _, callErr := procLoadImageW.Call(0,
 		uintptr(unsafe.Pointer(utf16(tmpName))),
 		imageIcon, cx, cy, lrLoadFromFile)

@@ -165,6 +165,23 @@ func (n *Node) parseAdvanced(q url.Values) {
 	if v := get("headers"); v != "" {
 		n.TransportHeaders = parseHeadersJSON(v)
 	}
+	if v := get("extra_headers"); v != "" && len(n.TransportHeaders) == 0 {
+		// HTTP proxy links carry headers as "Name: value" lines
+		// (Android parseExtraHeaders); dropping them loses e.g.
+		// the Host some HTTP proxies route on.
+		headers := map[string]string{}
+		for _, line := range strings.FieldsFunc(v, func(r rune) bool {
+			return r == '\n' || r == '\r' || r == ';'
+		}) {
+			name, value, found := strings.Cut(strings.TrimSpace(line), ":")
+			if found && strings.TrimSpace(name) != "" && strings.TrimSpace(value) != "" {
+				headers[strings.TrimSpace(name)] = strings.TrimSpace(value)
+			}
+		}
+		if len(headers) > 0 {
+			n.TransportHeaders = headers
+		}
+	}
 	n.HTTPMethod = get("method", "http_method")
 	// WebSocket early data: ed/eh are the Xray spellings, the long
 	// forms come from mihomo/sing-box conversions. The path-embedded
@@ -432,6 +449,15 @@ func (n *Node) encodeAdvancedParams(q url.Values) {
 	if n.GRPCPermitWithoutStream {
 		q.Set("permit_without_stream", "1")
 	}
+	set("server_ports", strings.Join(n.ServerPorts, ","))
+	set("hop_interval", n.HopInterval)
+	if n.DisableMTUDiscovery {
+		q.Set("disable_mtu_discovery", "1")
+	}
+	set("network", strings.Join(n.Network, ","))
+	if n.UDPOverTCP {
+		q.Set("udp_over_tcp", "1")
+	}
 	set("idle_session_check_interval", n.AnyTLSIdleSessionCheckInterval)
 	set("idle_session_timeout", n.AnyTLSIdleSessionTimeout)
 	if n.AnyTLSMinIdleSession > 0 {
@@ -463,7 +489,10 @@ var advancedParamAliases = []string{
 	"mux_padding", "multiplex_padding", "smux_padding",
 	"mux_brutal_up", "brutal_up_mbps", "smux_brutal_up",
 	"mux_brutal_down", "brutal_down_mbps", "smux_brutal_down",
-	"headers", "method", "http_method",
+	"headers", "extra_headers", "method", "http_method",
+	"mport", "server_ports", "serverPorts", "hop_interval", "hop-interval", "hopInterval",
+	"disable_mtu_discovery", "disable-mtu-discovery", "network",
+	"uot", "udp_over_tcp", "udp-over-tcp",
 	"ed", "eh", "early-data", "maxEarlyData", "max_early_data", "max-early-data",
 	"earlyDataHeaderName", "early_data_header_name", "early-data-header-name",
 	"idle_timeout", "idle-timeout", "grpc_idle_timeout",

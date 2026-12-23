@@ -59,6 +59,17 @@ type Node struct {
 	ObfsPassword string
 	UpMbps       int
 	DownMbps     int
+	// Port hopping (mport/server_ports + hop_interval): dropping
+	// these dials only the base port, which hopping servers may
+	// not listen on at all — HY2 timeout while Android works.
+	ServerPorts         []string
+	HopInterval         string
+	DisableMTUDiscovery bool
+	// Network restricts the outbound network list (hysteria2/socks).
+	Network []string
+	// SOCKS version from the scheme (4/4a/5) and UDP-over-TCP.
+	SocksVersion string
+	UDPOverTCP   bool
 
 	// Advanced TLS (see advanced.go). Pins are base64 SHA-256;
 	// certificates are PEM line arrays, as sing-box takes them.
@@ -262,6 +273,16 @@ func ParseLink(raw string) (*Node, error) {
 		n.Protocol = "anytls"
 	case "socks", "socks4", "socks4a", "socks5", "socks5h":
 		n.Protocol = "socks"
+		// The scheme carries the version; always emitting "5"
+		// (the old behaviour) cannot handshake a SOCKS4 server.
+		switch strings.ToLower(u.Scheme) {
+		case "socks4":
+			n.SocksVersion = "4"
+		case "socks4a":
+			n.SocksVersion = "4a"
+		default:
+			n.SocksVersion = "5"
+		}
 	case "http", "https":
 		n.Protocol = "http"
 		if strings.ToLower(u.Scheme) == "https" {
@@ -298,12 +319,17 @@ func ParseLink(raw string) (*Node, error) {
 			return nil, fmt.Errorf("VLESS 链接缺少 UUID")
 		}
 		n.Flow = normalizeFlow(q.Get("flow"))
-		n.PacketEncoding = firstNonEmpty(q.Get("packetEncoding"), q.Get("packet-encoding"))
+		n.PacketEncoding = normalizePacketEncoding(firstNonEmpty(q.Get("packetEncoding"), q.Get("packet-encoding")))
 		n.Encryption = strings.TrimSpace(q.Get("encryption"))
 	case "trojan", "hysteria2", "anytls":
 		n.Password = user
 		if pass != "" {
 			n.Password = user + ":" + pass
+		}
+		if n.Password == "" {
+			// Some panels carry the credential in ?auth= instead
+			// of userinfo (hysteria2 especially).
+			n.Password = firstNonEmpty(q.Get("auth"), q.Get("password"))
 		}
 		if n.Password == "" {
 			return nil, fmt.Errorf("%s 链接缺少密码", n.Protocol)
@@ -328,7 +354,9 @@ func ParseLink(raw string) (*Node, error) {
 	if a := q.Get("alpn"); a != "" {
 		n.ALPN = strings.Split(a, ",")
 	}
-	n.Insecure = truthy(q.Get("allowInsecure")) || truthy(q.Get("insecure")) || truthy(q.Get("allow_insecure"))
+	n.Insecure = truthy(q.Get("allowInsecure")) || truthy(q.Get("insecure")) ||
+		truthy(q.Get("allow_insecure")) || truthy(q.Get("skip-cert-verify")) ||
+		truthy(q.Get("skip_cert_verify"))
 	n.PublicKey = q.Get("pbk")
 	n.ShortID = q.Get("sid")
 	if n.Security == "reality" && n.PublicKey == "" {
@@ -351,16 +379,45 @@ func ParseLink(raw string) (*Node, error) {
 		return nil, fmt.Errorf("Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
 	}
 	n.Host = q.Get("host")
-	n.Path = q.Get("path")
-	n.ServiceName = firstNonEmpty(q.Get("serviceName"), q.Get("servicename"))
+	n.Path = firstNonEmpty(q.Get("path"), q.Get("proxy_path"))
+	n.ServiceName = firstNonEmpty(q.Get("serviceName"), q.Get("servicename"), q.Get("sn"))
 	n.parseAdvanced(q)
 	n.splitEarlyDataPath()
 	if n.Protocol == "hysteria2" {
 		n.Security = "tls"
 		n.Obfs = q.Get("obfs")
-		n.ObfsPassword = q.Get("obfs-password")
-		n.UpMbps = atoiLoose(firstNonEmpty(q.Get("upmbps"), q.Get("up")))
-		n.DownMbps = atoiLoose(firstNonEmpty(q.Get("downmbps"), q.Get("down")))
+		n.ObfsPassword = firstNonEmpty(q.Get("obfs-password"), q.Get("obfs_password"))
+		n.UpMbps = atoiLoose(firstNonEmpty(q.Get("upmbps"), q.Get("up_mbps"), q.Get("up")))
+		n.DownMbps = atoiLoose(firstNonEmpty(q.Get("downmbps"), q.Get("down_mbps"), q.Get("down")))
+		n.ServerPorts = splitList(firstNonEmpty(q.Get("mport"), q.Get("server_ports"), q.Get("serverPorts")))
+		n.HopInterval = normalizeDuration(firstNonEmpty(q.Get("hop_interval"), q.Get("hop-interval"), q.Get("hopInterval")))
+		n.DisableMTUDiscovery = truthy(q.Get("disable_mtu_discovery")) || truthy(q.Get("disable-mtu-discovery"))
+	}
+	if n.Protocol == "hysteria2" || n.Protocol == "socks" {
+		if v := strings.TrimSpace(q.Get("network")); v != "" {
+			n.Network = splitList(v)
+		}
+	}
+	if n.Protocol == "socks" {
+		if v := strings.TrimSpace(q.Get("version")); v != "" {
+			n.SocksVersion = v
+		}
+		n.UDPOverTCP = truthy(q.Get("uot")) || truthy(q.Get("udp_over_tcp")) || truthy(q.Get("udp-over-tcp"))
+	}
+	if n.Protocol == "vless" && n.Security == "none" {
+		// Many panels omit security=tls on VLESS links. An explicit
+		// SNI, or a 443 HTTP-class transport with a Host, means TLS
+		// (Android inference); dialing plaintext times out.
+		switch n.Transport {
+		case "ws", "grpc", "http", "h2", "httpupgrade", "quic":
+			if n.SNI != "" || (n.Port == 443 && n.Host != "") {
+				n.Security = "tls"
+			}
+		default:
+			if n.SNI != "" && n.Transport != "tcp" {
+				n.Security = "tls"
+			}
+		}
 	}
 	if n.Protocol == "anytls" || n.Protocol == "trojan" {
 		n.Security = "tls"
@@ -459,6 +516,37 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// normalizePacketEncoding maps panel spellings to the values
+// sing-box accepts ("xudp"/"packetaddr"); emitting "packet" or
+// "none" verbatim fails kernel config load for the whole core,
+// which in a delay test reads as every node timing out.
+func normalizePacketEncoding(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "xudp":
+		return "xudp"
+	case "packet", "packetaddr", "packet-addr":
+		return "packetaddr"
+	default:
+		return ""
+	}
+}
+
+// normalizeFingerprint keeps uTLS fingerprints sing-box knows and
+// maps anything else (panel inventions like "chrome120") to chrome:
+// an unknown fingerprint fails kernel config load outright.
+func normalizeFingerprint(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "chrome", "firefox", "safari", "edge", "ios", "android",
+		"360", "qq", "random", "randomized":
+		return v
+	case "":
+		return ""
+	default:
+		return "chrome"
+	}
+}
+
 // normalizeFlow maps Xray flow spellings (xtls-rprx-vision-udp443
 // and friends) to the only value sing-box accepts; passing the raw
 // spelling through makes every dial fail. Mirrors Android
@@ -490,8 +578,8 @@ func (n *Node) Outbound(tag string) map[string]any {
 			// exclusive; Android drops flow when encryption is on.
 			out["flow"] = n.Flow
 		}
-		if n.PacketEncoding != "" {
-			out["packet_encoding"] = n.PacketEncoding
+		if pe := normalizePacketEncoding(n.PacketEncoding); pe != "" {
+			out["packet_encoding"] = pe
 		}
 	case "trojan":
 		out["password"] = n.Password
@@ -520,16 +608,42 @@ func (n *Node) Outbound(tag string) map[string]any {
 		if n.Obfs != "" {
 			out["obfs"] = map[string]any{"type": n.Obfs, "password": n.ObfsPassword}
 		}
+		if len(n.ServerPorts) > 0 {
+			out["server_ports"] = n.ServerPorts
+		}
+		if n.HopInterval != "" {
+			out["hop_interval"] = n.HopInterval
+		}
+		if len(n.Network) > 0 {
+			out["network"] = n.Network
+		}
+		if n.DisableMTUDiscovery {
+			out["disable_mtu_discovery"] = true
+		}
 	case "socks":
-		out["version"] = "5"
+		version := n.SocksVersion
+		if version == "" {
+			version = "5"
+		}
+		out["version"] = version
 		if n.Username != "" {
 			out["username"] = n.Username
-			out["password"] = n.Password
+			if n.Password != "" {
+				out["password"] = n.Password
+			}
+		}
+		if len(n.Network) > 0 {
+			out["network"] = n.Network
+		}
+		if n.UDPOverTCP {
+			out["udp_over_tcp"] = map[string]any{"enabled": true}
 		}
 	case "http":
 		if n.Username != "" {
 			out["username"] = n.Username
-			out["password"] = n.Password
+			if n.Password != "" {
+				out["password"] = n.Password
+			}
 		}
 		if n.Path != "" {
 			out["path"] = n.Path
@@ -568,15 +682,13 @@ func (n *Node) tlsOptions() map[string]any {
 	tls := map[string]any{"enabled": true}
 	sni := n.SNI
 	if sni == "" && n.Security != "reality" {
-		// WS/HTTPUpgrade/HTTP nodes behind a CDN often carry the
-		// cert name only in the transport Host; dialing with the
-		// server domain as SNI fails the TLS handshake (Android
-		// OutboundFixer fills serverName from the WS host).
-		switch n.Transport {
-		case "ws", "httpupgrade", "http", "h2":
-			if n.Host != "" && net.ParseIP(n.Host) == nil {
-				sni = n.Host
-			}
+		// CDN-fronted nodes often carry the cert name only in the
+		// transport Host; dialing with the server domain (or, in a
+		// delay test, the pinned IP) as SNI fails the TLS
+		// handshake. Android fills serverName from the Host for
+		// every transport, Trojan included.
+		if n.Host != "" && net.ParseIP(n.Host) == nil {
+			sni = n.Host
 		}
 	}
 	if sni != "" {
@@ -592,8 +704,8 @@ func (n *Node) tlsOptions() map[string]any {
 		// servers negotiate h2 and the upgrade never completes.
 		tls["alpn"] = []string{"http/1.1"}
 	}
-	if n.FP != "" {
-		tls["utls"] = map[string]any{"enabled": true, "fingerprint": n.FP}
+	if fp := normalizeFingerprint(n.FP); fp != "" {
+		tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 	}
 	if n.Security == "reality" {
 		reality := map[string]any{"enabled": true, "public_key": n.PublicKey}

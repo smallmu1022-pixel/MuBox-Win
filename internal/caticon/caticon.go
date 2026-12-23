@@ -19,13 +19,20 @@ import (
 	"sync"
 )
 
-// DefaultSizes are the ICO sizes Windows picks from (tray 16/24/32,
-// Explorer 48/64/128/256).
-var DefaultSizes = []int{16, 20, 24, 32, 40, 48, 64, 128, 256}
+// DefaultSizes are the ICO sizes Windows picks from. The tray slot
+// is 16px at 100% scaling and grows in 4px steps (20/24/28/32/36/
+// 40/44/48 at 125%-300%), so every step is embedded: an exact-size
+// entry is picked instead of bitmap-scaling a neighbour, which is
+// what made the tray cat look blurry. Explorer uses 64/128/256.
+var DefaultSizes = []int{16, 20, 24, 28, 32, 36, 40, 44, 48, 64, 128, 256}
+
+// TraySizes are the sizes embedded in the tray ICO: every tray step
+// plus 56/64 so the shell can downscale from 2x the slot size.
+var TraySizes = []int{16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64}
 
 var (
-	ringConnected    = color.RGBA{0x22, 0xC5, 0x5E, 0xFF} // green
-	ringDisconnected = color.RGBA{0x9C, 0xA3, 0xAF, 0xFF} // grey
+	ringConnected    = color.RGBA{0x16, 0xA3, 0x4A, 0xFF} // deep green, readable on light taskbars
+	ringDisconnected = color.RGBA{0x6B, 0x72, 0x80, 0xFF} // slate grey (was pale grey, washed out)
 	white            = color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}
 )
 
@@ -53,39 +60,55 @@ func originalCat() image.Image {
 // uses area averaging (box filter over the exact source rectangle,
 // premultiplied alpha) instead of bilinear point sampling, which
 // aliased badly at tray sizes and made the cat look blurry (Liu:
-// 托盘猫图标过于模糊). The artwork is cropped to its alpha bbox so
-// the face fills the icon, and small sizes get a contrast/saturation
-// lift plus a thicker ring and bigger status dot so the face and
-// the green dot stay readable at 16-32px. Connected: green ring +
-// green dot bottom right. Disconnected: dimmed/desaturated cat +
-// grey ring.
+// 托盘图标还是模糊的很，压根看不清楚).
+//
+// Small sizes (<=48, the tray/Explorer-small range) get a dedicated
+// treatment because the artwork itself is low-contrast at 16-24px:
+// a white cat on a pale-blue disc with a soft glow edge and wifi
+// arcs in the corner. The crop is tightened to the disc (arcs and
+// glow excluded, face bigger), the pale disc is deepened to a
+// saturated blue (slate when disconnected) so the white cat pops,
+// alpha is hardened to kill the glow fringe, and an unsharp mask
+// restores the outline. Connected: green ring + green dot bottom
+// right. Disconnected: slate disc + grey ring, cat kept bright.
 func Draw(size int, connected bool) *image.RGBA {
 	if size < 1 {
 		size = 1
 	}
+	small := size <= 48
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	src := originalCat()
 	if src == nil {
 		return img
 	}
 	sb := src.Bounds()
-	// Crop to the non-transparent bbox (square, centred) so the face
-	// is as large as possible in the tiny tray slot.
-	minX, minY, maxX, maxY := sb.Max.X, sb.Max.Y, sb.Min.X, sb.Min.Y
-	for y := sb.Min.Y; y < sb.Max.Y; y++ {
-		for x := sb.Min.X; x < sb.Max.X; x++ {
-			if _, _, _, a := src.At(x, y).RGBA(); a > 0x1000 {
-				minX, minY = min(minX, x), min(minY, y)
-				maxX, maxY = max(maxX, x+1), max(maxY, y+1)
+	var side, cx, cy float64
+	if small {
+		// Tight crop on the disc: centre/side as fractions of the
+		// 432px artwork (205,230 / 344), excluding the wifi arcs
+		// (top right) and most of the glow.
+		w := float64(sb.Dx())
+		side = w * 344.0 / 432.0
+		cx = float64(sb.Min.X) + w*205.0/432.0
+		cy = float64(sb.Min.Y) + float64(sb.Dy())*230.0/432.0
+	} else {
+		// Crop to the non-transparent bbox (square, centred).
+		minX, minY, maxX, maxY := sb.Max.X, sb.Max.Y, sb.Min.X, sb.Min.Y
+		for y := sb.Min.Y; y < sb.Max.Y; y++ {
+			for x := sb.Min.X; x < sb.Max.X; x++ {
+				if _, _, _, a := src.At(x, y).RGBA(); a > 0x1000 {
+					minX, minY = min(minX, x), min(minY, y)
+					maxX, maxY = max(maxX, x+1), max(maxY, y+1)
+				}
 			}
 		}
+		if maxX <= minX || maxY <= minY {
+			minX, minY, maxX, maxY = sb.Min.X, sb.Min.Y, sb.Max.X, sb.Max.Y
+		}
+		side = float64(max(maxX-minX, maxY-minY))
+		cx = float64(minX+maxX) / 2
+		cy = float64(minY+maxY) / 2
 	}
-	if maxX <= minX || maxY <= minY {
-		minX, minY, maxX, maxY = sb.Min.X, sb.Min.Y, sb.Max.X, sb.Max.Y
-	}
-	side := float64(max(maxX-minX, maxY-minY))
-	cx := float64(minX+maxX) / 2
-	cy := float64(minY+maxY) / 2
 	originX, originY := cx-side/2, cy-side/2
 	scale := side / float64(size) // source pixels per dest pixel
 	for y := 0; y < size; y++ {
@@ -127,18 +150,28 @@ func Draw(size int, connected bool) *image.RGBA {
 				B: clamp255(pb / wsum * 255 / a),
 				A: clamp255(a),
 			}
-			if size <= 32 {
-				c = sharpenSmall(c)
+			if small {
+				c = smallContrast(c, connected)
 			}
 			if !connected && c.A > 0 {
 				grey := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+				// Small sizes: gentle desaturation only. The old
+				// heavy dim turned the disconnected tray icon into
+				// an unreadable grey blob on a light taskbar.
+				keep, dim := 0.45, 0.86
+				if small {
+					keep, dim = 0.72, 0.94
+				}
 				mix := func(v uint8) uint8 {
-					return uint8(math.Round((float64(v)*0.45 + grey*0.55) * 0.86))
+					return clamp255((float64(v)*keep + grey*(1-keep)) * dim)
 				}
 				c.R, c.G, c.B = mix(c.R), mix(c.G), mix(c.B)
 			}
 			img.SetRGBA(x, y, c)
 		}
+	}
+	if small {
+		unsharp(img, 0.85)
 	}
 	// Status ring + dot over the original artwork. Ring/dot are
 	// thicker at tray sizes so they survive 16px.
@@ -148,11 +181,22 @@ func Draw(size int, connected bool) *image.RGBA {
 	}
 	ringHalf := math.Max(0.045, 1.1/float64(size))
 	dotR := math.Max(0.13, 2.6/float64(size))
+	if small {
+		// Thicker ring (~1.5px at 16, ~2.4px at 48) and a dot that
+		// stays visible without swallowing the cat.
+		ringHalf = math.Max(0.05, 1.5/float64(size))
+		dotR = math.Max(0.11, 2.2/float64(size))
+	}
 	aa := 2.0 / float64(size)
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			px := (float64(x)+0.5)/float64(size)*2 - 1
 			py := (float64(y)+0.5)/float64(size)*2 - 1
+			if small && math.Hypot(px, py) > 1.0 {
+				// Clip glow/arc remnants outside the disc.
+				img.SetRGBA(x, y, color.RGBA{})
+				continue
+			}
 			c := img.RGBAAt(x, y)
 			c = over(c, ring, coverage(annulus(px, py, 0.93, ringHalf), aa))
 			if connected {
@@ -175,9 +219,28 @@ func clamp255(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-// sharpenSmall lifts contrast and saturation for tray sizes so the
-// white cat's features stay distinguishable against the taskbar.
-func sharpenSmall(c color.RGBA) color.RGBA {
+// smallContrast makes the artwork readable at tray sizes: alpha is
+// hardened (soft glow fringe removed) and the pale-blue disc behind
+// the white cat is deepened to a saturated blue when connected, or
+// slate when disconnected. Disc pixels are told apart from the cat
+// by their blue tint (B well above R); the cat body is near-neutral
+// white and keeps a contrast/saturation lift instead.
+func smallContrast(c color.RGBA, connected bool) color.RGBA {
+	if c.A > 0 {
+		c.A = clamp255((float64(c.A) - 28) * 255 / 200)
+	}
+	if int(c.B) > int(c.R)+14 && int(c.G) > int(c.R)+5 && c.R > 110 {
+		if connected {
+			c.R = clamp255(float64(c.R) * 0.30)
+			c.G = clamp255(float64(c.G) * 0.60)
+			c.B = clamp255(float64(c.B) * 0.96)
+		} else {
+			c.R = clamp255(float64(c.R) * 0.42)
+			c.G = clamp255(float64(c.G) * 0.48)
+			c.B = clamp255(float64(c.B) * 0.58)
+		}
+		return c
+	}
 	grey := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
 	adj := func(v uint8) uint8 {
 		f := grey + (float64(v)-grey)*1.12 // saturation
@@ -186,6 +249,56 @@ func sharpenSmall(c color.RGBA) color.RGBA {
 	}
 	c.R, c.G, c.B = adj(c.R), adj(c.G), adj(c.B)
 	return c
+}
+
+// unsharp applies an unsharp mask (out = c + amount*(c - blur3x3))
+// to the colour channels of opaque pixels, restoring the cat
+// outline that area-averaging softens at 16-48px.
+func unsharp(img *image.RGBA, amount float64) {
+	b := img.Bounds()
+	src := image.NewRGBA(b)
+	copy(src.Pix, img.Pix)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := src.RGBAAt(x, y)
+			if c.A < 160 {
+				// Semi-transparent rim pixels carry fringe colours;
+				// sharpening them speckles the edge.
+				continue
+			}
+			var sr, sg, sb, n float64
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					nx, ny := x+dx, y+dy
+					if nx < b.Min.X || nx >= b.Max.X || ny < b.Min.Y || ny >= b.Max.Y {
+						continue
+					}
+					p := src.RGBAAt(nx, ny)
+					w := 1.0
+					if dx == 0 || dy == 0 {
+						w = 2
+					}
+					if dx == 0 && dy == 0 {
+						w = 4
+					}
+					// Weight by alpha so transparent neighbours do
+					// not darken the rim.
+					w *= float64(p.A) / 255
+					sr += float64(p.R) * w
+					sg += float64(p.G) * w
+					sb += float64(p.B) * w
+					n += w
+				}
+			}
+			if n == 0 {
+				continue
+			}
+			c.R = clamp255(float64(c.R) + amount*(float64(c.R)-sr/n))
+			c.G = clamp255(float64(c.G) + amount*(float64(c.G)-sg/n))
+			c.B = clamp255(float64(c.B) + amount*(float64(c.B)-sb/n))
+			img.SetRGBA(x, y, c)
+		}
+	}
 }
 
 // PNG renders the cat as PNG bytes at the given size.

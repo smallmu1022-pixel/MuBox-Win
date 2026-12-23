@@ -149,8 +149,16 @@ type sbOutbound struct {
 		Type     string `json:"type"`
 		Password string `json:"password"`
 	} `json:"obfs"`
-	UpMbps   int `json:"up_mbps"`
-	DownMbps int `json:"down_mbps"`
+	UpMbps              int             `json:"up_mbps"`
+	DownMbps            int             `json:"down_mbps"`
+	ServerPorts         stringList      `json:"server_ports"`
+	HopInterval         string          `json:"hop_interval"`
+	Network             stringList      `json:"network"`
+	DisableMTUDiscovery bool            `json:"disable_mtu_discovery"`
+	Version             json.RawMessage `json:"version"` // socks: "5" or 5
+	UDPOverTCP          *struct {
+		Enabled bool `json:"enabled"`
+	} `json:"udp_over_tcp"`
 }
 
 func parseSingBoxJSON(text string) (ImportResult, bool) {
@@ -288,6 +296,13 @@ func sbToLink(o sbOutbound) (string, error) {
 		}
 		adv.Multiplex = m
 	}
+	adv.ServerPorts = []string(o.ServerPorts)
+	adv.HopInterval = normalizeDuration(o.HopInterval)
+	adv.Network = []string(o.Network)
+	adv.DisableMTUDiscovery = o.DisableMTUDiscovery
+	if o.UDPOverTCP != nil && o.UDPOverTCP.Enabled {
+		adv.UDPOverTCP = true
+	}
 	adv.AnyTLSIdleSessionCheckInterval = normalizeDuration(o.IdleSessionCheckInterval)
 	adv.AnyTLSIdleSessionTimeout = normalizeDuration(o.IdleSessionTimeout)
 	adv.AnyTLSMinIdleSession = o.MinIdleSession
@@ -344,6 +359,18 @@ func sbToLink(o sbOutbound) (string, error) {
 			user += "@"
 		}
 		scheme := proto
+		if proto == "socks" && len(o.Version) > 0 {
+			var vs string
+			if json.Unmarshal(o.Version, &vs) != nil {
+				var vn int
+				if json.Unmarshal(o.Version, &vn) == nil && vn > 0 {
+					vs = strconv.Itoa(vn)
+				}
+			}
+			if vs != "" && vs != "5" {
+				q.Set("version", vs)
+			}
+		}
 		if proto == "http" && o.TLS != nil && o.TLS.Enabled {
 			scheme = "https"
 			q.Del("security") // scheme already carries it
@@ -743,6 +770,13 @@ func clashToLink(m map[string]string) (string, error) {
 		if v := leadingInt(get("down")); v > 0 {
 			q.Set("downmbps", strconv.Itoa(v))
 		}
+		// mihomo port hopping: ports "20000-30000" + hop-interval.
+		if v := get("ports", "mport", "server-ports", "server_ports"); v != "" {
+			q.Set("server_ports", strings.Join(yamlList(v), ","))
+		}
+		if v := get("hop-interval", "hop_interval"); v != "" {
+			q.Set("hop_interval", v)
+		}
 		return "hysteria2://" + url.PathEscape(m["password"]) + "@" + host + "?" + q.Encode() + "#" + esc, nil
 	case "socks5", "socks", "http":
 		user := ""
@@ -756,6 +790,9 @@ func clashToLink(m map[string]string) (string, error) {
 		scheme := proto
 		if proto == "socks5" {
 			scheme = "socks"
+			if truthy(get("udp")) {
+				q.Set("network", "tcp,udp")
+			}
 		}
 		if proto == "http" && truthy(get("tls")) {
 			scheme = "https"

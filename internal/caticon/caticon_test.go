@@ -124,6 +124,43 @@ func TestGenerateBuildIcons(t *testing.T) {
 	}
 }
 
+// TestSmallIconContrast locks the tray-size treatment: at 24px the
+// disc behind the white cat must be deep blue (connected) or slate
+// (disconnected), not the pale wash that made the tray icon
+// unreadable, the cat centre stays white, and corners are clipped.
+func TestSmallIconContrast(t *testing.T) {
+	on := Draw(24, true)
+	// Left-middle sits on the disc, inside the ring.
+	disc := on.RGBAAt(3, 12)
+	if !(int(disc.B) > int(disc.R)+40 && disc.R < 130) {
+		t.Fatalf("connected disc should be deep blue: %v", disc)
+	}
+	off := Draw(24, false)
+	slate := off.RGBAAt(3, 12)
+	if mean := (int(slate.R) + int(slate.G) + int(slate.B)) / 3; mean > 150 {
+		t.Fatalf("disconnected disc should be slate, mean %d: %v", mean, slate)
+	}
+	centre := on.RGBAAt(12, 13)
+	if centre.R < 200 || centre.G < 200 || centre.B < 200 {
+		t.Fatalf("cat centre should stay white: %v", centre)
+	}
+	if corner := on.RGBAAt(0, 0); corner.A != 0 {
+		t.Fatalf("small icon corner must be clipped transparent: %v", corner)
+	}
+	// Every tray scaling step has an exact-size entry.
+	for _, want := range []int{16, 20, 24, 28, 32, 36, 40, 44, 48} {
+		found := false
+		for _, s := range TraySizes {
+			if s == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("TraySizes missing %d: %v", want, TraySizes)
+		}
+	}
+}
+
 // TestOriginalCatEmbedded proves the icon is the MuBox original
 // artwork (432x432 launcher cat), not a redrawn substitute: the
 // embedded PNG decodes at original size and the rendered centre is
