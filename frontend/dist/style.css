@@ -1853,14 +1853,18 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
    和节点卡片还露出来，与弹窗内前置分组筛选上下两排重复。
    改为 fixed 全屏覆盖主界面（z-index 高于 .overlay 的 60），
    面板内独立滚动，保存行吸底始终可见。 */
-#manualEditPanel:not([hidden]) {
+#manualEditPanel:not([hidden]),
+#groupEditPanel:not([hidden]),
+#nodeDetailPanel:not([hidden]) {
   position: fixed; inset: 0; z-index: 70;
   margin: 0; border-radius: 0;
   overflow-y: auto; overscroll-behavior: contain;
   padding: 14px 18px 18px;
   background: linear-gradient(145deg, var(--bg-1), var(--bg-2));
 }
-#manualEditPanel .manualEditActions {
+#manualEditPanel .manualEditActions,
+#groupEditPanel > .row:last-child,
+#nodeDetailPanel > .row:last-child {
   position: sticky; bottom: 0;
   padding: 10px 0 2px;
   background: inherit;
