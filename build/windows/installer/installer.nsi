@@ -8,7 +8,7 @@
 ; our control and independent of the Wails template.
 ;
 ; Run from the repository root, e.g.:
-;   makensis /DPRODUCT_VERSION=1.0.2 /DPRODUCT_VERSION4=1.0.2.0 ^
+;   makensis /DPRODUCT_VERSION=<x.y.z> /DPRODUCT_VERSION4=<x.y.z.0> ^
 ;     "/DSOURCE_EXE=$PWD\build\bin\MuBox.exe" ^
 ;     "/DOUTPUT_FILE=$PWD\build\bin\MuBox-Slim-Setup.exe" ^
 ;     "/DLICENSE_FILE=$PWD\LICENSE" ^
@@ -19,9 +19,11 @@
 ; below are script-relative so a bare `makensis installer.nsi` from
 ; the repo root also works.
 ;     build\windows\installer\installer.nsi
-; PRODUCT_VERSION must match info.productVersion in wails.json
-; (CI reads it from wails.json and passes it in; the defaults below are
-; only for manual runs and must be kept in sync).
+; PRODUCT_VERSION / PRODUCT_VERSION4 have no defaults on purpose:
+; wails.json info.productVersion is the single version source and CI
+; passes it in as defines. A manual makensis run must pass them
+; explicitly; missing defines are a hard error below instead of
+; silently stamping a stale hardcoded version.
 ;
 ; User data lives in %AppData%\MuBox (os.UserConfigDir). Neither install,
 ; upgrade nor uninstall ever touches that directory, so overwriting an
@@ -32,10 +34,10 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.0.2"
+  !error "PRODUCT_VERSION not defined: pass /DPRODUCT_VERSION=<x.y.z> from wails.json info.productVersion (CI does this via MUBOX_VERSION)"
 !endif
 !ifndef PRODUCT_VERSION4
-  !define PRODUCT_VERSION4 "1.0.2.0"
+  !error "PRODUCT_VERSION4 not defined: pass /DPRODUCT_VERSION4=<x.y.z.0> from wails.json info.productVersion (CI does this via MUBOX_VERSION)"
 !endif
 !ifndef SOURCE_EXE
   !define SOURCE_EXE "..\..\bin\MuBox.exe"
