@@ -93,6 +93,12 @@
           </svg>
           <span id="catDot" class="catDot" aria-hidden="true"></span>
         </button>
+        <button id="advisorCatBtn" class="advisorCat" type="button" data-i18n-title="agentCatTitle" title="智能顾问：本地诊断与建议">
+          <span id="advisorBubble" class="advisorBubble" hidden></span>
+          <img id="advisorCatImg" class="advisorCatImg" alt="" draggable="false" />
+          <span id="advisorBadge" class="advisorBadge" hidden>0</span>
+          <span class="advisorCatLabel" data-i18n="agentTitle">智能顾问</span>
+        </button>
       </div>
       <div class="chainSlot"><div id="chainLine" class="chainLine" hidden></div></div>
 
@@ -141,6 +147,25 @@
       <div class="homeFoot">
         <button id="reconnectBtn" class="smallBtn" type="button" hidden data-i18n="reconnect">重连生效</button>
       </div>
+    </section>
+
+    <!-- 智能顾问（本地诊断，入口是主界面顾问猫，侧边栏不重复加入口） -->
+    <section class="page" id="page-agent">
+      <div class="pageTitleRow agentTitleRow">
+        <h1 class="pageTitle" data-i18n="agentTitle">智能顾问</h1>
+        <span class="agentSubtitle" data-i18n="agentSubtitle">本地诊断 · 不联网调模型 · 不自动修改配置</span>
+        <button id="agentRefreshBtn" class="primaryBtn" type="button" data-i18n="agentRefresh">重新诊断</button>
+      </div>
+      <div class="card agentStatusCard">
+        <div class="agentStatusGrid">
+          <div><div class="agentStatusKey" data-i18n="agentStatusState">状态</div><div id="agentState" class="agentStatusVal">—</div></div>
+          <div><div class="agentStatusKey" data-i18n="agentStatusExit">出口</div><div id="agentExit" class="agentStatusVal">—</div></div>
+          <div><div class="agentStatusKey" data-i18n="agentStatusFront">当前前置</div><div id="agentFront" class="agentStatusVal">—</div></div>
+          <div><div class="agentStatusKey" data-i18n="agentDiagResult">诊断结果</div><div id="agentSummary" class="agentStatusVal">—</div></div>
+        </div>
+      </div>
+      <div id="agentCards" class="agentCards"></div>
+      <p class="hint" data-i18n="agentFoot">所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略仅本次运行有效 · 诊断与动作记录可在运行日志查看</p>
     </section>
 
     <!-- 节点列表 -->
@@ -597,6 +622,7 @@
         <div class="infoRow"><span data-i18n="kernelVersion">内核版本</span><span class="muted" id="aboutKernel">sing-box 1.15.0-beta.4</span></div>
         <div class="infoRow"><span data-i18n="aboutDescLabel">说明</span><span class="muted" data-i18n="aboutDesc">基于 Sing-box 内核构建</span></div>
         <div class="infoRow"><span data-i18n="aboutAddrLabel">地址</span><a class="muted" href="https://github.com/smallmu1022-pixel/MuBox-Win" target="_blank" rel="noreferrer">github.com/smallmu1022-pixel/MuBox-Win</a></div>
+        <div class="infoRow"><span data-i18n="telegramGroup">Telegram 群组</span><a class="muted" id="aboutTelegramLink" href="https://t.me/MuBox_Slim" target="_blank" rel="noreferrer">t.me/MuBox_Slim</a></div>
         <div class="infoRow"><span data-i18n="checkUpdate">检查更新</span><button id="checkUpdateBtn" class="smallBtn" type="button" data-i18n="checkUpdate">检查更新</button>
         <button id="downloadUpdateBtn" class="smallBtn" type="button">下载并安装更新</button></div>
         <div id="checkUpdateResult" class="diagResult muted" style="white-space:pre-line"></div>

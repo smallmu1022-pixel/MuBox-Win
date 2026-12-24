@@ -1,0 +1,418 @@
+package agent
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func node(id, name, group, country string, delay int) NodeInfo {
+	return NodeInfo{ID: id, Name: name, GroupID: group, GroupName: group,
+		Protocol: "vless", Country: country, Subscription: group != "manual",
+		DelayMs: delay, DelayKnown: delay != 0}
+}
+
+func baseSnapshot() Snapshot {
+	return Snapshot{
+		Connected: true, Mode: "smart", ActiveMode: "smart", Takeover: "tun",
+		SelectedID: "exit1",
+		Nodes: []NodeInfo{
+			node("exit1", "UK-VPS-Vision", "manual", "GB", 180),
+			node("hk1", "香港高速01", "airport", "HK", 40),
+			node("hk2", "香港高速02", "airport", "HK", 55),
+			node("jp1", "日本高速04", "airport", "JP", 70),
+			node("sg1", "新加坡01", "airport", "SG", 90),
+		},
+		DNSBackupEnabled: true, DNSProbeKnown: true,
+		DNSStrategy: "ipv4_only", IPFamilyKnown: true, HasIPv4: true,
+	}
+}
+
+func findAdvice(r Report, id string) *Advice {
+	for i := range r.Advices {
+		if r.Advices[i].ID == id {
+			return &r.Advices[i]
+		}
+	}
+	return nil
+}
+
+func TestHealthySnapshotNoWarnings(t *testing.T) {
+	r := Evaluate(baseSnapshot())
+	if r.WarningCount != 0 {
+		t.Fatalf("healthy snapshot: warnings=%d advices=%+v", r.WarningCount, r.Advices)
+	}
+	if findAdvice(r, "dns_ok") == nil || findAdvice(r, "process_route_entry") == nil {
+		t.Fatalf("info cards missing: %+v", r.Advices)
+	}
+}
+
+func TestSelectedUnreachableAndDisabled(t *testing.T) {
+	s := baseSnapshot()
+	s.Nodes[0].DelayMs = -1
+	r := Evaluate(s)
+	a := findAdvice(r, "selected_unreachable")
+	if a == nil || a.Severity != SeverityCritical || a.Action == nil || a.Action.Kind != ActionSelectNode {
+		t.Fatalf("unreachable advice wrong: %+v", a)
+	}
+	s = baseSnapshot()
+	s.Nodes[0].Disabled = true
+	r = Evaluate(s)
+	if findAdvice(r, "selected_disabled") == nil {
+		t.Fatalf("disabled advice missing: %+v", r.Advices)
+	}
+	// No selected node at all.
+	s = baseSnapshot()
+	s.SelectedID = ""
+	if findAdvice(Evaluate(s), "no_selected") == nil {
+		t.Fatal("no_selected advice missing")
+	}
+}
+
+func TestHighLatencyNeedsMaterialAlternative(t *testing.T) {
+	s := baseSnapshot()
+	s.Nodes[0].GroupID, s.Nodes[0].GroupName = "airport", "airport"
+	s.Nodes[0].DelayMs = 600
+	r := Evaluate(s)
+	a := findAdvice(r, "selected_high_latency")
+	if a == nil || a.Action.Kind != ActionSelectNode || a.Action.TargetID != "hk1" {
+		t.Fatalf("high latency advice wrong: %+v", a)
+	}
+	// Alternative only slightly faster: advice stays, action is test.
+	s.Nodes[1].DelayMs = 520
+	s.Nodes[2].DelayMs = 540
+	s.Nodes[3].DelayMs = 560
+	s.Nodes[4].DelayMs = 580
+	a = findAdvice(Evaluate(s), "selected_high_latency")
+	if a == nil || a.Action.Kind != ActionTestDelays {
+		t.Fatalf("immaterial alternative must not propose switch: %+v", a)
+	}
+	// Under threshold: no advice.
+	s.Nodes[0].DelayMs = 200
+	if findAdvice(Evaluate(s), "selected_high_latency") != nil {
+		t.Fatal("200ms must not trigger high-latency advice")
+	}
+}
+
+func TestDelayMissingNeverClaimsStale(t *testing.T) {
+	s := baseSnapshot()
+	s.Nodes[0].DelayMs, s.Nodes[0].DelayKnown = 0, false
+	a := findAdvice(Evaluate(s), "delay_unknown")
+	if a == nil || a.Severity != SeverityInfo {
+		t.Fatalf("delay_unknown missing: %+v", a)
+	}
+	if !strings.Contains(a.Evidence, "无法判断") || strings.Contains(a.Title, "过期") {
+		t.Fatalf("must not fabricate staleness: %+v", a)
+	}
+}
+
+func TestFailoverCandidates(t *testing.T) {
+	s := baseSnapshot()
+	s.FailoverEnabled = true
+	s.FailoverCandidates = []CandidateInfo{{Ref: "gone", Resolved: false}, {Ref: "hk1", Resolved: true, DelayMs: -1, DelayKnown: true}}
+	if findAdvice(Evaluate(s), "failover_no_candidate") == nil {
+		t.Fatal("all-dead configured candidates must warn")
+	}
+	// One usable candidate: quiet.
+	s.FailoverCandidates = append(s.FailoverCandidates, CandidateInfo{Ref: "jp1", Resolved: true, DelayMs: 70, DelayKnown: true})
+	if findAdvice(Evaluate(s), "failover_no_candidate") != nil {
+		t.Fatal("usable candidate must not warn")
+	}
+	// No configured candidates but same-group fallback exists: quiet.
+	s = baseSnapshot()
+	s.FailoverEnabled = true
+	s.Nodes[0].GroupID = "airport"
+	if findAdvice(Evaluate(s), "failover_no_candidate") != nil {
+		t.Fatal("same-group fallback must not warn")
+	}
+	// Manual exit alone in its group, no candidates: warn.
+	s = baseSnapshot()
+	s.FailoverEnabled = true
+	if findAdvice(Evaluate(s), "failover_no_candidate") == nil {
+		t.Fatal("lone manual exit with failover on must warn")
+	}
+	// Failover off: never warn.
+	s.FailoverEnabled = false
+	if findAdvice(Evaluate(s), "failover_no_candidate") != nil {
+		t.Fatal("failover off must not warn")
+	}
+}
+
+func TestChainMissingRefAndSameRegion(t *testing.T) {
+	s := baseSnapshot()
+	s.Fronts = []FrontInfo{
+		{Ref: "hk1", Resolved: true, ID: "hk1", Name: "香港高速01", Country: "HK", DelayMs: 40, DelayKnown: true},
+		{Ref: "hk2", Resolved: true, ID: "hk2", Name: "香港高速02", Country: "HK", DelayMs: 55, DelayKnown: true},
+		{Ref: "deadbeefdeadbeef", Resolved: false},
+	}
+	r := Evaluate(s)
+	if findAdvice(r, "chain_missing_ref") == nil {
+		t.Fatalf("missing ref advice absent: %+v", r.Advices)
+	}
+	a := findAdvice(r, "chain_same_region")
+	if a == nil || a.Action == nil || a.Action.Kind != ActionApplyFronts {
+		t.Fatalf("same-region advice wrong: %+v", a)
+	}
+	// Recommendation: distinct countries, wording separates 已勾选/推荐.
+	countries := map[string]bool{}
+	byID := map[string]NodeInfo{}
+	for _, n := range s.Nodes {
+		byID[n.ID] = n
+	}
+	for _, id := range a.Action.TargetIDs {
+		countries[byID[id].Country] = true
+	}
+	if len(countries) < 2 {
+		t.Fatalf("recommended fronts not diverse: %v", a.Action.TargetIDs)
+	}
+	if !strings.Contains(a.Evidence, "已勾选") || !strings.Contains(a.Recommendation, "推荐组合（尚未采纳）") {
+		t.Fatalf("selected vs recommended wording unclear: %+v", a)
+	}
+	// Diverse fronts already: quiet.
+	s.Fronts = []FrontInfo{
+		{Ref: "hk1", Resolved: true, ID: "hk1", Name: "香港高速01", Country: "HK", DelayMs: 40, DelayKnown: true},
+		{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速04", Country: "JP", DelayMs: 70, DelayKnown: true},
+	}
+	if findAdvice(Evaluate(s), "chain_same_region") != nil {
+		t.Fatal("diverse fronts must not warn")
+	}
+}
+
+func TestChainBrokenLayering(t *testing.T) {
+	mk := func(fronts []FrontInfo) Snapshot {
+		s := baseSnapshot()
+		s.Fronts = fronts
+		s.ChainProbeKnown, s.ChainProbeFailed = true, true
+		return s
+	}
+	// All fronts dead -> front layer.
+	a := findAdvice(Evaluate(mk([]FrontInfo{
+		{Ref: "hk1", Resolved: true, ID: "hk1", Country: "HK", DelayMs: -1, DelayKnown: true},
+		{Ref: "jp1", Resolved: true, ID: "jp1", Country: "JP", DelayMs: -1, DelayKnown: true},
+	})), "chain_broken")
+	if a == nil || !strings.Contains(a.Evidence, "前置层") {
+		t.Fatalf("front-layer localisation wrong: %+v", a)
+	}
+	// Fronts fine -> exit layer.
+	a = findAdvice(Evaluate(mk([]FrontInfo{
+		{Ref: "hk1", Resolved: true, ID: "hk1", Country: "HK", DelayMs: 40, DelayKnown: true},
+	})), "chain_broken")
+	if a == nil || !strings.Contains(a.Evidence, "出口层") {
+		t.Fatalf("exit-layer localisation wrong: %+v", a)
+	}
+	// No delay evidence -> uncertain, never guessed.
+	a = findAdvice(Evaluate(mk([]FrontInfo{
+		{Ref: "hk1", Resolved: true, ID: "hk1", Country: "HK"},
+	})), "chain_broken")
+	if a == nil || !strings.Contains(a.Evidence, "不确定") {
+		t.Fatalf("insufficient evidence must say uncertain: %+v", a)
+	}
+}
+
+func TestChainFrontSlow(t *testing.T) {
+	s := baseSnapshot()
+	s.Fronts = []FrontInfo{{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速04", Country: "JP", DelayMs: 70, DelayKnown: true}}
+	s.CurrentFront = "日本高速04"
+	s.ChainProbeKnown, s.ChainProbeMs = true, 3905
+	a := findAdvice(Evaluate(s), "chain_front_slow")
+	if a == nil || !strings.Contains(a.Evidence, "3905") {
+		t.Fatalf("slow probe advice wrong: %+v", a)
+	}
+	s.ChainProbeMs = 630
+	if findAdvice(Evaluate(s), "chain_front_slow") != nil {
+		t.Fatal("630ms probe must not warn")
+	}
+	s.FrontFailCount = 3
+	if findAdvice(Evaluate(s), "chain_front_slow") == nil {
+		t.Fatal("repeated front failures must warn")
+	}
+}
+
+func TestDNSRules(t *testing.T) {
+	s := baseSnapshot()
+	s.DNSProbeSwitched = true
+	if findAdvice(Evaluate(s), "dns_backup_active") == nil {
+		t.Fatal("backup takeover must warn")
+	}
+	// Probe unknown: no DNS advice either way.
+	s = baseSnapshot()
+	s.DNSProbeKnown = false
+	r := Evaluate(s)
+	if findAdvice(r, "dns_backup_active") != nil || findAdvice(r, "dns_ok") != nil {
+		t.Fatal("unknown probe must produce no DNS verdict")
+	}
+	// Strategy mismatch only with interface evidence.
+	s = baseSnapshot()
+	s.DNSStrategy = "ipv6_only"
+	s.HasIPv6 = false
+	if findAdvice(Evaluate(s), "dns_strategy_mismatch") == nil {
+		t.Fatal("ipv6_only without IPv6 must warn")
+	}
+	s.HasIPv6 = true
+	if findAdvice(Evaluate(s), "dns_strategy_mismatch") != nil {
+		t.Fatal("ipv6_only with IPv6 must not warn")
+	}
+	s.HasIPv6 = false
+	s.IPFamilyKnown = false
+	if findAdvice(Evaluate(s), "dns_strategy_mismatch") != nil {
+		t.Fatal("unknown interface evidence must not warn")
+	}
+}
+
+func TestSettingsConflicts(t *testing.T) {
+	s := baseSnapshot()
+	s.Mode, s.ActiveMode = "global", "global"
+	s.DirectProcessCount = 12
+	if findAdvice(Evaluate(s), "settings_global_process_rules") == nil {
+		t.Fatal("global mode + process rules must warn")
+	}
+	s.Mode, s.ActiveMode = "smart", "global"
+	r := Evaluate(s)
+	if findAdvice(r, "settings_global_process_rules") != nil {
+		t.Fatal("smart mode process rules are effective, no warning")
+	}
+	if findAdvice(r, "settings_mode_pending") == nil {
+		t.Fatal("mode changed without reconnect must warn")
+	}
+}
+
+func TestLogErrorClassification(t *testing.T) {
+	s := baseSnapshot()
+	s.LogLines = []string{
+		"2026-12-25 00:01:00 dial tcp: i/o timeout",
+		"2026-12-25 00:02:00 dial tcp: i/o timeout",
+		"2026-12-25 00:03:00 dial tcp: i/o timeout password=hunter2",
+		"2026-12-25 00:04:00 connection refused",
+	}
+	a := findAdvice(Evaluate(s), "log_repeated_errors")
+	if a == nil || !strings.Contains(a.Evidence, "连接超时 3 次") || !strings.Contains(a.Evidence, "2026-12-25 00:03:00") {
+		t.Fatalf("log classification wrong: %+v", a)
+	}
+	if strings.Contains(a.Evidence, "hunter2") {
+		t.Fatal("secret leaked into evidence")
+	}
+	// Single transient timeout: quiet.
+	s.LogLines = []string{"2026-12-25 00:01:00 dial tcp: i/o timeout"}
+	if findAdvice(Evaluate(s), "log_repeated_errors") != nil {
+		t.Fatal("single timeout must not alarm")
+	}
+	// Kernel start failure: immediate critical.
+	s.LogLines = []string{"2026-12-25 00:01:00 FATAL start service error"}
+	a = findAdvice(Evaluate(s), "log_repeated_errors")
+	if a == nil || a.Severity != SeverityCritical {
+		t.Fatalf("kernel failure must be critical: %+v", a)
+	}
+}
+
+func TestReportCountsDeterministic(t *testing.T) {
+	s := baseSnapshot()
+	s.Nodes[0].DelayMs = -1
+	s.Mode, s.ActiveMode = "global", "global"
+	s.DirectProcessCount = 3
+	r1, r2 := Evaluate(s), Evaluate(s)
+	if r1.WarningCount != 2 || r1.WarningCount != r2.WarningCount || r1.InfoCount != r2.InfoCount {
+		t.Fatalf("counts wrong: warnings=%d infos=%d", r1.WarningCount, r1.InfoCount)
+	}
+}
+
+func TestMaskingAndSerialization(t *testing.T) {
+	secretUUID := "11111111-2222-4333-8444-555555555555"
+	line := "dial vless://" + secretUUID + "@example.com:443 password=hunter2 token=abc123 user=alice"
+	masked := MaskText(line)
+	for _, secret := range []string{secretUUID, "hunter2", "abc123", "alice"} {
+		if strings.Contains(masked, secret) {
+			t.Fatalf("MaskText leaked %q: %s", secret, masked)
+		}
+	}
+	s := baseSnapshot()
+	s.LogLines = []string{
+		"2026-12-25 00:01:00 FATAL " + line,
+	}
+	raw, err := json.Marshal(Evaluate(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{secretUUID, "hunter2", "abc123"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("report JSON leaked %q", secret)
+		}
+	}
+}
+
+func TestPolicyWhitelist(t *testing.T) {
+	for kind := range AllowedActionKinds {
+		if err := ValidateActionKind(kind); err != nil {
+			t.Fatalf("allowed kind rejected: %s", kind)
+		}
+	}
+	for _, kind := range []string{"shell", "disconnect", "save_settings", "open_url", "write_file", ""} {
+		if err := ValidateActionKind(kind); err == nil {
+			t.Fatalf("forbidden kind allowed: %q", kind)
+		}
+	}
+	if err := ValidatePage("agent"); err == nil {
+		t.Fatal("non-app page must be rejected")
+	}
+	if err := ValidatePage("dns"); err != nil {
+		t.Fatal("app page rejected")
+	}
+}
+
+func TestParseChainProbe(t *testing.T) {
+	known, failed, ms, fails := ParseChainProbe([]string{
+		"2026-12-25 00:01:00 chain probe ok exit=UK front=日本04 ms=630",
+		"2026-12-25 00:02:00 chain front failed exit=UK front=日本04 err=timeout",
+		"2026-12-25 00:03:00 chain probe FAILED exit=UK all 2 fronts failed err=timeout",
+	})
+	if !known || !failed || fails != 1 {
+		t.Fatalf("parse wrong: known=%v failed=%v ms=%d fails=%d", known, failed, ms, fails)
+	}
+	known, failed, ms, _ = ParseChainProbe([]string{
+		"chain probe FAILED exit=UK err=x",
+		"chain front switched exit=UK front=新加坡01 ms=4180 (pinned 10m0s, then auto)",
+	})
+	if !known || failed || ms != 4180 {
+		t.Fatalf("switch parse wrong: known=%v failed=%v ms=%d", known, failed, ms)
+	}
+	known, _, _, _ = ParseChainProbe([]string{"unrelated line"})
+	if known {
+		t.Fatal("no probe line must be unknown")
+	}
+}
+
+func TestInsufficientEvidenceNoWarning(t *testing.T) {
+	s := baseSnapshot()
+	s.DNSProbeKnown = false
+	s.IPFamilyKnown = false
+	s.DNSStrategy = "ipv6_only"
+	s.LogLines = []string{"single i/o timeout"}
+	r := Evaluate(s)
+	if r.WarningCount != 0 {
+		t.Fatalf("insufficient evidence must not warn: warnings=%d advices=%+v", r.WarningCount, r.Advices)
+	}
+}
+
+func TestDNSRemoteFailedNoBackup(t *testing.T) {
+	s := baseSnapshot()
+	s.DNSProbeKnown = false
+	s.LogLines = []string{"2026-12-25 00:01:00 DNS 直连探测未通（直连环境受限），已用主 DNS 经代理连接，不影响使用"}
+	r := Evaluate(s)
+	a := findAdvice(r, "dns_remote_failed")
+	if a == nil {
+		t.Fatalf("dns no-backup advice missing: %+v", r.Advices)
+	}
+	// Later switch marker supersedes.
+	s.LogLines = append(s.LogLines, "2026-12-25 00:02:00 备用 DNS 已切换: https://1.1.1.1/dns-query -> https://8.8.8.8/dns-query")
+	if findAdvice(Evaluate(s), "dns_remote_failed") != nil {
+		t.Fatal("superseded DNS failure must not warn")
+	}
+}
+
+func TestNotConnectedAdvice(t *testing.T) {
+	s := baseSnapshot()
+	s.Connected = false
+	s.ActiveMode = ""
+	if findAdvice(Evaluate(s), "not_connected") == nil {
+		t.Fatal("not_connected advice missing")
+	}
+}
