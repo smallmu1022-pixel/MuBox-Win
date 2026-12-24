@@ -2018,27 +2018,10 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
   #manualEditPanel .candidateList { grid-template-columns: minmax(0, 1fr); }
 }
 
-
-/* 上轮 content-visibility 已移除：实测合并页停留 1 分钟仍
-   233.3MB/渲染 114.2MB，Chromium 不回收已渲染卡片；虚拟列表
-   后 DOM 只剩可视+缓冲约 40 张，再叠 contain-intrinsic-size
-   占位高度会污染行高实测校准、引起滚动跳动，无额外收益。 */
-/* 虚拟列表（内存优化第二步）：spacer 撑全量总高保滚动条长度，
-   window 绝对定位只装可视+缓冲卡片。卡片/行样式、列数、间距
-   与全量渲染时完全一致，只改容器结构，不改外观。 */
-.virtSpacer { position: relative; }
-.nodeList.virtSpacer { display: block; }
-.nodeListWindow {
-  position: absolute; left: 0; right: 0; top: 0;
-  align-content: start; will-change: transform;
-}
-#manualEditPanel .candidateList { display: block; }
-.candidateListWindow {
-  position: absolute; left: 0; right: 0; top: 0;
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start; gap: 7px; will-change: transform;
-}
-@media (max-width: 620px) {
-  .candidateListWindow { grid-template-columns: minmax(0, 1fr); }
-}
-.virtSpacer, .nodeListWindow, .candidateListWindow { overflow-anchor: none; }
+/* 内存优化（Liu 220.9MB 截图）：合并机场 191 张卡片/链式候选 191 行
+   全量在 DOM 里（搜索/排序/测速/勾选都靠它，不能虚拟化丢节点），
+   但离屏卡片不做布局/绘制，Chromium 只渲染视口附近的，
+   滚动到哪渲染到哪。contain-intrinsic-size 给占位高度防滚动条跳。
+   节点卡约 44px（双排紧凑行），候选行 min-height 50px。 */
+.nodeRow { content-visibility: auto; contain-intrinsic-size: auto 44px; }
+#manualEditPanel .candidateRow { content-visibility: auto; contain-intrinsic-size: auto 50px; }
