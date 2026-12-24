@@ -1,18 +1,16 @@
-// Package appinfo is the single source of truth for MuBox-Win
-// product metadata: product/package name, company, version,
-// description and licence. wails.json info.*, the NSIS installer
-// defaults, the Windows manifest and the About page must agree with
-// these values; appinfo_test.go enforces that in CI.
-//
-// CI injects the version at build time from wails.json
-// info.productVersion via:
+// Package appinfo carries MuBox-Win product metadata: product/package
+// name, company, description and licence as constants below. The
+// product version has exactly one source of truth: wails.json
+// info.productVersion. CI reads it once (MUBOX_VERSION) and derives
+// everything else from it: this package's Version via
 //
 //	-ldflags "-X mubox-win/internal/appinfo.Version=<version>"
 //
-// so the running program, MuBox.exe file properties (Wails embeds
-// wails.json info into the Windows VERSIONINFO resource) and
-// MuBox-Slim-Setup.exe always report the same version. The default
-// below is the current preview version for local/dev builds.
+// the Windows manifest assemblyIdentity version, and the NSIS
+// installer PRODUCT_VERSION defines. Wails itself embeds wails.json
+// info into the MuBox.exe VERSIONINFO resource, and the About page
+// reads Version at runtime, so all surfaces report the same version.
+// appinfo_test.go locks this wiring in CI.
 package appinfo
 
 // ProductName is the desktop program / package name (MuBox.exe).
@@ -35,12 +33,17 @@ const License = "GPL-3.0"
 // KernelVersion is the embedded full sing-box kernel version.
 const KernelVersion = "sing-box 1.15.0-beta.4"
 
-// Version is the MuBox-Win version. It is a var (not const) so CI
-// can inject it with -ldflags -X from wails.json productVersion.
-var Version = "1.0.2"
+// Version is the MuBox-Win version, injected by CI with -ldflags -X
+// from wails.json info.productVersion (the single version source).
+// The "dev" default only appears in local builds that skip the
+// injection, so a forgotten -ldflags is obvious on the About page
+// and in the running log instead of silently reporting a stale
+// release version.
+var Version = "dev"
 
 // UserAgent identifies MuBox-Win to subscription/rule-set/update
-// endpoints, e.g. "MuBox-Win/1.0.2".
+// endpoints, e.g. "MuBox-Win/1.0.3" in CI builds, "MuBox-Win/dev"
+// in uninjected local builds.
 func UserAgent() string { return "MuBox-Win/" + Version }
 
 // Info is the metadata bundle exposed to the frontend About page.
