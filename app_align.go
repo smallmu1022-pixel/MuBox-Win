@@ -293,7 +293,7 @@ func onOff(v bool) string {
 func (a *App) preResolveGroup(id string) {
 	a.mu.Lock()
 	var hosts []string
-	name, serverIP, serverLabel := "", "223.5.5.5", "阿里 DNS (223.5.5.5)"
+	name, serverIP, serverLabel := "", "1.1.1.1", "Cloudflare (1.1.1.1)"
 	enabled := false
 	for _, g := range a.groups {
 		if g.ID == id {

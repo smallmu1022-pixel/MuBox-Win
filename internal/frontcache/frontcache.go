@@ -89,42 +89,63 @@ func clampTTL(ttl time.Duration) time.Duration {
 type Cache struct {
 	mu       sync.Mutex
 	entries  map[string]entry
-	lookups  []LookupFunc
+	lookups  []namedLookup
 	doh      map[string]LookupFunc // per-server DoH, keyed by resolver IP
 	now      func() time.Time
 	lastWarm time.Time
-	// breaker: consecutive ResolveVia failures per DoH server
-	// and the time until which that server is skipped.
+	// breaker: consecutive failures per DoH server (ResolveVia
+	// and the named race legs) and the time until which that
+	// server is skipped.
 	breakerFails map[string]int
 	breakerUntil map[string]time.Time
+	// cfGate bounds concurrent Cloudflare DoH dials (race leg +
+	// ResolveVia) so a bulk pre-resolve cannot fire dozens of
+	// 1.1.1.1 dials before the breaker learns CF is down —
+	// queued callers re-check the breaker after acquiring and
+	// skip without dialing. Lazily created.
+	cfGateOnce sync.Once
+	cfGate     chan struct{}
 }
 
-// New builds a cache racing the system resolver against Ali DoH
-// (223.5.5.5) — plaintext local DNS is never the only path.
-// Cloudflare 1.1.1.1 is deliberately NOT in the race: direct CF
-// DoH is unreachable on Liu's network, so its leg only produced
-// one kernel "direct 1.1.1.1:443 i/o timeout" ERROR per domain
-// (81 in one delay-test pre-resolve, 2026-12-24) and never won.
-// System + Ali are both domestically reachable; a group that
-// explicitly picks Cloudflare still gets it via ResolveVia,
-// guarded by the circuit breaker.
+// namedLookup is one race leg; serverIP "" = system resolver
+// (never breaker-gated), otherwise the DoH server IP whose
+// breaker state gates and learns from this leg.
+type namedLookup struct {
+	serverIP string
+	fn       LookupFunc
+}
+
+// New builds a cache racing the system resolver against direct
+// DoH bootstrap resolvers (Ali 223.5.5.5, Cloudflare 1.1.1.1) —
+// plaintext local DNS is never the only path. Liu 2026-12-24
+// kept the Cloudflare default/race leg; when CF is unreachable
+// the circuit breaker skips its leg after BreakerThreshold
+// consecutive timeouts (30min), so a 103-domain bulk
+// pre-resolve logs a handful of 1.1.1.1 timeouts, not 81, and
+// the race continues on system + Ali. When CF is reachable it
+// races and wins normally, and any success clears the breaker.
 func New() *Cache {
 	return &Cache{
 		entries: map[string]entry{},
 		now:     time.Now,
-		lookups: []LookupFunc{
-			func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+		lookups: []namedLookup{
+			{"", func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
 				ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
 				return ips, 0, err // system resolver hides the TTL
-			},
-			dohLookup("223.5.5.5"),
+			}},
+			{"223.5.5.5", dohLookup("223.5.5.5")},
+			{"1.1.1.1", dohLookup("1.1.1.1")},
 		},
 	}
 }
 
-// NewWithLookups is for tests.
+// NewWithLookups is for tests (unnamed legs, never gated).
 func NewWithLookups(now func() time.Time, lookups ...LookupFunc) *Cache {
-	return &Cache{entries: map[string]entry{}, now: now, lookups: lookups}
+	named := make([]namedLookup, len(lookups))
+	for i, fn := range lookups {
+		named[i] = namedLookup{"", fn}
+	}
+	return &Cache{entries: map[string]entry{}, now: now, lookups: named}
 }
 
 // NewWithServerLookups is for tests of per-server pre-resolution.
@@ -164,6 +185,15 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	}
 	if fn == nil {
 		fn = dohLookup(serverIP)
+	}
+	release, gated := c.acquireCFGate(serverIP)
+	if gated {
+		defer release()
+		// Queued behind other CF dials: the breaker may have
+		// opened while waiting — skip without dialing.
+		if until, open := c.breakerOpenUntil(serverIP); open {
+			return "", false, fmt.Errorf("解析 %s 跳过（DoH %s 连续超时熔断至 %s）", host, serverIP, until.Format("15:04"))
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), RaceTimeout)
 	defer cancel()
@@ -255,29 +285,73 @@ func (c *Cache) Resolve(host string) (ip string, stale bool, err error) {
 
 func (c *Cache) race(host string) ([]net.IP, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), RaceTimeout)
-	defer cancel()
 	type result struct {
-		ips []net.IP
-		ttl time.Duration
-		err error
+		serverIP string
+		ips      []net.IP
+		ttl      time.Duration
+		err      error
 	}
 	ch := make(chan result, len(c.lookups))
-	for _, fn := range c.lookups {
-		go func(fn LookupFunc) {
-			ips, ttl, err := fn(ctx, host)
-			ch <- result{ips, ttl, err}
-		}(fn)
+	launched := 0
+	for _, leg := range c.lookups {
+		if leg.serverIP != "" {
+			if _, open := c.breakerOpenUntil(leg.serverIP); open {
+				continue // breaker open: skip this DoH leg
+			}
+		}
+		launched++
+		go func(leg namedLookup) {
+			release, gated := c.acquireCFGate(leg.serverIP)
+			if gated {
+				defer release()
+				if _, open := c.breakerOpenUntil(leg.serverIP); open {
+					ch <- result{serverIP: leg.serverIP, err: fmt.Errorf("DoH %s 熔断跳过", leg.serverIP)}
+					return
+				}
+			}
+			ips, ttl, err := leg.fn(ctx, host)
+			ch <- result{leg.serverIP, ips, ttl, err}
+		}(leg)
+	}
+	record := func(r result) {
+		if r.serverIP == "" {
+			return
+		}
+		if r.err == nil && len(r.ips) > 0 {
+			c.breakerSuccess(r.serverIP)
+		} else if r.err != nil {
+			c.breakerFailure(r.serverIP)
+		}
 	}
 	var lastErr error
-	for range c.lookups {
+	for i := 0; i < launched; i++ {
 		r := <-ch
+		record(r)
 		if r.err == nil && len(r.ips) > 0 {
+			// First success wins, but do not cancel the other
+			// legs: a hanging CF leg must finish (bounded by
+			// RaceTimeout) so the breaker learns it timed out
+			// instead of re-dialing 1.1.1.1 for every domain.
+			// Drain the rest in the background for breaker
+			// accounting only.
+			remaining := launched - i - 1
+			if remaining > 0 {
+				go func() {
+					defer cancel()
+					for j := 0; j < remaining; j++ {
+						record(<-ch)
+					}
+				}()
+			} else {
+				cancel()
+			}
 			return r.ips, r.ttl, nil
 		}
 		if r.err != nil {
 			lastErr = r.err
 		}
 	}
+	cancel()
 	return nil, 0, lastErr
 }
 
@@ -381,4 +455,19 @@ func (c *Cache) breakerSuccess(serverIP string) {
 	defer c.mu.Unlock()
 	delete(c.breakerFails, serverIP)
 	delete(c.breakerUntil, serverIP)
+}
+
+// acquireCFGate bounds concurrent dials to Cloudflare DoH
+// (1.1.1.1) across the race leg and ResolveVia. Other servers
+// are ungated (gated=false). Callers must re-check the breaker
+// after acquiring: queued callers then skip without dialing
+// once the breaker opens, bounding timeout log lines to a
+// handful instead of one per domain.
+func (c *Cache) acquireCFGate(serverIP string) (release func(), gated bool) {
+	if serverIP != "1.1.1.1" {
+		return nil, false
+	}
+	c.cfGateOnce.Do(func() { c.cfGate = make(chan struct{}, 3) })
+	c.cfGate <- struct{}{}
+	return func() { <-c.cfGate }, true
 }

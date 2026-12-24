@@ -49,11 +49,10 @@ type Group struct {
 	// (default on; nil = on for groups saved before this field).
 	DNSPreResolve *bool `json:"dnsPreResolve,omitempty"`
 	// DNSPreResolveServer: cloudflare|google|alidns (Android
-	// subscription-options dialog radio; empty = alidns — direct
-	// Cloudflare DoH is unreachable on Liu's network and flooded
-	// the log with 1.1.1.1 direct timeouts, 2026-12-24; an
-	// explicitly stored cloudflare choice is kept as-is and the
-	// frontcache circuit breaker makes it fail fast instead).
+	// subscription-options dialog radio; empty = cloudflare,
+	// Liu 2026-12-24 kept the CF default — the frontcache
+	// circuit breaker, not a default change, stops the
+	// 1.1.1.1 timeout flood when CF is unreachable).
 	DNSPreResolveServer string `json:"dnsPreResolveServer,omitempty"`
 	// DNSOverride: write pre-resolved node IPs into the generated
 	// config server field (nil = off, Android default).
@@ -68,20 +67,17 @@ const (
 )
 
 // NormalizePreResolveServer maps any stored/entered value to a
-// known choice; unknown/empty becomes the AliDNS default (direct
-// Cloudflare DoH times out on Liu's network, 2026-12-24 log: 81
-// direct 1.1.1.1 ERRORs in one delay-test pre-resolve). An
-// explicitly stored cloudflare choice is preserved, not silently
-// rewritten — the frontcache breaker skips it fast when it times
-// out, and the user can switch the radio themselves.
+// known choice; unknown/empty becomes the Cloudflare default
+// (Liu 2026-12-24: keep CF default; unreachable-CF timeout
+// flooding is handled by the frontcache circuit breaker).
 func NormalizePreResolveServer(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case PreResolveCloudflare, "1.1.1.1":
-		return PreResolveCloudflare
 	case PreResolveGoogle, "8.8.8.8":
 		return PreResolveGoogle
-	default:
+	case PreResolveAliDNS, "ali", "223.5.5.5":
 		return PreResolveAliDNS
+	default:
+		return PreResolveCloudflare
 	}
 }
 
@@ -95,10 +91,10 @@ func (g Group) PreResolveServerIP() string {
 	switch g.PreResolveServerChoice() {
 	case PreResolveGoogle:
 		return "8.8.8.8"
-	case PreResolveCloudflare:
-		return "1.1.1.1"
-	default:
+	case PreResolveAliDNS:
 		return "223.5.5.5"
+	default:
+		return "1.1.1.1"
 	}
 }
 
@@ -108,10 +104,10 @@ func (g Group) PreResolveServerLabel() string {
 	switch g.PreResolveServerChoice() {
 	case PreResolveGoogle:
 		return "Google (8.8.8.8)"
-	case PreResolveCloudflare:
-		return "Cloudflare (1.1.1.1)"
-	default:
+	case PreResolveAliDNS:
 		return "阿里 DNS (223.5.5.5)"
+	default:
+		return "Cloudflare (1.1.1.1)"
 	}
 }
 

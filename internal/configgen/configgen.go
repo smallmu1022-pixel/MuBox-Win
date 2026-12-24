@@ -383,24 +383,6 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// probe) must really traverse the proxy chain, otherwise a
 	// dead SOCKS exit fake-passes as healthy (Liu log: chain
 	// connected, SOCKS delay 503/504, nothing flagged it).
-	// Own-process direct DoH to Cloudflare IPs is rejected fast,
-	// ahead of the self-direct rule below: app-layer pre-resolve
-	// to 1.1.1.1 enters TUN, self-direct sent it out the local
-	// network where CF is unreachable, and every domain paid a
-	// 5s timeout + one kernel ERROR line (81 in one delay-test
-	// pre-resolve, Liu log 2026-12-24). Reject fails it at once
-	// (and the frontcache breaker then skips the server for
-	// 30min). Scoped to MuBox.exe + tun-in + :443 only: other
-	// programs' DoH is untouched, and the kernel remote-dns
-	// (1.1.1.1 detour proxy) never enters tun-in, so proxied
-	// DNS is unaffected.
-	rules = append(rules, map[string]any{
-		"inbound":      []string{"tun-in"},
-		"process_name": []string{"MuBox.exe", "mubox.exe"},
-		"ip_cidr":      []string{"1.1.1.1/32", "1.0.0.1/32"},
-		"port":         443,
-		"action":       "reject",
-	})
 	rules = append(rules, map[string]any{
 		"inbound": []string{"tun-in"},
 		// The exe on disk is MuBox.exe; list both cases so the
