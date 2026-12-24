@@ -2,15 +2,18 @@
 <!--
   MuBox.exe application manifest, embedded by `wails build` (Wails uses
   build/windows/wails.exe.manifest when present instead of generating its
-  default). Keep assemblyIdentity version in sync with
-  info.productVersion in wails.json (four-part form).
+  default). The assemblyIdentity version below is a 0.0.0.0
+  placeholder: CI replaces it with info.productVersion from
+  wails.json (four-part form) before `wails build`, and fails the
+  build if the placeholder is missing. Do not hardcode a release
+  version here.
   requestedExecutionLevel=requireAdministrator: the sing-box TUN inbound
   needs administrator rights, so Windows shows the UAC prompt on every
   launch instead of MuBox starting unelevated and failing to connect.
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <description>MuBox for Windows - sing-box proxy client (GPL-3.0)</description>
-  <assemblyIdentity type="win32" name="com.mubox.MuBox" version="1.0.2.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="com.mubox.MuBox" version="0.0.0.0" processorArchitecture="*"/>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
