@@ -575,7 +575,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 			return
 		}
 		seen[n.Name] = true
-		preResolve, serverIPAddr, pin := true, "1.1.1.1", false
+		preResolve, serverIPAddr, pin := true, "223.5.5.5", false // no-group default = AliDNS, same as group default
 		if g, ok := a.groupByIDLocked(n.GroupID); ok {
 			preResolve, serverIPAddr, pin = g.PreResolveEnabled(), g.PreResolveServerIP(), g.PinServerIP()
 		}

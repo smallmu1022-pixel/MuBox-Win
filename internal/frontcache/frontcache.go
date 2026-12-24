@@ -32,11 +32,23 @@ const (
 	// every connect paid the full 2.5s race timeout again and
 	// again (config_ms=3702 on every reconnect, 2026-12-23);
 	// inside this window the domain fallback is used at once.
-	NegativeTTL    = 30 * time.Second
-	FallbackMax    = 24 * time.Hour
-	RaceTimeout    = 2500 * time.Millisecond
-	WarmupDebounce = 60 * time.Second
-	WarmupMax      = 8
+	NegativeTTL = 30 * time.Second
+	// BreakerThreshold/BreakerOpen: per-DoH-server circuit
+	// breaker for ResolveVia. A server that keeps timing out
+	// (Cloudflare 1.1.1.1 direct on Liu's network: 81 timeout
+	// ERRORs in one 103-domain delay-test pre-resolve,
+	// 2026-12-24) is skipped for BreakerOpen after
+	// BreakerThreshold consecutive failures, so a bulk
+	// pre-resolve fails fast instead of paying RaceTimeout
+	// (and one kernel ERROR line) per domain. Any success
+	// resets the count. Same idea as the backup-DNS probe
+	// cache: remember unreachability, don't re-prove it.
+	BreakerThreshold = 3
+	BreakerOpen      = 30 * time.Minute
+	FallbackMax      = 24 * time.Hour
+	RaceTimeout      = 2500 * time.Millisecond
+	WarmupDebounce   = 60 * time.Second
+	WarmupMax        = 8
 )
 
 // LookupFunc resolves a host to IPs plus the DNS TTL of the
@@ -81,11 +93,21 @@ type Cache struct {
 	doh      map[string]LookupFunc // per-server DoH, keyed by resolver IP
 	now      func() time.Time
 	lastWarm time.Time
+	// breaker: consecutive ResolveVia failures per DoH server
+	// and the time until which that server is skipped.
+	breakerFails map[string]int
+	breakerUntil map[string]time.Time
 }
 
-// New builds a cache racing the system resolver against direct DoH
-// bootstrap resolvers (Ali 223.5.5.5, Cloudflare 1.1.1.1) — plaintext
-// local DNS is never the only path.
+// New builds a cache racing the system resolver against Ali DoH
+// (223.5.5.5) — plaintext local DNS is never the only path.
+// Cloudflare 1.1.1.1 is deliberately NOT in the race: direct CF
+// DoH is unreachable on Liu's network, so its leg only produced
+// one kernel "direct 1.1.1.1:443 i/o timeout" ERROR per domain
+// (81 in one delay-test pre-resolve, 2026-12-24) and never won.
+// System + Ali are both domestically reachable; a group that
+// explicitly picks Cloudflare still gets it via ResolveVia,
+// guarded by the circuit breaker.
 func New() *Cache {
 	return &Cache{
 		entries: map[string]entry{},
@@ -96,7 +118,6 @@ func New() *Cache {
 				return ips, 0, err // system resolver hides the TTL
 			},
 			dohLookup("223.5.5.5"),
-			dohLookup("1.1.1.1"),
 		},
 	}
 }
@@ -138,6 +159,9 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	if ok && len(e.ips) == 0 && c.now().Sub(e.at) < NegativeTTL {
 		return "", false, fmt.Errorf("解析 %s 失败（DoH %s，负缓存 %s 内不重试）", host, serverIP, NegativeTTL)
 	}
+	if until, open := c.breakerOpenUntil(serverIP); open {
+		return "", false, fmt.Errorf("解析 %s 跳过（DoH %s 连续超时熔断至 %s）", host, serverIP, until.Format("15:04"))
+	}
 	if fn == nil {
 		fn = dohLookup(serverIP)
 	}
@@ -145,6 +169,7 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	defer cancel()
 	ips, ttl, err := fn(ctx, host)
 	if err == nil && len(ips) > 0 {
+		c.breakerSuccess(serverIP)
 		c.mu.Lock()
 		c.entries[key] = entry{ips: ips, at: c.now(), ttl: clampTTL(ttl)}
 		// Also seed the plain host entry so connect-time Cached()
@@ -153,6 +178,7 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 		c.mu.Unlock()
 		return ips[0].String(), false, nil
 	}
+	c.breakerFailure(serverIP)
 	if ok && len(e.ips) > 0 && c.now().Sub(e.at) <= FallbackMax {
 		return e.ips[0].String(), true, nil
 	}
@@ -323,4 +349,36 @@ func (c *Cache) PreResolve(hosts []string) (int, int) {
 	}
 	wg.Wait()
 	return ok, len(domains)
+}
+
+// breakerOpenUntil reports whether serverIP is inside its
+// circuit-breaker skip window.
+func (c *Cache) breakerOpenUntil(serverIP string) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	until, ok := c.breakerUntil[serverIP]
+	return until, ok && c.now().Before(until)
+}
+
+// breakerFailure counts one consecutive ResolveVia failure;
+// reaching BreakerThreshold opens the breaker for BreakerOpen.
+func (c *Cache) breakerFailure(serverIP string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.breakerFails == nil {
+		c.breakerFails = map[string]int{}
+		c.breakerUntil = map[string]time.Time{}
+	}
+	c.breakerFails[serverIP]++
+	if c.breakerFails[serverIP] >= BreakerThreshold {
+		c.breakerUntil[serverIP] = c.now().Add(BreakerOpen)
+	}
+}
+
+// breakerSuccess clears the failure count and any open window.
+func (c *Cache) breakerSuccess(serverIP string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.breakerFails, serverIP)
+	delete(c.breakerUntil, serverIP)
 }

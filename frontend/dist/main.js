@@ -1636,7 +1636,7 @@ function buildOptionsControls(g) {
     input.type = "radio";
     input.name = "editDnsServer-" + g.id;
     input.value = value;
-    input.checked = (g.dnsPreResolveServer || "cloudflare") === value;
+    input.checked = (g.dnsPreResolveServer || "alidns") === value;
     radios.push(input);
     const text = document.createElement("span");
     text.textContent = label;
@@ -1650,7 +1650,7 @@ function buildOptionsControls(g) {
     read: () => ({
       autoUpdate: autoUpdate.checked,
       dnsPreResolve: dnsPreResolve.checked,
-      server: (radios.find((r) => r.checked) || {}).value || "cloudflare",
+      server: (radios.find((r) => r.checked) || {}).value || "alidns",
       dnsOverride: dnsOverride.checked,
     }),
   };
@@ -2853,7 +2853,7 @@ function setOptionsDialog(autoUpdate, dnsPreResolve, server, dnsOverride) {
   $("importPreviewDns").checked = dnsPreResolve !== false;
   $("optDnsOverride").checked = !!dnsOverride;
   document.querySelectorAll('input[name="optDnsServer"]').forEach((r) => {
-    r.checked = r.value === (server || "cloudflare");
+    r.checked = r.value === (server || "alidns");
   });
 }
 function readOptionsDialog() {

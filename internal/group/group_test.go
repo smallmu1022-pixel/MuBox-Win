@@ -136,9 +136,16 @@ func TestPreResolveChoicePersists(t *testing.T) {
 
 func TestPreResolveServerChoiceAndOverride(t *testing.T) {
 	g := Group{}
-	if g.PreResolveServerChoice() != PreResolveCloudflare || g.PreResolveServerIP() != "1.1.1.1" {
-		t.Fatal("default pre-resolve server must be Cloudflare 1.1.1.1")
+	if g.PreResolveServerChoice() != PreResolveAliDNS || g.PreResolveServerIP() != "223.5.5.5" {
+		t.Fatal("default pre-resolve server must be AliDNS 223.5.5.5 (direct CF DoH times out, 2026-12-24)")
 	}
+	// An explicitly stored Cloudflare choice is preserved, not
+	// silently rewritten to the new default.
+	g.DNSPreResolveServer = "cloudflare"
+	if g.PreResolveServerChoice() != PreResolveCloudflare || g.PreResolveServerIP() != "1.1.1.1" {
+		t.Fatal("explicit cloudflare choice must be preserved")
+	}
+	g.DNSPreResolveServer = ""
 	if g.DNSOverrideEnabled() {
 		t.Fatal("DNS override must default off")
 	}
@@ -151,8 +158,8 @@ func TestPreResolveServerChoiceAndOverride(t *testing.T) {
 		t.Fatal("8.8.8.8 must normalize to google")
 	}
 	g.DNSPreResolveServer = "bogus"
-	if g.PreResolveServerChoice() != PreResolveCloudflare {
-		t.Fatal("unknown server must fall back to cloudflare")
+	if g.PreResolveServerChoice() != PreResolveAliDNS {
+		t.Fatal("unknown server must fall back to alidns")
 	}
 	g.SetDNSOverride(true)
 	raw, _ := json.Marshal(g)
