@@ -183,7 +183,7 @@ const I18N = {
     fPublicKey: "公钥（pbk）", fShortId: "ShortId（sid）", fInsecure: "允许不安全（跳过证书验证）",
     fObfs: "混淆类型（obfs）", fObfsPassword: "混淆密码", fUpMbps: "上传速度 Mbps", fDownMbps: "下载速度 Mbps",
     secNone: "无", showSecret: "显示/隐藏", nodeNameLabel: "节点名称",
-    chainFrontsLabel: "链式代理前置（可多选，自动测速切换）",
+    chainFrontsLabel: "链式代理前置（可多选，自动测速切换）", chainFrontsTab: "链式前置 · 已选 {n}",
     noCandidates: "暂无可选的前置节点。", editSaved: "节点已保存。",
     selectedFrontsCount: "已选 {n} 个 · 连接时自动选延迟最低",
     editUnsupported: "此构建不支持编辑自建节点。", fillNodeName: "请先填写节点名称。",
@@ -352,7 +352,7 @@ const I18N = {
     fPublicKey: "Public Key (pbk)", fShortId: "ShortId (sid)", fInsecure: "Allow Insecure (skip cert verify)",
     fObfs: "Obfs Type", fObfsPassword: "Obfs Password", fUpMbps: "Upload Mbps", fDownMbps: "Download Mbps",
     secNone: "None", showSecret: "Show/Hide", nodeNameLabel: "Node Name",
-    chainFrontsLabel: "Chain-proxy fronts (multi-select, auto-switch by delay)",
+    chainFrontsLabel: "Chain-proxy fronts (multi-select, auto-switch by delay)", chainFrontsTab: "Chain Fronts · {n} selected",
     noCandidates: "No front nodes available.", editSaved: "Node saved.",
     selectedFrontsCount: "Selected {n} · lowest delay auto-picked on connect",
     editUnsupported: "This build does not support editing My Nodes.",
@@ -2261,6 +2261,23 @@ let editingNodeId = "";
 let creatingNode = false;
 let editingCandidates = [];
 let editingGroup = "";
+let manualEditTab = "server";
+function setManualEditTab(tab) {
+  // 页签只切显示：字段 DOM 与候选 DOM 都不销毁，未保存输入和
+  // 勾选状态原样保留；切走前先把当前渲染行的勾选同步回数据。
+  captureCandidateChecks();
+  manualEditTab = tab === "chain" ? "chain" : "server";
+  const onChain = manualEditTab === "chain";
+  $("manualEditTabServer").hidden = onChain;
+  $("manualEditTabChain").hidden = !onChain;
+  const btnServer = $("manualEditTabBtnServer");
+  const btnChain = $("manualEditTabBtnChain");
+  btnServer.classList.toggle("active", !onChain);
+  btnChain.classList.toggle("active", onChain);
+  btnServer.setAttribute("aria-selected", String(!onChain));
+  btnChain.setAttribute("aria-selected", String(onChain));
+  $("manualEditPanel").scrollTop = 0;
+}
 function captureCandidateChecks() {
   // 只同步当前渲染出的行，隐藏分组的已选状态保留在 editingCandidates 里
   const boxes = $("manualEditCandidates").querySelectorAll("input[type='checkbox']");
@@ -2292,6 +2309,7 @@ function candidateGroups() {
 function updateManualCount() {
   const n = new Set(editingCandidates.filter((c) => c.checked).map((c) => c.id || c.name)).size;
   $("manualEditCount").textContent = t("selectedFrontsCount", { n: n });
+  $("manualEditTabBtnChain").textContent = t("chainFrontsTab", { n: n });
 }
 function renderManualCandidates() {
   const groupWrap = $("manualEditGroups");
@@ -2618,6 +2636,7 @@ function openCreateNode() {
   $("manualEditFields").prepend(protoRow);
   $("manualEditError").textContent = "";
   renderManualCandidates();
+  setManualEditTab("server");
   const panel = $("manualEditPanel");
   panel.hidden = false;
   panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -2647,6 +2666,7 @@ async function openManualEdit(n) {
       : (checkedCandidate ? (checkedCandidate.groupName || t("selfBuilt")) : "");
     $("manualEditError").textContent = "";
     renderManualCandidates();
+    setManualEditTab("server");
     const panel = $("manualEditPanel");
     panel.hidden = false;
     panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -2656,12 +2676,21 @@ async function openManualEdit(n) {
     setMessage(t("opFailed", { err: errText(e) }));
   }
 }
+$("manualEditTabBtnServer").onclick = () => setManualEditTab("server");
+$("manualEditTabBtnChain").onclick = () => setManualEditTab("chain");
+$("manualEditCancel").onclick = () => {
+  $("manualEditPanel").hidden = true;
+  $("manualEditError").textContent = "";
+  editingNodeId = "";
+  creatingNode = false;
+};
 $("manualEditSave").onclick = async () => {
   const fields = collectEditFields();
   const name = fields.name;
   if (!name) {
     $("manualEditError").textContent = t("fillNodeName");
     setMessage(t("fillNodeName"));
+    setManualEditTab("server");
     const nameInput = $("efName");
     if (nameInput) nameInput.focus();
     return;

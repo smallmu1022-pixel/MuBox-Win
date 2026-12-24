@@ -180,16 +180,25 @@
         <button id="cancelTestBtn" class="smallBtn" type="button" data-i18n="cancelTest">取消测速</button>
       </div>
       <div id="manualEditPanel" class="card formCard" hidden>
-        <h2 data-i18n="serverConfig">服务器配置</h2>
-        <div id="manualEditFields"></div>
-        <div class="fieldRow">
-          <span data-i18n="chainFrontsLabel">链式代理前置（可多选，自动测速切换）</span>
-          <div id="manualEditGroups" class="candidateGroups"></div>
-          <div id="manualEditCandidates" class="candidateList"></div>
-          <div id="manualEditCount" class="candidateCount"></div>
+        <h2 data-i18n="editNodeTitle">编辑自建节点</h2>
+        <div class="manualEditTabs" role="tablist">
+          <button id="manualEditTabBtnServer" class="manualEditTab active" type="button" role="tab" aria-selected="true" data-i18n="serverConfig">服务器配置</button>
+          <button id="manualEditTabBtnChain" class="manualEditTab" type="button" role="tab" aria-selected="false">链式前置 · 已选 0</button>
+        </div>
+        <div id="manualEditTabServer" class="manualEditTabPage">
+          <div id="manualEditFields"></div>
+        </div>
+        <div id="manualEditTabChain" class="manualEditTabPage" hidden>
+          <div class="fieldRow">
+            <span data-i18n="chainFrontsLabel">链式代理前置（可多选，自动测速切换）</span>
+            <div id="manualEditGroups" class="candidateGroups"></div>
+            <div id="manualEditCandidates" class="candidateList"></div>
+            <div id="manualEditCount" class="candidateCount"></div>
+          </div>
         </div>
         <p id="manualEditError" class="formError" role="alert"></p>
         <div class="row manualEditActions">
+          <button id="manualEditCancel" type="button" data-i18n="cancel">取消</button>
           <button id="manualEditSave" class="primaryBtn" type="button" data-i18n="save">保存</button>
         </div>
       </div>
