@@ -546,7 +546,8 @@ function gotoPage(page, isBack) {
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
     const mep = $("manualEditPanel");
-    if (mep) mep.hidden = true;
+    if (mep && !mep.hidden && typeof hideManualEditPanel === "function") hideManualEditPanel();
+    else if (mep) mep.hidden = true;
   }
   closeMenus();
 }
@@ -2262,6 +2263,26 @@ let creatingNode = false;
 let editingCandidates = [];
 let editingGroup = "";
 let manualEditTab = "server";
+let manualEditSavedScroll = 0;
+function showManualEditPanel() {
+  // 编辑时隐藏左侧栏整窗显示（Liu 确认双排预览图）；先记下节点页
+  // 滚动位置，关闭恢复侧栏时原样还原，选中/分组状态本就不动。
+  const content = document.querySelector(".content");
+  if (!document.body.classList.contains("manual-editing") && content) {
+    manualEditSavedScroll = content.scrollTop;
+  }
+  document.body.classList.add("manual-editing");
+  $("manualEditPanel").hidden = false;
+}
+function hideManualEditPanel() {
+  const wasEditing = document.body.classList.contains("manual-editing");
+  $("manualEditPanel").hidden = true;
+  document.body.classList.remove("manual-editing");
+  if (wasEditing) {
+    const content = document.querySelector(".content");
+    if (content) content.scrollTop = manualEditSavedScroll;
+  }
+}
 function setManualEditTab(tab) {
   // 页签只切显示：字段 DOM 与候选 DOM 都不销毁，未保存输入和
   // 勾选状态原样保留；切走前先把当前渲染行的勾选同步回数据。
@@ -2637,9 +2658,7 @@ function openCreateNode() {
   $("manualEditError").textContent = "";
   renderManualCandidates();
   setManualEditTab("server");
-  const panel = $("manualEditPanel");
-  panel.hidden = false;
-  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  showManualEditPanel();
 }
 
 async function openManualEdit(n) {
@@ -2667,9 +2686,7 @@ async function openManualEdit(n) {
     $("manualEditError").textContent = "";
     renderManualCandidates();
     setManualEditTab("server");
-    const panel = $("manualEditPanel");
-    panel.hidden = false;
-    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    showManualEditPanel();
     const nameInput = $("efName");
     if (nameInput) nameInput.focus();
   } catch (e) {
@@ -2679,7 +2696,7 @@ async function openManualEdit(n) {
 $("manualEditTabBtnServer").onclick = () => setManualEditTab("server");
 $("manualEditTabBtnChain").onclick = () => setManualEditTab("chain");
 $("manualEditCancel").onclick = () => {
-  $("manualEditPanel").hidden = true;
+  hideManualEditPanel();
   $("manualEditError").textContent = "";
   editingNodeId = "";
   creatingNode = false;
@@ -2730,10 +2747,12 @@ $("manualEditSave").onclick = async () => {
       setMessage(st.message);
       return;
     }
-    $("manualEditPanel").hidden = true;
+    hideManualEditPanel();
     $("manualEditError").textContent = "";
     editingNodeId = "";
     await refresh();
+    const contentAfterSave = document.querySelector(".content");
+    if (contentAfterSave) contentAfterSave.scrollTop = manualEditSavedScroll;
     setMessage((st && st.message) || t("editSaved"));
   } catch (e) {
     const msg = t("opFailed", { err: errText(e) });
