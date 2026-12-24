@@ -1884,3 +1884,10 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .updatePopupSub{margin-top:6px;opacity:.75;font-size:13px}
 .updatePopupNotes{margin-top:12px;white-space:pre-wrap;font-size:13px;line-height:1.55}
 .updatePopupBtns{margin-top:16px;display:flex;gap:10px;justify-content:flex-end}
+
+/* 节点页两处间距（Liu 确认预览图：工具栏与分组分开，滚动条不要挨着分组，其他不动）。
+   滚动条是分组胶囊行 .groupCapsuleBar 的原生横向滚动条（overflow-x:auto），
+   胶囊与滚动条之间的空靠该行 padding-bottom（原 5px）撑开；
+   本块在文件末尾且带 #page-nodes 前缀，压过前面多轮紧凑化覆盖。排内不动。 */
+#page-nodes .toolbar { margin-bottom: 14px; }
+#page-nodes .groupCapsuleBar { padding: 4px 2px 14px; }
