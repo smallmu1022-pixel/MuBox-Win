@@ -119,6 +119,12 @@ type Settings struct {
 	FailoverCandidates []string        `json:"failoverCandidates"`
 	HealthIntervalSec  int             `json:"healthIntervalSec"`
 	CollapsedGroups    []string        `json:"collapsedGroups"`
+	// MergedSubscriptions: sidebar toggle (default off, existing
+	// behaviour unchanged). On = node page gains a 合并机场 group
+	// pooling every subscription group's nodes; chain-front
+	// candidates gain the same merged view. Display only — nodes,
+	// groups and subscription updates stay per-group.
+	MergedSubscriptions bool `json:"mergedSubscriptions"`
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -525,21 +531,87 @@ func FindNode(nodes []*node.Node, name string) (*node.Node, error) {
 	return found, nil
 }
 
-// ResolveFronts resolves chain front names to nodes, in saved order.
+// FindNodeRef resolves a stored node reference: new fingerprint
+// ID first, then legacy sha256(Raw) ID, then legacy display name.
+// Fingerprint matches are exact identity — the same node listed by
+// two airports shares one fingerprint and resolves to the first
+// copy (identical parameters). A name matching several different
+// nodes is an error, never a guess.
+func FindNodeRef(nodes []*node.Node, ref string) (*node.Node, error) {
+	ref = strings.TrimSpace(ref)
+	for _, n := range nodes {
+		if ref != "" && ref == n.ID() {
+			return n, nil
+		}
+	}
+	for _, n := range nodes {
+		if ref != "" && ref == n.LegacyID() {
+			return n, nil
+		}
+	}
+	return FindNode(nodes, ref)
+}
+
+// MigrateChainFrontRefs rewrites stored chain-front references
+// (legacy names or legacy IDs) to new fingerprint IDs, in place,
+// across the per-exit map, the legacy mirror and combos. Entries
+// that no longer resolve are kept verbatim so connect still errors
+// explicitly instead of silently dropping a checked front.
+// Returns how many references were rewritten and how many of the
+// total still resolve (勾选保留数 for the update log).
+func (s *Settings) MigrateChainFrontRefs(nodes []*node.Node) (rewritten, kept, total int) {
+	migrate := func(refs []string) []string {
+		out := refs[:0]
+		seen := map[string]bool{}
+		for _, ref := range refs {
+			total++
+			next := ref
+			if n, err := FindNodeRef(nodes, ref); err == nil {
+				next = n.ID()
+				kept++
+				if next != ref {
+					rewritten++
+				}
+			}
+			if seen[next] {
+				continue
+			}
+			seen[next] = true
+			out = append(out, next)
+		}
+		return out
+	}
+	for exit, fronts := range s.ChainFrontsByExit {
+		s.ChainFrontsByExit[exit] = migrate(append([]string(nil), fronts...))
+	}
+	s.ChainFronts = migrate(append([]string(nil), s.ChainFronts...))
+	for i := range s.Combos {
+		s.Combos[i].Fronts = migrate(append([]string(nil), s.Combos[i].Fronts...))
+	}
+	return rewritten, kept, total
+}
+
+// ResolveFronts resolves chain front references (fingerprint IDs;
+// legacy names/IDs still accepted) to nodes, in saved order.
 func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.Node, error) {
 	names := s.ChainFronts
 	if exit != nil {
 		names = s.FrontNamesFor(exit.Name)
 	}
 	var fronts []*node.Node
+	seen := map[string]bool{}
 	for _, name := range names {
-		n, err := FindNode(nodes, name)
+		n, err := FindNodeRef(nodes, name)
 		if err != nil {
 			return nil, fmt.Errorf("链式前置%s", err)
 		}
 		if exit != nil && n == exit {
-			return nil, fmt.Errorf("链式前置不能与出口是同一节点: %s", name)
+			return nil, fmt.Errorf("链式前置不能与出口是同一节点: %s", n.Name)
 		}
+		if seen[n.ID()] {
+			continue // same node checked via two airports: one front
+		}
+		seen[n.ID()] = true
 		fronts = append(fronts, n)
 	}
 	return fronts, nil

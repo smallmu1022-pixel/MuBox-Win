@@ -24,8 +24,13 @@ func TestRenameRewritesFragment(t *testing.T) {
 	if back.Name != "英国出口" || back.Username != "user" || back.Password != "pass" {
 		t.Fatalf("round trip = %+v", back)
 	}
-	if n.ID() == oldID {
-		t.Fatal("ID should follow Raw after rename")
+	// 1.0.2 fingerprint excludes the name: rename keeps the ID so
+	// chain checks/selection survive; only the legacy ID moves.
+	if n.ID() != oldID {
+		t.Fatal("fingerprint ID must survive rename")
+	}
+	if back.ID() != oldID {
+		t.Fatal("re-parsed renamed link must keep fingerprint ID")
 	}
 	if err := n.Rename("   "); err == nil {
 		t.Fatal("empty rename must error")

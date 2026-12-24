@@ -606,6 +606,12 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	for i := range a.groups {
 		if a.groups[i].ID == id {
 			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
+			// Fingerprint refs survive renames; migrate any
+			// legacy name/ID refs and report 勾选保留数.
+			_, kept, total := a.settings.MigrateChainFrontRefs(a.nodes)
+			a.saveSettingsLocked()
+			a.logLocked(fmt.Sprintf("subscription updated group=%s nodes=%d chain_fronts_kept=%d/%d",
+				a.groups[i].Name, len(fetched.nodes), kept, total))
 			a.saveNodesLocked()
 			go a.preResolveGroup(id) // DNS 预解析 after subscription update
 			m := "订阅「" + a.groups[i].Name + "」已更新"
@@ -626,9 +632,11 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 // the previously selected node vanished.
 func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) string {
 	selectedName := ""
+	selectedID := ""
 	selectedInGroup := false
 	if a.selected >= 0 && a.selected < len(a.nodes) {
 		selectedName = a.nodes[a.selected].Name
+		selectedID = a.nodes[a.selected].ID()
 		selectedInGroup = a.nodes[a.selected].GroupID == g.ID
 	}
 	kept := a.nodes[:0]
@@ -648,12 +656,29 @@ func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) strin
 	g.UpdatedAt = time.Now().Unix()
 	g.Upload, g.Download = fetched.info.Upload, fetched.info.Download
 	g.Total, g.Expire = fetched.info.Total, fetched.info.Expire
-	// Restore selection by name (same group first, then anywhere).
+	// Restore selection by fingerprint first (rename-proof),
+	// then by name (same group first, then anywhere).
 	a.selected = -1
 	for i, n := range a.nodes {
-		if n.Name == selectedName && n.GroupID == g.ID {
+		if selectedID != "" && n.ID() == selectedID && n.GroupID == g.ID {
 			a.selected = i
 			break
+		}
+	}
+	if a.selected < 0 {
+		for i, n := range a.nodes {
+			if selectedID != "" && n.ID() == selectedID {
+				a.selected = i
+				break
+			}
+		}
+	}
+	if a.selected < 0 {
+		for i, n := range a.nodes {
+			if n.Name == selectedName && n.GroupID == g.ID {
+				a.selected = i
+				break
+			}
 		}
 	}
 	if a.selected < 0 {
@@ -764,8 +789,20 @@ func (a *App) indexByIDLocked(id string) int {
 			return i
 		}
 	}
+	// Legacy fingerprint (pre-1.0.2 sha256(Raw)) still resolves.
+	for i, n := range a.nodes {
+		if id != "" && n.LegacyID() == id {
+			return i
+		}
+	}
 	return -1
 }
+
+// MergedGroupID is the virtual 合并机场 group: every subscription
+// group's nodes pooled for display/test/fastest. It is never a
+// stored group; manual/self-built nodes (e.g. the UK exit) are
+// excluded, disabled groups stay excluded.
+const MergedGroupID = "__merged__"
 
 // SelectNodeByID selects the exit node by stable id.
 func (a *App) SelectNodeByID(id string) Status {
@@ -834,8 +871,24 @@ const delayClashPort = 19090
 // GroupID. Empty groupID = all groups (compat).
 func (a *App) nodesInGroupLocked(groupID string) []*node.Node {
 	var nodes []*node.Node
+	seenMerged := map[string]bool{}
 	for _, n := range a.nodes {
 		if a.nodeDisabledLocked(n) {
+			continue
+		}
+		if groupID == MergedGroupID {
+			g, ok := a.groupByIDLocked(n.GroupID)
+			if !ok || g.Kind != group.KindSubscription {
+				continue
+			}
+			// Same node listed by two airports shares one
+			// fingerprint: test/pick it once. Display keeps
+			// both cards (source label tells them apart).
+			if seenMerged[n.ID()] {
+				continue
+			}
+			seenMerged[n.ID()] = true
+			nodes = append(nodes, n)
 			continue
 		}
 		if groupID != "" {
@@ -1185,7 +1238,11 @@ func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result) {
 		} else {
 			st.fail++
 			if sample[proto] == "" && r.Error != "" {
-				sample[proto] = r.Name + ": " + r.Error
+				fp := r.ID
+				if len(fp) > 8 {
+					fp = fp[:8]
+				}
+				sample[proto] = r.Name + " fp=" + fp + ": " + r.Error
 			}
 		}
 	}

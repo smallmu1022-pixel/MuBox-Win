@@ -66,45 +66,49 @@ type ImportSummary struct {
 
 // App holds application state and exposes methods to the frontend.
 type App struct {
-	ctx              context.Context
-	mu               sync.Mutex
-	nodes            []*node.Node
-	groups           []group.Group
-	subs             []string
-	delays           map[string]int
-	delayCancel      context.CancelFunc
-	speedUp          int64
-	speedDown        int64
-	lastUp           int64
-	lastDown         int64
-	lastPoll         time.Time
-	exitIP           string
-	connectedAt      int64
-	selected         int
-	engine           core.Engine
-	settings         settings.Settings
-	activeMode       string
-	activeChain      []string
-	dnsNote          string // backup-DNS switch note for the connect message
-	dnsProbeKey      string // remote|backup|enabled of last backup-DNS probe
-	dnsProbeAt       time.Time
-	dnsProbeDNS      string
-	dnsProbeSwitched bool
-	traffic          *traffic.Tracker
-	fronts           *frontcache.Cache
-	stopPoll         chan struct{}
-	quitting         bool
-	windowHidden     bool           // hidden to tray: frontend polling must stop
-	exitArmed        atomic.Bool    // real-exit watchdog armed (CAS, never consumed silently)
-	quitOnce         sync.Once      // real-exit body runs once, however many paths ask
-	logMu            sync.Mutex     // serializes running.log appends, independent of mu
-	pendingImp       *pendingImport // fetched import awaiting save confirmation
-	autoStartApplied string         // last synced autostart mode|exe (avoid schtasks on every save)
-	saveMu           sync.Mutex     // orders async nodes.json writes
-	saveGen          uint64
-	saveWritten      uint64
-	frontNameCache   string // clash_api current-front cache (status poll)
-	frontNameAt      time.Time
+	ctx         context.Context
+	mu          sync.Mutex
+	nodes       []*node.Node
+	groups      []group.Group
+	subs        []string
+	delays      map[string]int
+	delayCancel context.CancelFunc
+	speedUp     int64
+	speedDown   int64
+	lastUp      int64
+	lastDown    int64
+	lastPoll    time.Time
+	exitIP      string
+	connectedAt int64
+	selected    int
+	engine      core.Engine
+	settings    settings.Settings
+	activeMode  string
+	activeChain []string
+	// activeChainLabels parallels activeChain for logs only:
+	// "name（source·fp8）" so a switch line identifies which
+	// airport's node carried the chain. UI keeps plain names.
+	activeChainLabels []string
+	dnsNote           string // backup-DNS switch note for the connect message
+	dnsProbeKey       string // remote|backup|enabled of last backup-DNS probe
+	dnsProbeAt        time.Time
+	dnsProbeDNS       string
+	dnsProbeSwitched  bool
+	traffic           *traffic.Tracker
+	fronts            *frontcache.Cache
+	stopPoll          chan struct{}
+	quitting          bool
+	windowHidden      bool           // hidden to tray: frontend polling must stop
+	exitArmed         atomic.Bool    // real-exit watchdog armed (CAS, never consumed silently)
+	quitOnce          sync.Once      // real-exit body runs once, however many paths ask
+	logMu             sync.Mutex     // serializes running.log appends, independent of mu
+	pendingImp        *pendingImport // fetched import awaiting save confirmation
+	autoStartApplied  string         // last synced autostart mode|exe (avoid schtasks on every save)
+	saveMu            sync.Mutex     // orders async nodes.json writes
+	saveGen           uint64
+	saveWritten       uint64
+	frontNameCache    string // clash_api current-front cache (status poll)
+	frontNameAt       time.Time
 }
 
 func NewApp() *App {
@@ -535,8 +539,22 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	// stay, exactly as the Android dialog promises).
 	serverIP := map[string]string{}
 	var frontNames []string
+	a.activeChainLabels = nil
 	for _, f := range fronts {
 		frontNames = append(frontNames, f.Name)
+		src := f.Source
+		if g, ok := a.groupByIDLocked(f.GroupID); ok {
+			src = g.Name
+		}
+		fp := f.ID()
+		if len(fp) > 8 {
+			fp = fp[:8]
+		}
+		label := f.Name + " fp=" + fp
+		if src != "" {
+			label = f.Name + "（" + src + "·fp=" + fp + "）"
+		}
+		a.activeChainLabels = append(a.activeChainLabels, label)
 	}
 	hitExit := a.fronts.Cached(exit.Server)
 	// Pre-resolution jobs: only DNS 覆写 groups pin the resolved
@@ -652,7 +670,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	for _, f := range fronts {
 		frontDiag = append(frontDiag, nodeDiag(f))
 	}
-	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v exit_fields=%s front_fields=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d%s", exit.Name, frontNames, exit.Transport, exit.Security, exit.HasVLESSEncryption(), nodeDiag(exit), frontDiag, hitExit, exitOverride, len(serverIP), len(jobs), wsDiag))
+	a.logLocked(fmt.Sprintf("chain connect exit=%s fronts=%v transport=%s security=%s enc=%v exit_fields=%s front_fields=%v dns_preresolve cache_hit=%v dns_override=%v pinned_server_ip=%d/%d%s", exit.Name, a.activeChainLabels, exit.Transport, exit.Security, exit.HasVLESSEncryption(), nodeDiag(exit), frontDiag, hitExit, exitOverride, len(serverIP), len(jobs), wsDiag))
 	// Kernel log always lands in core.log: info level when the
 	// running-log switch is on, warn level (errors only) when it
 	// is off. Gating the file on the switch meant a core that
@@ -825,7 +843,7 @@ func (a *App) startLocked(cfg []byte, frontNames []string, connectStart time.Tim
 		if a.selected >= 0 && a.selected < len(a.nodes) {
 			exitName = a.nodes[a.selected].Name
 		}
-		go a.chainProbeAsync(port, testURL, exitName, frontNames)
+		go a.chainProbeAsync(port, testURL, exitName, frontNames, a.activeChainLabels)
 	}
 	takeover := "TUN"
 	if a.settings.TakeoverMode == "proxy" {
@@ -903,7 +921,7 @@ func (a *App) GetStatus() Status {
 		frontNames[name] = true
 	}
 	for name := range frontNames {
-		if n, err := settings.FindNode(a.nodes, name); err == nil {
+		if n, err := settings.FindNodeRef(a.nodes, name); err == nil {
 			hosts = append(hosts, n.Server)
 		}
 	}
@@ -1435,6 +1453,9 @@ type storedState struct {
 	Subs         []string      `json:"subs"` // legacy, derived from groups
 	Groups       []group.Group `json:"groups"`
 	SelectedName string        `json:"selectedName"`
+	// SelectedID is the fingerprint of the selected node;
+	// rename-proof restore, name kept as legacy fallback.
+	SelectedID string `json:"selectedId"`
 }
 
 func writeFile600(path string, data []byte) {
@@ -1452,6 +1473,7 @@ func (a *App) saveNodesLocked() {
 	st := storedState{Subs: a.subs, Groups: a.groups}
 	if a.selected >= 0 && a.selected < len(a.nodes) {
 		st.SelectedName = a.nodes[a.selected].Name
+		st.SelectedID = a.nodes[a.selected].ID()
 	}
 	for _, n := range a.nodes {
 		st.Nodes = append(st.Nodes, storedNode{
@@ -1506,11 +1528,13 @@ func (a *App) saveTrafficLocked() {
 func (a *App) loadState() {
 	a.groups = []group.Group{group.ManualGroup()}
 	selectedName := ""
+	selectedID := ""
 	if path, err := configFilePath("nodes.json"); err == nil {
 		if data, err := os.ReadFile(path); err == nil {
 			var st storedState
 			if json.Unmarshal(data, &st) == nil && st.Nodes != nil {
 				selectedName = st.SelectedName
+				selectedID = st.SelectedID
 				if len(st.Groups) > 0 {
 					a.groups = st.Groups
 				} else {
@@ -1568,10 +1592,17 @@ func (a *App) loadState() {
 	}
 	a.syncSubsLocked()
 	a.selected = -1
-	for i, n := range a.nodes {
-		if n.Name == selectedName && selectedName != "" {
-			a.selected = i
-			break
+	if selectedID != "" {
+		if idx := a.indexByIDLocked(selectedID); idx >= 0 {
+			a.selected = idx
+		}
+	}
+	if a.selected < 0 {
+		for i, n := range a.nodes {
+			if n.Name == selectedName && selectedName != "" {
+				a.selected = i
+				break
+			}
 		}
 	}
 	if a.selected < 0 && len(a.nodes) > 0 {
@@ -1618,6 +1649,31 @@ func (a *App) loadState() {
 		}
 	}
 	a.loadDelays()
+	a.migrateIdentityLocked()
+}
+
+// migrateIdentityLocked upgrades pre-1.0.2 references in place:
+// chain-front checks stored as names/legacy IDs become new
+// fingerprint IDs, and delay records keyed by legacy ID move to
+// the new ID. Unresolvable entries are kept (explicit error at
+// connect, never silent drop). Runs once at startup; idempotent.
+func (a *App) migrateIdentityLocked() {
+	if rewritten, _, _ := a.settings.MigrateChainFrontRefs(a.nodes); rewritten > 0 {
+		a.saveSettingsLocked()
+	}
+	changed := false
+	for _, n := range a.nodes {
+		if ms, ok := a.delays[n.LegacyID()]; ok {
+			if _, has := a.delays[n.ID()]; !has {
+				a.delays[n.ID()] = ms
+			}
+			delete(a.delays, n.LegacyID())
+			changed = true
+		}
+	}
+	if changed {
+		a.saveDelaysLocked()
+	}
 }
 
 // ---------- window size/position persistence ----------

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -123,15 +124,139 @@ type Node struct {
 	AnyTLSClientMetadata           string
 }
 
-// ID is the stable node identifier: the first 16 hex chars of
-// sha256(Raw). Same link -> same ID across restarts and subscription
-// refreshes; it reveals nothing about the credentials inside Raw.
+// ID is the stable node fingerprint: the first 16 hex chars of
+// sha256 over the node's real connection parameters (protocol,
+// server, port, credentials, transport and security fields).
+// The display name, source group and raw link text are excluded,
+// so an airport renaming a node on subscription refresh keeps the
+// same ID and chain-front checks / selection / delays survive.
+// Changing any real parameter changes the ID. The digest reveals
+// nothing about the credentials inside.
 func (n *Node) ID() string {
+	if n == nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(n.fingerprintParams()))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// LegacyID is the pre-1.0.2 identifier: first 16 hex chars of
+// sha256(Raw). Stored references (chain fronts, delays) written by
+// older builds are matched against it and migrated to ID().
+func (n *Node) LegacyID() string {
 	if n == nil {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(n.Raw))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// MatchesRef reports whether a stored node reference (new ID,
+// legacy ID, or legacy display name) identifies this node.
+func (n *Node) MatchesRef(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if n == nil || ref == "" {
+		return false
+	}
+	return ref == n.ID() || ref == n.LegacyID() || ref == n.Name
+}
+
+// fingerprintParams renders every connection-relevant field in a
+// fixed order. Name/Source/GroupID/Raw are deliberately absent.
+func (n *Node) fingerprintParams() string {
+	joinSorted := func(v []string) string {
+		cp := append([]string(nil), v...)
+		sort.Strings(cp)
+		return strings.Join(cp, ",")
+	}
+	var b strings.Builder
+	w := func(k, v string) { fmt.Fprintf(&b, "%s=%q\n", k, v) }
+	wi := func(k string, v int) { fmt.Fprintf(&b, "%s=%d\n", k, v) }
+	wb := func(k string, v bool) { fmt.Fprintf(&b, "%s=%t\n", k, v) }
+	w("protocol", strings.ToLower(n.Protocol))
+	w("server", strings.ToLower(strings.TrimSpace(n.Server)))
+	wi("port", n.Port)
+	w("uuid", n.UUID)
+	w("password", n.Password)
+	w("username", n.Username)
+	w("flow", n.Flow)
+	w("packetEncoding", n.PacketEncoding)
+	w("encryption", n.Encryption)
+	w("security", n.Security)
+	w("sni", n.SNI)
+	w("fp", n.FP)
+	w("alpn", joinSorted(n.ALPN))
+	wb("insecure", n.Insecure)
+	w("publicKey", n.PublicKey)
+	w("shortId", n.ShortID)
+	w("transport", n.Transport)
+	w("host", n.Host)
+	w("path", n.Path)
+	w("serviceName", n.ServiceName)
+	w("obfs", n.Obfs)
+	w("obfsPassword", n.ObfsPassword)
+	wi("upMbps", n.UpMbps)
+	wi("downMbps", n.DownMbps)
+	w("serverPorts", joinSorted(n.ServerPorts))
+	w("hopInterval", n.HopInterval)
+	w("hopIntervalMax", n.HopIntervalMax)
+	wi("obfsMinPacketSize", n.ObfsMinPacketSize)
+	wi("obfsMaxPacketSize", n.ObfsMaxPacketSize)
+	w("bbrProfile", n.BBRProfile)
+	wb("disableMTUDiscovery", n.DisableMTUDiscovery)
+	wi("initialPacketSize", n.InitialPacketSize)
+	w("network", joinSorted(n.Network))
+	w("socksVersion", n.SocksVersion)
+	wb("udpOverTCP", n.UDPOverTCP)
+	wi("udpOverTCPVersion", n.UDPOverTCPVersion)
+	wi("httpVersion", n.HTTPVersion)
+	wb("httpDisableVersionFallback", n.HTTPDisableVersionFallback)
+	w("certSHA256", joinSorted(n.CertSHA256))
+	w("certPublicKeySHA256", joinSorted(n.CertPublicKeySHA256))
+	w("certificate", strings.Join(n.Certificate, "\n"))
+	w("certificatePath", n.CertificatePath)
+	w("clientCertificate", strings.Join(n.ClientCertificate, "\n"))
+	w("clientKey", strings.Join(n.ClientKey, "\n"))
+	w("clientCertificatePath", n.ClientCertificatePath)
+	w("clientKeyPath", n.ClientKeyPath)
+	wb("disableSNI", n.DisableSNI)
+	wb("disableSessionTicket", n.DisableSessionTicket)
+	w("tlsMinVersion", n.TLSMinVersion)
+	w("tlsMaxVersion", n.TLSMaxVersion)
+	w("cipherSuites", joinSorted(n.CipherSuites))
+	w("fragment", n.Fragment)
+	w("fragmentFallbackDelay", n.FragmentFallbackDelay)
+	wb("echEnabled", n.ECHEnabled)
+	w("echConfig", strings.Join(n.ECHConfig, "\n"))
+	w("echConfigPath", n.ECHConfigPath)
+	w("echQueryServerName", n.ECHQueryServerName)
+	if n.Multiplex != nil {
+		m := n.Multiplex
+		fmt.Fprintf(&b, "multiplex=%t|%q|%d|%d|%d|%t|%t|%d|%d\n",
+			m.Enabled, m.Protocol, m.MaxConnections, m.MinStreams,
+			m.MaxStreams, m.Padding, m.BrutalEnabled, m.BrutalUpMbps, m.BrutalDownMbps)
+	}
+	if len(n.TransportHeaders) > 0 {
+		keys := make([]string, 0, len(n.TransportHeaders))
+		for k := range n.TransportHeaders {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Fprintf(&b, "header %q=%q\n", strings.ToLower(k), n.TransportHeaders[k])
+		}
+	}
+	w("httpMethod", n.HTTPMethod)
+	wi("maxEarlyData", n.MaxEarlyData)
+	w("earlyDataHeaderName", n.EarlyDataHeaderName)
+	w("grpcIdleTimeout", n.GRPCIdleTimeout)
+	w("grpcPingTimeout", n.GRPCPingTimeout)
+	wb("grpcPermitWithoutStream", n.GRPCPermitWithoutStream)
+	w("anytlsIdleSessionCheckInterval", n.AnyTLSIdleSessionCheckInterval)
+	w("anytlsIdleSessionTimeout", n.AnyTLSIdleSessionTimeout)
+	wi("anytlsMinIdleSession", n.AnyTLSMinIdleSession)
+	w("anytlsClientMetadata", n.AnyTLSClientMetadata)
+	return b.String()
 }
 
 // Summary is the credential-free view shown in the UI. Summary()
@@ -172,28 +297,33 @@ func (n *Node) Summary() Summary {
 // Detail is the masked node detail view: credentials and UUID are
 // never shown in full (Android rule).
 type Detail struct {
-	Name           string `json:"name"`
-	Protocol       string `json:"protocol"`
-	Server         string `json:"server"`
-	Port           int    `json:"port"`
-	Source         string `json:"source"`
-	Security       string `json:"security"`
-	SNI            string `json:"sni"`
-	Transport      string `json:"transport"`
-	Flow           string `json:"flow"`
-	PacketEncoding string `json:"packetEncoding"`
-	Account        string `json:"account"` // masked UUID/username/password presence
-	ALPN           string `json:"alpn"`
-	FP             string `json:"fp"`
-	PublicKey      string `json:"publicKey"` // masked
-	ShortID        string `json:"shortId"`
-	Insecure       bool   `json:"insecure"`
-	Host           string `json:"host"`
-	Path           string `json:"path"`
-	ServiceName    string `json:"serviceName"`
-	Obfs           string `json:"obfs"`
-	UpMbps         int    `json:"upMbps"`
-	DownMbps       int    `json:"downMbps"`
+	// FingerprintSHA256 is the node identity fingerprint (ID()):
+	// first 16 hex chars of sha256 over real connection params,
+	// name excluded. Distinct from FP below, which is the uTLS
+	// client fingerprint (e.g. "safari") carried by the link.
+	FingerprintSHA256 string `json:"fingerprintSha256"`
+	Name              string `json:"name"`
+	Protocol          string `json:"protocol"`
+	Server            string `json:"server"`
+	Port              int    `json:"port"`
+	Source            string `json:"source"`
+	Security          string `json:"security"`
+	SNI               string `json:"sni"`
+	Transport         string `json:"transport"`
+	Flow              string `json:"flow"`
+	PacketEncoding    string `json:"packetEncoding"`
+	Account           string `json:"account"` // masked UUID/username/password presence
+	ALPN              string `json:"alpn"`
+	FP                string `json:"fp"`
+	PublicKey         string `json:"publicKey"` // masked
+	ShortID           string `json:"shortId"`
+	Insecure          bool   `json:"insecure"`
+	Host              string `json:"host"`
+	Path              string `json:"path"`
+	ServiceName       string `json:"serviceName"`
+	Obfs              string `json:"obfs"`
+	UpMbps            int    `json:"upMbps"`
+	DownMbps          int    `json:"downMbps"`
 	// Advanced presence flags (values themselves stay masked out).
 	CertPinned   bool   `json:"certPinned"`
 	HasCert      bool   `json:"hasCert"`
@@ -225,7 +355,8 @@ func (n *Node) Detail() Detail {
 		account = "密码 " + maskSecret(n.Password)
 	}
 	return Detail{
-		Name: n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port,
+		FingerprintSHA256: n.ID(),
+		Name:              n.Name, Protocol: n.Protocol, Server: n.Server, Port: n.Port,
 		Source: n.Source, Security: n.Security, SNI: n.SNI,
 		Transport: n.Transport, Flow: n.Flow, PacketEncoding: n.PacketEncoding,
 		Account: account, ALPN: strings.Join(n.ALPN, ","), FP: n.FP,

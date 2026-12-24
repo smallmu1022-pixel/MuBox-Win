@@ -21,6 +21,13 @@
     <nav class="nav" aria-label="主导航" data-i18n-aria="mainNavAria">
       <button class="navItem active" data-page="dashboard" type="button" data-i18n="navDashboard">仪表盘</button>
       <button class="navItem" data-page="nodes" type="button" data-i18n="navNodes">节点列表</button>
+      <div class="navRow">
+        <span data-i18n="mergedSubs">合并订阅</span>
+        <label class="switch" title="开启后节点页多一个合并机场分组，所有订阅节点放一起" data-i18n-title="mergedSubsTitle">
+          <input type="checkbox" id="mergedSubs" />
+          <span class="track"></span>
+        </label>
+      </div>
 
       <div class="navGroup" data-i18n="navGroupNetwork">网络</div>
       <button class="navItem" data-page="connect" type="button" data-i18n="navConnect">连接与启动</button>

@@ -34,6 +34,7 @@ import (
 
 // ManualNodeCandidate is one selectable chain front in the editor.
 type ManualNodeCandidate struct {
+	ID        string `json:"id"` // fingerprint ID; checks are saved by ID
 	Name      string `json:"name"`
 	GroupName string `json:"groupName"`
 	DelayMs   int    `json:"delayMs"`
@@ -41,6 +42,9 @@ type ManualNodeCandidate struct {
 	Checked   bool   `json:"checked"`
 	Country   string `json:"country"`
 	Protocol  string `json:"protocol"` // lowercase; frontend uppercases
+	// Subscription marks airport nodes; the merged candidate view
+	// pools exactly these (manual exits never enter 合并机场）.
+	Subscription bool `json:"subscription"`
 }
 
 // ManualNodeEdit is the editor state for one manual （自建） node.
@@ -87,9 +91,13 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 		return edit
 	}
 	edit.FrontNames = append(edit.FrontNames, a.settings.FrontNamesFor(self.Name)...)
+	// Saved refs may be fingerprint IDs (current), legacy IDs or
+	// legacy names; a candidate is checked when any form matches.
 	checked := map[string]bool{}
-	for _, name := range edit.FrontNames {
-		checked[name] = true
+	for _, ref := range edit.FrontNames {
+		if n, err := settings.FindNodeRef(a.nodes, ref); err == nil {
+			checked[n.ID()] = true
+		}
 	}
 	// Subscription candidates first, then other manual nodes; node
 	// order is preserved within each class.
@@ -108,13 +116,15 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 				groupName = g.Name
 			}
 			edit.Candidates = append(edit.Candidates, ManualNodeCandidate{
-				Name:      n.Name,
-				GroupName: groupName,
-				DelayMs:   a.delays[n.ID()],
-				Disabled:  a.nodeDisabledLocked(n),
-				Checked:   checked[n.Name],
-				Country:   node.CountryCode(n.Name),
-				Protocol:  n.Protocol,
+				ID:           n.ID(),
+				Name:         n.Name,
+				GroupName:    groupName,
+				DelayMs:      a.delays[n.ID()],
+				Disabled:     a.nodeDisabledLocked(n),
+				Checked:      checked[n.ID()],
+				Country:      node.CountryCode(n.Name),
+				Protocol:     n.Protocol,
+				Subscription: !manualClass,
 			})
 		}
 	}
@@ -199,28 +209,33 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 			}
 		}
 	}
+	// frontNames carries fingerprint IDs from the merged/current
+	// picker; legacy names still resolve. Stored by ID so an
+	// airport rename or merged-toggle flip never drops a check.
 	fronts := []string{}
+	frontLabels := []string{}
 	seen := map[string]bool{}
-	for _, frontName := range frontNames {
-		frontName = strings.TrimSpace(frontName)
-		if frontName == "" || seen[frontName] {
+	for _, frontRef := range frontNames {
+		frontRef = strings.TrimSpace(frontRef)
+		if frontRef == "" {
 			continue
 		}
-		seen[frontName] = true
-		if frontName == oldName || frontName == name {
-			return a.statusLocked("链式前置不能是节点自身")
-		}
-		front, err := settings.FindNode(a.nodes, frontName)
+		front, err := settings.FindNodeRef(a.nodes, frontRef)
 		if err != nil {
 			return a.statusLocked("链式前置" + err.Error())
 		}
-		if front == self {
+		if front == self || front.Name == oldName || front.Name == name {
 			return a.statusLocked("链式前置不能是节点自身")
 		}
-		if a.nodeDisabledLocked(front) {
-			return a.statusLocked("链式前置「" + frontName + "」所属分组已禁用，请先启用分组")
+		if seen[front.ID()] {
+			continue
 		}
-		fronts = append(fronts, frontName)
+		seen[front.ID()] = true
+		if a.nodeDisabledLocked(front) {
+			return a.statusLocked("链式前置「" + front.Name + "」所属分组已禁用，请先启用分组")
+		}
+		fronts = append(fronts, front.ID())
+		frontLabels = append(frontLabels, front.Name)
 	}
 	// Field validation before any mutation (full editor only).
 	if fields != nil {
@@ -256,7 +271,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 	a.saveSettingsLocked()
 	msg := "已保存「" + name + "」并选为出口"
 	if len(fronts) > 0 {
-		msg += "，经前置链 " + strings.Join(fronts, " / ") + "（自动测速切换）"
+		msg += "，经前置链 " + strings.Join(frontLabels, " / ") + "（自动测速切换）"
 	} else {
 		msg += "，未设前置"
 	}

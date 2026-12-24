@@ -76,10 +76,10 @@ verification. Phase 1+2 ship as one combined preview.
   自签名不受 Windows 信任链认可，SmartScreen 提示不会消失。
 
 ## 版本/包名元数据（2026-12-23 Liu 要求全加上）
-- 单一来源 wails.json info.productVersion=1.0.1；internal/appinfo
+- 单一来源 wails.json info.productVersion=1.0.2；internal/appinfo
   持有产品名 MuBox/公司 MuBox/描述/版权 GPL-3.0/内核版本，Version
   为 var 供 CI -ldflags -X 注入。关于页 GetAppInfo 运行时显示
-  产品/版本 v1.0.1/公司/许可证/内核，不写死。订阅/规则集/更新
+  产品/版本 v1.0.2/公司/许可证/内核，不写死。订阅/规则集/更新
   UA 统一 MuBox-Win/<version>。
 - wails.json info 补 copyright，companyName/author 改 MuBox（与
   自签名 CN=MuBox 一致）；exe 文件属性由 Wails 按 info 生成。
@@ -87,5 +87,5 @@ verification. Phase 1+2 ship as one combined preview.
   OriginalFilename=MuBox-Slim-Setup.exe/InternalName/Comments，
   卸载 DisplayName 带版本、Publisher=MuBox，注册表补
   ProductName/Publisher。manifest 补 description。
-- appinfo 单测跨文件一致性锁定，程序内版本默认值 1.0.1 与
+- appinfo 单测跨文件一致性锁定，程序内版本默认值 1.0.2 与
   wails.json 一致。

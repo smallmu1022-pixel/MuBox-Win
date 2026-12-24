@@ -42,7 +42,7 @@ function hasMethod(name) {
 /* ---------- i18n：zh-CN / en-US，静态文案 data-i18n，动态文案 t() ---------- */
 const I18N = {
   "zh-CN": {
-    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表",
+    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
     navPerApp: "分应用代理", navGroupTools: "工具", navDiagnose: "网络诊断", navLog: "运行日志",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
@@ -179,7 +179,7 @@ const I18N = {
     fConfigName: "配置名称", fServer: "服务器地址", fPort: "服务器端口", fUuid: "UUID",
     fPassword: "密码", fUsername: "用户名", fFlow: "Flow", fPacketEncoding: "包编码",
     fTransport: "传输协议", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
-    fSecurity: "传输层加密", fSni: "SNI（服务器名称）", fAlpn: "ALPN", fFp: "指纹",
+    fSecurity: "传输层加密", fSni: "SNI（服务器名称）", fAlpn: "ALPN", fFp: "指纹（TLS）", fFingerprintSha256: "节点指纹 SHA256",
     fPublicKey: "公钥（pbk）", fShortId: "ShortId（sid）", fInsecure: "允许不安全（跳过证书验证）",
     fObfs: "混淆类型（obfs）", fObfsPassword: "混淆密码", fUpMbps: "上传速度 Mbps", fDownMbps: "下载速度 Mbps",
     secNone: "无", showSecret: "显示/隐藏", nodeNameLabel: "节点名称",
@@ -200,7 +200,7 @@ const I18N = {
     ruleSetUpdated: "规则集已更新。", ruleSetsUpdatedAll: "全部规则集已更新。",
   },
   "en-US": {
-    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes",
+    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
     navPerApp: "Per-App Proxy", navGroupTools: "Tools", navDiagnose: "Diagnostics", navLog: "Log",
     navGroupSettings: "Settings", followSystem: "Follow System",
@@ -348,7 +348,7 @@ const I18N = {
     fConfigName: "Config Name", fServer: "Server Address", fPort: "Server Port", fUuid: "UUID",
     fPassword: "Password", fUsername: "Username", fFlow: "Flow", fPacketEncoding: "Packet Encoding",
     fTransport: "Transport", fHost: "Host", fPath: "Path", fServiceName: "ServiceName",
-    fSecurity: "Transport Encryption", fSni: "SNI (Server Name)", fAlpn: "ALPN", fFp: "Fingerprint",
+    fSecurity: "Transport Encryption", fSni: "SNI (Server Name)", fAlpn: "ALPN", fFp: "Fingerprint (TLS)", fFingerprintSha256: "Node Fingerprint SHA256",
     fPublicKey: "Public Key (pbk)", fShortId: "ShortId (sid)", fInsecure: "Allow Insecure (skip cert verify)",
     fObfs: "Obfs Type", fObfsPassword: "Obfs Password", fUpMbps: "Upload Mbps", fDownMbps: "Download Mbps",
     secNone: "None", showSecret: "Show/Hide", nodeNameLabel: "Node Name",
@@ -485,6 +485,7 @@ function normalizeSettings(s) {
   s.failoverCandidates = Array.isArray(s.failoverCandidates) ? s.failoverCandidates : [];
   s.healthIntervalSec = num(s.healthIntervalSec, 60);
   s.collapsedGroups = Array.isArray(s.collapsedGroups) ? s.collapsedGroups : [];
+  s.mergedSubscriptions = bool(s.mergedSubscriptions, false);
   s.autoStart = bool(s.autoStart, false);
   s.autoStartNoConnect = bool(s.autoStartNoConnect, false);
   if (s.autoStartNoConnect) s.autoStart = true;
@@ -623,6 +624,16 @@ if (typeof systemDarkQuery.addEventListener === "function") {
     if (settings) { settings.followSystem = $("followSystem").checked; await saveSettings(); }
   });
 })();
+/* ---------- 合并订阅（侧边栏开关，默认关，持久化） ---------- */
+$("mergedSubs").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.mergedSubscriptions = $("mergedSubs").checked;
+  if (!settings.mergedSubscriptions && selectedNodeGroup === t("mergedGroup")) {
+    selectedNodeGroup = ""; // renderNodes falls back to selected node's group
+  }
+  await saveSettings();
+  renderNodes();
+});
 
 /* ---------- 仪表盘 ---------- */
 function maskExitIp(ip) {
@@ -1112,6 +1123,18 @@ function renderNodes() {
     if (!byGroup.has(k)) { byGroup.set(k, []); order.push(k); }
     byGroup.get(k).push(n);
   });
+  // 合并订阅：虚拟「合并机场」分组排最前，池化所有订阅分组节点
+  // （自建/手动节点如英国出口不进）；原分组保留。显示不去重：
+  // 同一节点被两个机场收录时两张卡都显示，来源标记区分，
+  // 节点数 = 各订阅之和。测速/选最快后端按指纹去重只测一次。
+  const mergedName = t("mergedGroup");
+  const mergedOn = !!(settings && settings.mergedSubscriptions);
+  if (mergedOn) {
+    const subGroupIds = new Set(groups.filter((g) => g.kind === "subscription").map((g) => g.id));
+    const pooled = visible.filter((n) => subGroupIds.has(n.groupId));
+    byGroup.set(mergedName, pooled);
+    order.unshift(mergedName);
+  }
 
   // 横向分组胶囊：可横向滚动，胶囊=分组名+节点数，选中高亮绿点；
   // 点胶囊只显示该组节点（自建节点同为一胶囊）。搜索时跨组显示匹配。
@@ -1237,7 +1260,10 @@ function renderNodes() {
     const g = groups.find((x) => x.name === name);
     return collapsedIds.includes(g ? g.id : name);
   };
-  const showGroups = query ? nonEmpty.filter((name) => byGroup.get(name).length > 0)
+  const showGroups = query
+    ? (mergedOn && selectedNodeGroup === mergedName
+        ? [mergedName].filter((name) => byGroup.get(name).length > 0)
+        : nonEmpty.filter((name) => name !== mergedName && byGroup.get(name).length > 0))
     : nonEmpty.filter((name) => name === selectedNodeGroup ? !isCollapsed(name) : expandedNodeGroups.has(name));
   for (const name of showGroups) {
     const items = byGroup.get(name);
@@ -1247,7 +1273,14 @@ function renderNodes() {
     // 单个选中分组也显示，多分组时带分组名区分。无用量数据时多分组
     // 仍保留分组名行，单分组不占行。
     const usage = groupUsageText(name);
-    if (usage || showGroups.length > 1 || name !== selectedNodeGroup) {
+    if (name === mergedName && mergedOn) {
+      const head = document.createElement("div");
+      head.className = "groupInfoLine";
+      const parts = groups.filter((g) => g.kind === "subscription")
+        .map((g) => g.name + " " + nodes.filter((n) => n.groupId === g.id).length);
+      head.textContent = name + "：" + parts.join(" · ") + "，更新时各订阅分别更新";
+      block.appendChild(head);
+    } else if (usage || showGroups.length > 1 || name !== selectedNodeGroup) {
       const head = document.createElement("div");
       head.className = "groupInfoLine";
       head.textContent = usage
@@ -1268,14 +1301,17 @@ function renderNodes() {
       nameEl.textContent = displayNodeName(n.name, n.country);
       const delayEl = document.createElement("span");
       setDelayEl(delayEl, n);
-      if (n.id) delayEls.set(n.id, delayEl);
+      if (n.id) { const arr = delayEls.get(n.id) || []; arr.push(delayEl); delayEls.set(n.id, arr); }
       const subEl = document.createElement("span");
       subEl.className = "nSub";
       const proto = protocolText(n.protocol);
-      if (proto) {
+      const srcLabel = (name === mergedName && mergedOn)
+        ? (n.groupName || n.source || "") : "";
+      const subText = [srcLabel, proto].filter(Boolean).join(" · ");
+      if (subText) {
         const protoEl = document.createElement("span");
         protoEl.className = "nProtocol";
-        protoEl.textContent = proto;
+        protoEl.textContent = subText;
         subEl.append(protoEl, document.createTextNode(" "));
       }
       subEl.appendChild(delayEl);
@@ -1429,11 +1465,23 @@ function setProgress(done, total) {
   $("progressText").textContent = t("testingProgress", { done: done, total: total });
 }
 function currentGroupId() {
+  if (settings && settings.mergedSubscriptions && selectedNodeGroup === t("mergedGroup")) {
+    return "__merged__"; // backend MergedGroupID: all subscription nodes
+  }
   const g = groups.find((x) => x.name === selectedNodeGroup);
   return g && g.id ? g.id : "manual";
 }
 function currentGroupNodes() {
   const gid = currentGroupId();
+  if (gid === "__merged__") {
+    const subGroupIds = new Set(groups.filter((g) => g.kind === "subscription").map((g) => g.id));
+    const seen = new Set();
+    return nodes.filter((n) => {
+      if (n.disabled || !subGroupIds.has(n.groupId) || seen.has(n.id)) return false;
+      seen.add(n.id); // same fingerprint via two airports: test once
+      return true;
+    });
+  }
   return nodes.filter((n) => !n.disabled && ((n.groupId || "manual") === gid));
 }
 async function cancelGroupDelayTest() {
@@ -1455,8 +1503,7 @@ async function testGroupDelays(groupId, total) {
       ? await App().TestGroupDelays(groupId)
       : await App().TestAllDelays();
     (results || []).forEach((r) => {
-      const n = nodes.find((x) => x.id === r.id);
-      if (n) n.delayMs = r.delayMs;
+      nodes.forEach((n) => { if (n.id === r.id) n.delayMs = r.delayMs; });
     });
     setMessage(t("testDone"));
   } finally {
@@ -1487,11 +1534,10 @@ try {
     window.runtime.EventsOn("delay-progress", (ev) => {
       if (!ev) return;
       if (typeof ev.done === "number" && typeof ev.total === "number") setProgress(ev.done, ev.total);
-      const n = nodes.find((x) => x.id === ev.id);
-      if (n && typeof ev.delayMs === "number") {
-        n.delayMs = ev.delayMs;
-        const el = delayEls.get(ev.id);
-        if (el) setDelayEl(el, n);
+      if (typeof ev.delayMs === "number") {
+        nodes.forEach((n) => { if (n.id === ev.id) n.delayMs = ev.delayMs; });
+        const n = nodes.find((x) => x.id === ev.id);
+        (delayEls.get(ev.id) || []).forEach((el) => { if (n) setDelayEl(el, n); });
       }
     });
     window.runtime.EventsOn("update-check", (ev) => {
@@ -1868,6 +1914,7 @@ function syncSettingsUI() {
   $("remoteDns").value = settings.remoteDns;
   $("dnsCache").checked = settings.dnsCache;
   $("runningLog").checked = settings.runningLog;
+  $("mergedSubs").checked = !!settings.mergedSubscriptions;
   $("autoCheckUpdate").checked = settings.autoCheckUpdate;
   $("icmpEcho").checked = settings.icmpEcho;
   $("delayTestUrl").value = settings.delayTestUrl;
@@ -2225,6 +2272,16 @@ function captureCandidateChecks() {
 function candidateGroups() {
   const groups = [];
   const byName = new Map();
+  // 合并订阅开：候选最前面多「合并机场」，所有机场节点放一起
+  // 跨机场勾；原分组保留。同一候选对象共享，勾选状态一致，
+  // 保存按指纹 ID 去重。关开关则只有原分组，勾选仍有效。
+  if (settings && settings.mergedSubscriptions) {
+    const pooled = editingCandidates.filter((c) => c.subscription);
+    if (pooled.length) {
+      byName.set(t("mergedGroup"), pooled);
+      groups.push(t("mergedGroup"));
+    }
+  }
   editingCandidates.forEach((c) => {
     const name = c.groupName || t("selfBuilt");
     if (!byName.has(name)) { byName.set(name, []); groups.push(name); }
@@ -2233,7 +2290,7 @@ function candidateGroups() {
   return { groups: groups, byName: byName };
 }
 function updateManualCount() {
-  const n = editingCandidates.filter((c) => c.checked).length;
+  const n = new Set(editingCandidates.filter((c) => c.checked).map((c) => c.id || c.name)).size;
   $("manualEditCount").textContent = t("selectedFrontsCount", { n: n });
 }
 function renderManualCandidates() {
@@ -2302,10 +2359,12 @@ function renderManualCandidates() {
     const subEl = document.createElement("span");
     subEl.className = "cSub";
     const proto = protocolText(c.protocol);
-    if (proto) {
+    const srcLabel = editingGroup === t("mergedGroup") ? (c.groupName || "") : "";
+    const subText = [srcLabel, proto].filter(Boolean).join(" · ");
+    if (subText) {
       const protoEl = document.createElement("span");
       protoEl.className = "cProtocol";
-      protoEl.textContent = proto;
+      protoEl.textContent = subText;
       subEl.append(protoEl, document.createTextNode(" "));
     }
     subEl.appendChild(delayEl);
@@ -2503,7 +2562,8 @@ async function openNodeDetail(n) {
     const body = $("nodeDetailBody");
     body.textContent = "";
     const rows = [
-      ["fConfigName", d.name], ["fServer", d.server], ["fPort", d.port],
+      ["fConfigName", d.name], ["fFingerprintSha256", d.fingerprintSha256],
+      ["fServer", d.server], ["fPort", d.port],
       ["fUuid", d.account], ["fFlow", d.flow], ["fPacketEncoding", d.packetEncoding],
       ["fTransport", d.transport], ["fHost", d.host], ["fPath", d.path],
       ["fServiceName", d.serviceName], ["fSecurity", d.security], ["fSni", d.sni],
@@ -2571,6 +2631,7 @@ async function openManualEdit(n) {
     editingNodeId = (data && data.id) || n.id;
     renderEditFields((data && data.fields) || { name: n.name || "", protocol: n.protocol || "" });
     editingCandidates = ((data && data.candidates) || []).map((c) => ({
+      id: c.id || "",
       name: c.name || "",
       groupName: c.groupName || "",
       delayMs: c.delayMs || 0,
@@ -2578,9 +2639,12 @@ async function openManualEdit(n) {
       checked: !!c.checked,
       country: c.country || "",
       protocol: c.protocol || "",
+      subscription: !!c.subscription,
     }));
     const checkedCandidate = editingCandidates.find((c) => c.checked);
-    editingGroup = checkedCandidate ? (checkedCandidate.groupName || t("selfBuilt")) : "";
+    editingGroup = (settings && settings.mergedSubscriptions)
+      ? t("mergedGroup")
+      : (checkedCandidate ? (checkedCandidate.groupName || t("selfBuilt")) : "");
     $("manualEditError").textContent = "";
     renderManualCandidates();
     const panel = $("manualEditPanel");
@@ -2612,7 +2676,7 @@ $("manualEditSave").onclick = async () => {
     return;
   }
   captureCandidateChecks();
-  const frontNames = editingCandidates.filter((c) => c.checked).map((c) => c.name);
+  const frontNames = Array.from(new Set(editingCandidates.filter((c) => c.checked).map((c) => c.id || c.name)));
   const saveBtn = $("manualEditSave");
   saveBtn.disabled = true;
   saveBtn.textContent = t("saving");

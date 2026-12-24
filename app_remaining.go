@@ -189,7 +189,7 @@ func (a *App) SaveCombo(name, exitNode string, fronts []string, mode string) Sta
 		return a.statusLocked("组合出口" + err.Error())
 	}
 	for _, f := range fronts {
-		if _, err := settings.FindNode(a.nodes, f); err != nil {
+		if _, err := settings.FindNodeRef(a.nodes, f); err != nil {
 			return a.statusLocked("组合前置" + err.Error())
 		}
 	}
@@ -351,7 +351,7 @@ func (a *App) failoverNow() {
 	var candidates []int
 	if len(a.settings.FailoverCandidates) > 0 {
 		for _, name := range a.settings.FailoverCandidates {
-			if n, err := settings.FindNode(a.nodes, name); err == nil && n != current {
+			if n, err := settings.FindNodeRef(a.nodes, name); err == nil && n != current {
 				for i, x := range a.nodes {
 					if x == n {
 						candidates = append(candidates, i)
