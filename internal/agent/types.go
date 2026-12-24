@@ -21,6 +21,7 @@ const (
 	ActionApplyFronts     = "apply_fronts"
 	ActionSelectNode      = "select_node"
 	ActionTestDelays      = "test_delays"
+	ActionTestChain       = "test_chain"
 	ActionRefreshSubs     = "refresh_subscriptions"
 	ActionRefreshRuleSets = "refresh_rulesets"
 	ActionGotoPage        = "goto_page"
@@ -80,6 +81,11 @@ type Snapshot struct {
 	Nodes        []NodeInfo
 	Fronts       []FrontInfo // checked fronts for the selected exit
 	CurrentFront string      `json:"currentFront"` // front actually carrying the chain, "" unknown
+	// ActiveFrontCount is the number of fronts in the RUNNING
+	// chain (app activeChain), not merely checked in settings:
+	// checked-but-not-reconnected fronts cannot be probed.
+	ActiveFrontCount int    `json:"activeFrontCount"`
+	DefaultRule      string `json:"defaultRule"` // smart-mode final: direct|proxy|reject
 
 	// Chain probe evidence parsed from the running log (most recent
 	// probe line). ChainProbeKnown=false means no probe line was
@@ -149,6 +155,9 @@ type Advice struct {
 	Evidence       string  `json:"evidence"`
 	Recommendation string  `json:"recommendation"`
 	Action         *Action `json:"action,omitempty"`
+	// SecondaryAction is an optional second entry on the same
+	// card (chain cards: speed-test fronts + test whole chain).
+	SecondaryAction *Action `json:"secondaryAction,omitempty"`
 }
 
 // Report is the full advisor result rendered by the panel.
@@ -161,4 +170,9 @@ type Report struct {
 	ExitName     string   `json:"exitName"`
 	CurrentFront string   `json:"currentFront"`
 	GeneratedAt  string   `json:"generatedAt"`
+	// ChainTestAvailable/Reason drive the panel header 测整链
+	// button: enabled only when a probe would really traverse
+	// front -> exit; otherwise disabled with the reason shown.
+	ChainTestAvailable bool   `json:"chainTestAvailable"`
+	ChainTestReason    string `json:"chainTestReason,omitempty"`
 }

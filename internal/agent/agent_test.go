@@ -449,3 +449,98 @@ func TestLogInsufficientEvidenceCard(t *testing.T) {
 		t.Fatal("log on but empty must show insufficient card")
 	}
 }
+
+func TestChainTestEligibility(t *testing.T) {
+	okSnap := baseSnapshot()
+	okSnap.ActiveFrontCount = 2
+	okSnap.DefaultRule = "proxy"
+	if ok, reason := ChainTestEligibility(okSnap); !ok || reason != "" {
+		t.Fatalf("smart+proxy+active fronts must be eligible: ok=%v reason=%q", ok, reason)
+	}
+	global := okSnap
+	global.Mode, global.ActiveMode, global.DefaultRule = "global", "global", "direct"
+	if ok, _ := ChainTestEligibility(global); !ok {
+		t.Fatal("global mode must be eligible regardless of default rule")
+	}
+	cases := []struct {
+		name   string
+		mutate func(*Snapshot)
+		want   string
+	}{
+		{"not connected", func(s *Snapshot) { s.Connected = false }, "未连接"},
+		{"no fronts at all", func(s *Snapshot) { s.ActiveFrontCount = 0 }, "未启用链式前置"},
+		{"checked not reconnected", func(s *Snapshot) {
+			s.ActiveFrontCount = 0
+			s.Fronts = []FrontInfo{{Ref: "jp1", Resolved: true, ID: "jp1"}}
+		}, "需重连"},
+		{"smart default direct", func(s *Snapshot) { s.DefaultRule = "direct" }, "默认规则不是代理"},
+		{"smart default reject", func(s *Snapshot) { s.DefaultRule = "reject" }, "默认规则不是代理"},
+	}
+	for _, c := range cases {
+		s := okSnap
+		c.mutate(&s)
+		ok, reason := ChainTestEligibility(s)
+		if ok || !strings.Contains(reason, c.want) {
+			t.Fatalf("%s: ok=%v reason=%q, want containing %q", c.name, ok, reason, c.want)
+		}
+		if r := Evaluate(s); r.ChainTestAvailable || !strings.Contains(r.ChainTestReason, c.want) {
+			t.Fatalf("%s: report must carry disabled reason: %+v", c.name, r)
+		}
+	}
+	if r := Evaluate(okSnap); !r.ChainTestAvailable || r.ChainTestReason != "" {
+		t.Fatalf("eligible report wrong: %+v", r)
+	}
+	if err := ValidateActionKind(ActionTestChain); err != nil {
+		t.Fatalf("test_chain must be whitelisted: %v", err)
+	}
+	act := ChainTestAction()
+	if act.Kind != ActionTestChain || act.Label != "测整链" ||
+		!strings.Contains(act.ConfirmText, "不会自动换前置") ||
+		!strings.Contains(act.ConfirmText, "不改勾选") ||
+		!strings.Contains(act.ConfirmText, "不重连") {
+		t.Fatalf("chain test action/confirm wrong: %+v", act)
+	}
+}
+
+func TestChainCardsCarryTestChainEntry(t *testing.T) {
+	s := baseSnapshot()
+	s.Fronts = []FrontInfo{{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速04", Country: "JP", DelayMs: 70, DelayKnown: true}}
+	s.ActiveFrontCount, s.DefaultRule = 1, "proxy"
+	s.ChainProbeKnown, s.ChainProbeFailed = true, true
+	a := findAdvice(Evaluate(s), "chain_broken")
+	if a == nil || a.SecondaryAction == nil || a.SecondaryAction.Kind != ActionTestChain {
+		t.Fatalf("chain_broken must carry 测整链 secondary entry: %+v", a)
+	}
+	s.ChainProbeFailed, s.ChainProbeMs = false, 3905
+	a = findAdvice(Evaluate(s), "chain_front_slow")
+	if a == nil || a.SecondaryAction == nil || a.SecondaryAction.Kind != ActionTestChain {
+		t.Fatalf("chain_front_slow must carry 测整链 secondary entry: %+v", a)
+	}
+	// Ineligible (smart default direct): no dead button on cards.
+	s.DefaultRule = "direct"
+	a = findAdvice(Evaluate(s), "chain_front_slow")
+	if a == nil || a.SecondaryAction != nil {
+		t.Fatalf("ineligible chain card must not offer 测整链: %+v", a)
+	}
+}
+
+func TestChainTestMessageAndClassify(t *testing.T) {
+	if got := ChainTestMessage(630, "日本高速04", ""); got != "整链正常：630 ms（当前前置：日本高速04）" {
+		t.Fatalf("success message wrong: %q", got)
+	}
+	if got := ChainTestMessage(0, "unknown", "dial tcp: i/o timeout"); !strings.Contains(got, "整链失败：超时") || !strings.Contains(got, "未知") || !strings.Contains(got, "未换前置") {
+		t.Fatalf("failure message wrong: %q", got)
+	}
+	for errText, want := range map[string]string{
+		"context deadline exceeded":        "超时",
+		"connect: connection refused":      "连接被拒绝",
+		"dial tcp: lookup x: no such host": "DNS 解析失败",
+		"probe HTTP 503":                   "探测目标返回异常状态",
+		"read: connection reset by peer":   "连接被重置",
+		"something else":                   "其他错误",
+	} {
+		if got := ClassifyProbeError(errText); got != want {
+			t.Fatalf("ClassifyProbeError(%q)=%q want %q", errText, got, want)
+		}
+	}
+}

@@ -157,10 +157,11 @@ func Evaluate(s Snapshot) Report {
 	if len(s.Fronts) > 0 && s.ChainProbeKnown && s.ChainProbeFailed {
 		layer, ev := chainLayer(s)
 		add(Advice{ID: "chain_broken", Rule: "CHAIN_BROKEN_FRONT", Severity: SeverityCritical,
-			Title:          "链式代理探测失败",
-			Evidence:       ev,
-			Recommendation: layer,
-			Action:         testAction(s, "测速找可用前置")})
+			Title:           "链式代理探测失败",
+			Evidence:        ev,
+			Recommendation:  layer,
+			Action:          testAction(s, "测速找可用前置"),
+			SecondaryAction: chainTestActionIfEligible(s)})
 	} else if len(s.Fronts) > 0 && ((s.ChainProbeKnown && s.ChainProbeMs >= slowProbeMs) || s.FrontFailCount >= frontFailWarnAt) {
 		ev := ""
 		if s.ChainProbeKnown && s.ChainProbeMs >= slowProbeMs {
@@ -173,10 +174,11 @@ func Evaluate(s Snapshot) Report {
 			ev += fmt.Sprintf("当前前置：%s。", s.CurrentFront)
 		}
 		add(Advice{ID: "chain_front_slow", Rule: "CHAIN_FRONT_SLOW", Severity: SeverityWarning,
-			Title:          "当前前置探测明显变慢",
-			Evidence:       ev,
-			Recommendation: "对合并机场重新测速，优先选异地低延迟前置，再决定是否换勾选；出口本身未见异常证据时不要先动出口。",
-			Action:         testAction(s, "立即测速")})
+			Title:           "当前前置探测明显变慢",
+			Evidence:        ev,
+			Recommendation:  "对合并机场重新测速，优先选异地低延迟前置，再决定是否换勾选；出口本身未见异常证据时不要先动出口。也可以先测整链确认当前端到端状态。",
+			Action:          testAction(s, "立即测速"),
+			SecondaryAction: chainTestActionIfEligible(s)})
 	}
 
 	// --- DNS 与分流类 ---
@@ -285,11 +287,13 @@ func Evaluate(s Snapshot) Report {
 	if sel != nil {
 		exitName = sel.Name
 	}
+	chainOK, chainReason := ChainTestEligibility(s)
 	return Report{
 		InfoCount: infos, Advices: advices,
 		WarningCount: warnings, Connected: s.Connected, Mode: s.Mode,
 		ExitName: exitName, CurrentFront: s.CurrentFront,
-		GeneratedAt: s.GeneratedAt,
+		GeneratedAt:        s.GeneratedAt,
+		ChainTestAvailable: chainOK, ChainTestReason: chainReason,
 	}
 }
 
@@ -664,4 +668,84 @@ func dnsRemoteFailedNoBackup(lines []string) bool {
 		}
 	}
 	return failed
+}
+
+// ChainTestEligibility decides whether a manual whole-chain probe
+// would really traverse front -> exit right now. Checked fronts in
+// settings are not enough: the RUNNING chain must have fronts
+// (ActiveFrontCount), and the running mode's final outbound must
+// be the proxy (global, or smart with default rule proxy) — the
+// same gate the post-connect chainProbeAsync uses. Anything else
+// is refused with a plain reason, never a fake success.
+func ChainTestEligibility(s Snapshot) (bool, string) {
+	if !s.Connected {
+		return false, "未连接：连接链式代理后才能测整链"
+	}
+	if s.ActiveFrontCount <= 0 {
+		if len(s.Fronts) > 0 {
+			return false, "当前运行链路没有前置（勾选前置后需重连生效），无法测整链"
+		}
+		return false, "当前出口未启用链式前置（直连出口），没有整链可测"
+	}
+	mode := s.ActiveMode
+	if mode == "" {
+		mode = s.Mode
+	}
+	if mode == "smart" && s.DefaultRule != "proxy" {
+		return false, "智能分流默认规则不是代理，探测不会走整链；改默认规则为代理并重连后再测"
+	}
+	return true, ""
+}
+
+// ChainTestAction is the shared manual whole-chain probe action
+// (panel header button and chain cards use this one definition).
+// Measurement only: it must never switch fronts, change checks or
+// reconnect — the confirm text says so before anything runs.
+func ChainTestAction() *Action {
+	return &Action{Kind: ActionTestChain, Label: "测整链",
+		ConfirmText: "立即测一次整链（当前前置 → 出口的端到端延迟）？只测量并记录日志，不会自动换前置、不改勾选、不重连。"}
+}
+
+func chainTestActionIfEligible(s Snapshot) *Action {
+	if ok, _ := ChainTestEligibility(s); ok {
+		return ChainTestAction()
+	}
+	return nil
+}
+
+// ClassifyProbeError buckets a chain-probe error into a plain
+// category for the result message. Input is the error string from
+// probeViaProxyErrTimeout; unknown shapes stay "其他错误" with the
+// caller still logging the raw error in the chain probe line.
+func ClassifyProbeError(errText string) string {
+	low := strings.ToLower(errText)
+	switch {
+	case strings.Contains(low, "timeout") || strings.Contains(low, "deadline exceeded"):
+		return "超时"
+	case strings.Contains(low, "connection refused"):
+		return "连接被拒绝"
+	case strings.Contains(low, "no such host") || strings.Contains(low, "dns"):
+		return "DNS 解析失败"
+	case strings.Contains(low, "probe http"):
+		return "探测目标返回异常状态"
+	case strings.Contains(low, "eof") || strings.Contains(low, "connection reset"):
+		return "连接被重置"
+	default:
+		return "其他错误"
+	}
+}
+
+// ChainTestMessage renders the manual probe outcome for the UI:
+// success carries whole-chain ms and the carrying front; failure
+// carries the error category. frontName "unknown"/"" is shown as
+// unknown, never guessed.
+func ChainTestMessage(ms int64, frontName string, errText string) string {
+	front := frontName
+	if front == "" || front == "unknown" {
+		front = "未知（自动选择中）"
+	}
+	if errText != "" {
+		return fmt.Sprintf("整链失败：%s（当前前置：%s）。只做了测量，未换前置、未改勾选。", ClassifyProbeError(errText), front)
+	}
+	return fmt.Sprintf("整链正常：%d ms（当前前置：%s）", ms, front)
 }

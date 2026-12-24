@@ -11,6 +11,7 @@ var AllowedActionKinds = map[string]bool{
 	ActionApplyFronts:     true,
 	ActionSelectNode:      true,
 	ActionTestDelays:      true,
+	ActionTestChain:       true,
 	ActionRefreshSubs:     true,
 	ActionRefreshRuleSets: true,
 	ActionGotoPage:        true,

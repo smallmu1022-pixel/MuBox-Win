@@ -48,7 +48,8 @@ const I18N = {
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
     appLanguage: "应用语言", navBackup: "备份与恢复",     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
     agentTitle: "智能顾问", agentCatTitle: "智能顾问：本地诊断与建议",
-    agentSubtitle: "本地诊断 · 不联网调模型 · 不自动修改配置", agentRefresh: "重新诊断",
+    agentSubtitle: "本地诊断 · 不联网调模型 · 不自动修改配置", agentRefresh: "重新诊断", agentChainTest: "测整链",
+    agentChainTestConfirm: "立即测一次整链（当前前置 → 出口的端到端延迟）？只测量并记录日志，不会自动换前置、不改勾选、不重连。",
     agentStatusState: "状态", agentStatusExit: "出口", agentStatusFront: "当前前置",
     agentDiagResult: "诊断结果", agentSummary: "需注意 {w} 项 · 正常 {i} 项",
     agentFoot: "所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略仅本次运行有效 · 诊断与动作记录可在运行日志查看",
@@ -220,7 +221,8 @@ const I18N = {
     followSystemTitle: "Follow system light/dark; off means fixed light",
     appLanguage: "Language", navBackup: "Backup & Restore",     appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
     agentTitle: "Advisor", agentCatTitle: "Advisor: local diagnosis and suggestions",
-    agentSubtitle: "Local diagnosis · no cloud model · never auto-changes config", agentRefresh: "Re-diagnose",
+    agentSubtitle: "Local diagnosis · no cloud model · never auto-changes config", agentRefresh: "Re-diagnose", agentChainTest: "Test whole chain",
+    agentChainTestConfirm: "Measure the whole chain once (current front → exit)? Measurement and logging only: no front switching, no check changes, no reconnect.",
     agentStatusState: "Status", agentStatusExit: "Exit", agentStatusFront: "Current front",
     agentDiagResult: "Result", agentSummary: "{w} to check · {i} OK",
     agentFoot: "Suggestions run only after you adopt and confirm · credentials never leave this PC · ignore lasts this session · records are in the running log",
@@ -973,6 +975,11 @@ function renderAgentPanel() {
   const summaryEl = $("agentSummary");
   summaryEl.textContent = t("agentSummary", { w: warnCount, i: infoCount });
   summaryEl.className = "agentStatusVal " + (warnCount ? "agentSummaryWarn" : "agentSummaryGood");
+  const chainBtn = $("agentChainTestBtn");
+  if (chainBtn) {
+    chainBtn.disabled = !r.chainTestAvailable;
+    chainBtn.title = r.chainTestAvailable ? t("agentChainTestConfirm") : (r.chainTestReason || "");
+  }
   wrap.textContent = "";
   const advices = agentVisibleAdvices();
   if (!advices.length) {
@@ -1004,6 +1011,13 @@ function renderAgentPanel() {
       adopt.textContent = a.action.label || t("agentAdopt");
       adopt.onclick = () => run(() => adoptAdvice(a, adopt));
       btns.appendChild(adopt);
+    }
+    if (a.secondaryAction) {
+      const second = document.createElement("button");
+      second.type = "button"; second.className = "smallBtn";
+      second.textContent = a.secondaryAction.label || t("agentChainTest");
+      second.onclick = () => run(() => adoptAdvice({ id: a.id, action: a.secondaryAction }, second));
+      btns.appendChild(second);
     }
     const ignore = document.createElement("button");
     ignore.type = "button"; ignore.className = "smallBtn";
@@ -1061,6 +1075,12 @@ if ($("advisorCatBtn")) {
     renderAgentPanel();
     refreshAdvisor();
   };
+}
+if ($("agentChainTestBtn")) {
+  $("agentChainTestBtn").onclick = () => run(() => adoptAdvice({
+    id: "header_chain_test",
+    action: { kind: "test_chain", label: t("agentChainTest"), confirmText: t("agentChainTestConfirm") },
+  }, $("agentChainTestBtn")));
 }
 if ($("agentRefreshBtn")) {
   $("agentRefreshBtn").onclick = () => run(async () => {

@@ -39,6 +39,8 @@ func (a *App) agentSnapshot() agent.Snapshot {
 		ProcessExitCount:    len(a.settings.ProcessExits),
 		BlockProcessCount:   len(a.settings.BlockProcesses),
 		MergedSubscriptions: a.settings.MergedSubscriptions,
+		ActiveFrontCount:    len(a.activeChain),
+		DefaultRule:         a.settings.DefaultRule,
 		LogEnabled:          a.settings.RunningLog,
 		GeneratedAt:         time.Now().Format("2006-01-02 15:04:05"),
 	}
@@ -282,6 +284,9 @@ func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
 		a.agentAudit(req, fmt.Sprintf("ok tested=%d usable=%d", len(results), okCount))
 		return AgentActionResult{OK: true, Message: msg}
 
+	case agent.ActionTestChain:
+		return a.agentTestChain(req)
+
 	case agent.ActionRefreshSubs:
 		summary := a.UpdateAllSubscriptions()
 		a.agentAudit(req, "ok "+agent.MaskText(summary.Message))
@@ -306,4 +311,71 @@ func (a *App) agentAudit(req AgentActionRequest, result string) {
 	a.appendLogLine(agent.MaskText(fmt.Sprintf(
 		"agent_action kind=%s advice=%s targets=%s group=%s result=%s",
 		req.Kind, req.AdviceID, targets, req.GroupID, result)))
+}
+
+// agentTestChain runs ONE manual end-to-end chain probe through
+// the mixed inbound (front -> exit), reusing the same probe and
+// log-line format as the post-connect chainProbeAsync so advisor
+// re-diagnosis reads the fresh value. Measurement only: unlike
+// chainProbeAsync it never selects another front, never changes
+// checks and never reconnects on failure. Preconditions are
+// re-validated against the RUNNING chain (connected, active
+// fronts present, running mode final outbound is the proxy);
+// anything else is refused plainly instead of fake-succeeding.
+func (a *App) agentTestChain(req AgentActionRequest) AgentActionResult {
+	fail := func(msg string) AgentActionResult {
+		a.agentAudit(req, "rejected: "+msg)
+		return AgentActionResult{OK: false, Message: msg}
+	}
+	a.mu.Lock()
+	snap := agent.Snapshot{
+		Connected:        a.engine.Running(),
+		Mode:             a.settings.Mode,
+		ActiveMode:       a.activeMode,
+		ActiveFrontCount: len(a.activeChain),
+		DefaultRule:      a.settings.DefaultRule,
+	}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		for _, ref := range a.settings.FrontNamesFor(a.nodes[a.selected].Name) {
+			snap.Fronts = append(snap.Fronts, agent.FrontInfo{Ref: ref})
+		}
+	}
+	port, testURL := a.settings.ProxyPort, a.settings.DelayTestURL
+	exitName := ""
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		exitName = a.nodes[a.selected].Name
+	}
+	frontNames := append([]string(nil), a.activeChain...)
+	frontLabels := append([]string(nil), a.activeChainLabels...)
+	a.mu.Unlock()
+
+	if ok, reason := agent.ChainTestEligibility(snap); !ok {
+		return fail("测整链不可用：" + reason)
+	}
+	label := func(name string) string {
+		for i, n := range frontNames {
+			if n == name && i < len(frontLabels) {
+				return frontLabels[i]
+			}
+		}
+		return name
+	}
+	start := time.Now()
+	err := probeViaProxyErrTimeout(port, testURL, 8*time.Second)
+	ms := time.Since(start).Milliseconds()
+	frontName, frontMode := currentChainFront(frontNames)
+	if err != nil {
+		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v",
+			exitName, label(frontName), frontMode, err)
+		msg := agent.ChainTestMessage(ms, frontName, err.Error())
+		a.agentAudit(req, "probe_failed category="+agent.ClassifyProbeError(err.Error())+" front="+frontName)
+		// OK=true: the measurement itself completed; the chain
+		// result is in Message. Frontend refreshes diagnosis so
+		// cards read the fresh chain probe log line.
+		return AgentActionResult{OK: true, Message: msg}
+	}
+	a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
+		exitName, label(frontName), frontMode, ms)
+	a.agentAudit(req, fmt.Sprintf("ok ms=%d front=%s", ms, frontName))
+	return AgentActionResult{OK: true, Message: agent.ChainTestMessage(ms, frontName, "")}
 }
