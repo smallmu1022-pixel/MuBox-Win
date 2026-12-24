@@ -542,6 +542,7 @@ function gotoPage(page, isBack) {
     b.classList.toggle("active", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
+  if (page === "nodes") scheduleVirtualUpdate();
   if (page === "log") loadLog(); // 进日志页自动读取，不用再点查看（Liu: 日志读取不了）
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
@@ -1091,7 +1092,271 @@ function showNodeContextMenu(x, y, items) {
   nodeCtxMenuEl.style.top = Math.max(4, Math.min(y, window.innerHeight - h - 4)) + "px";
 }
 
+
+/* ---------- 虚拟列表（内存优化第二步） ----------
+   背景实测：合并机场 186 张卡全进 DOM，停留 1 分钟渲染进程
+   114.2MB、总数 233.3MB，Chromium 不回收已渲染卡片。
+   改法：数据全量留在 JS 数组（搜索/排序/测速/勾选都走数据层），
+   DOM 只渲染可视区+缓冲约 24-40 张。spacer 撑起与全量渲染相同
+   的总高（滚动条长度不变），window 绝对定位 translateY 到当前
+   窗口偏移，滚动时只重建窗口内卡片。行高先用估计 pitch 渲染
+   第一窗，再以实测卡高+gap 校准 spacer 总高。
+   不叠加 content-visibility：窗口内本来就只有几十张，再叠只会
+   引入高度估算与滚动跳动，对内存没有额外收益。 */
+function virtualWindowRange(total, cols, pitch, gap, viewTop, viewH, bufferRows) {
+  const rows = Math.ceil(total / cols);
+  const totalH = rows > 0 ? rows * pitch - gap : 0;
+  if (!total || viewH <= 0 && viewTop > totalH) {
+    return { start: 0, end: 0, offsetY: 0, totalH: totalH, rows: rows };
+  }
+  let startRow = Math.floor(viewTop / pitch) - bufferRows;
+  let endRow = Math.ceil((viewTop + Math.max(viewH, 0)) / pitch) + bufferRows;
+  if (endRow <= 0 || startRow >= rows) {
+    return { start: 0, end: 0, offsetY: 0, totalH: totalH, rows: rows };
+  }
+  startRow = Math.max(0, startRow);
+  endRow = Math.min(rows, endRow);
+  return {
+    start: startRow * cols,
+    end: Math.min(total, endRow * cols),
+    offsetY: startRow * pitch,
+    totalH: totalH, rows: rows,
+  };
+}
+const virtualLists = new Set();
+let virtualReleased = false;
+/* 托盘隐藏释放 DOM（刘实测隐藏后台总数仍 233.0MB、渲染 115.2MB，
+   WebView2 不释放）：隐藏时清空虚拟窗口卡片与出口下拉 option，
+   数据层（nodes/groups/搜索/排序/勾选/滚动位置）全保留，spacer
+   总高保留所以滚动位置不动；恢复时按原位置只重建可视窗口。
+   用现成 Go 侧 window-visibility 事件 + visibilitychange，
+   不新造 IPC。注意：DOM 释放后渲染进程堆内存未必归还 OS，
+   任务管理器数字可能不立刻降，收益以实测为准、不承诺数字。 */
+function releaseVirtualDom() {
+  if (virtualReleased) return;
+  virtualReleased = true;
+  virtualLists.forEach((st) => {
+    st.windowEl.textContent = "";
+    st.start = -1; st.end = -1;
+  });
+  delayEls.clear();
+  const sel = $("exitNodeSelect");
+  if (sel) { releaseVirtualDom._exitValue = sel.value; sel.textContent = ""; }
+  renderNodes._exitKey = null;
+}
+function restoreVirtualDom() {
+  if (!virtualReleased) return;
+  virtualReleased = false;
+  const sel = $("exitNodeSelect");
+  if (sel && !sel.options.length) {
+    nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
+      const opt = document.createElement("option");
+      opt.value = n.name;
+      opt.textContent = n.name;
+      sel.appendChild(opt);
+    });
+    renderNodes._exitKey = nodes.filter((n) => !n.disabled && !n.info)
+      .map((n) => n.name).join("\u0001");
+    if (releaseVirtualDom._exitValue) sel.value = releaseVirtualDom._exitValue;
+  }
+  refreshVirtualLists(true);
+}
+const virtualScrollers = new WeakSet();
+let virtualRafPending = false;
+function scheduleVirtualUpdate() {
+  if (virtualRafPending) return;
+  virtualRafPending = true;
+  const raf = window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+  raf(() => {
+    virtualRafPending = false;
+    virtualLists.forEach((st) => st.update(false));
+  });
+}
+function refreshVirtualLists(force) {
+  virtualLists.forEach((st) => st.update(!!force));
+}
+function clearVirtualLists(owner) {
+  virtualLists.forEach((st) => { if (st.owner === owner) virtualLists.delete(st); });
+}
+function createVirtualList(opts) {
+  const st = {
+    owner: opts.owner || "",
+    scroller: opts.scroller, spacer: opts.spacer, windowEl: opts.windowEl,
+    items: opts.items || [], build: opts.build,
+    gap: opts.gap || 0, pitch: opts.defaultPitch || 52,
+    measured: false, start: -1, end: -1, cols: 0,
+  };
+  st.colsOf = () => {
+    if (opts.colsFn) return opts.colsFn();
+    try {
+      const tpl = getComputedStyle(st.windowEl).gridTemplateColumns || "";
+      const n = tpl.split(" ").filter(Boolean).length;
+      return n > 0 ? n : 2;
+    } catch (e) { return 2; }
+  };
+  st.update = (force) => {
+    if (!st.spacer.isConnected) { virtualLists.delete(st); return; }
+    const cols = st.colsOf();
+    const sRect = st.scroller.getBoundingClientRect();
+    const lRect = st.spacer.getBoundingClientRect();
+    const viewTop = sRect.top - lRect.top;
+    const viewH = st.scroller.clientHeight || 0;
+    // 缓冲行数按列数收：窗口总卡数控制在约 44 张以内
+    const visibleRows = Math.max(1, Math.ceil(viewH / st.pitch));
+    const bufferRows = Math.max(2, Math.min(5,
+      Math.floor((Math.floor(44 / cols) - visibleRows) / 2)));
+    const range = virtualWindowRange(st.items.length, cols, st.pitch,
+      st.gap, viewTop, viewH, bufferRows);
+    st.spacer.style.height = range.totalH + "px";
+    if (virtualReleased) {
+      if (st.windowEl.firstChild) st.windowEl.textContent = "";
+      st.start = -1; st.end = -1;
+      return;
+    }
+    if (!force && range.start === st.start && range.end === st.end && cols === st.cols) return;
+    st.start = range.start; st.end = range.end; st.cols = cols;
+    st.windowEl.style.transform = "translateY(" + range.offsetY + "px)";
+    st.windowEl.textContent = "";
+    for (let i = range.start; i < range.end; i++) {
+      st.windowEl.appendChild(st.build(st.items[i], i));
+    }
+    // 实测校准 pitch：窗口实际高度/行数（候选行名换行时行高不一，
+    // 用窗口均高自适应；节点卡等高，实测即真值）。校准后 spacer
+    // 总高与偏移重算一次，避免滚动条长度与全量渲染不一致。
+    const winRows = Math.ceil((range.end - range.start) / cols);
+    if (winRows > 0 && st.windowEl.offsetHeight > 0) {
+      if (Math.abs((st.windowEl.offsetHeight + st.gap) / winRows - st.pitch) <= 0.5) st.measured = true;
+      const realPitch = (st.windowEl.offsetHeight + st.gap) / winRows;
+      if (!st.measured && Math.abs(realPitch - st.pitch) > 0.5) {
+        st.pitch = realPitch;
+        st.measured = true;
+        st.start = -1; st.end = -1;
+        st.update(true);
+      }
+    }
+  };
+  virtualLists.add(st);
+  if (st.scroller && !virtualScrollers.has(st.scroller)) {
+    virtualScrollers.add(st.scroller);
+    st.scroller.addEventListener("scroll", scheduleVirtualUpdate, { passive: true });
+  }
+  st.update(true);
+  return st;
+}
+window.addEventListener("resize", scheduleVirtualUpdate);
+
+function buildNodeCard(n, groupName, mergedOn) {
+  const grpOfNode = groups.find((g) => g.id === (n.groupId || "manual"));
+  const isManual = !grpOfNode || grpOfNode.kind !== "subscription";
+  const li = document.createElement("li");
+  li.className = "nodeRow" + (n.selected ? " selected" : "") + (n.disabled ? " disabled" : "");
+  if (n.id) li.dataset.nodeId = n.id;
+  const nameEl = document.createElement("span");
+  nameEl.className = "nName";
+  nameEl.textContent = displayNodeName(n.name, n.country);
+  const delayEl = document.createElement("span");
+  setDelayEl(delayEl, n);
+  if (n.id) { const arr = delayEls.get(n.id) || []; arr.push(delayEl); delayEls.set(n.id, arr); }
+  const subEl = document.createElement("span");
+  subEl.className = "nSub";
+  const proto = protocolText(n.protocol);
+  const srcLabel = (groupName === t("mergedGroup") && mergedOn)
+    ? (n.groupName || n.source || "") : "";
+  const subText = [srcLabel, proto].filter(Boolean).join(" · ");
+  if (subText) {
+    const protoEl = document.createElement("span");
+    protoEl.className = "nProtocol";
+    protoEl.textContent = subText;
+    subEl.append(protoEl, document.createTextNode(" "));
+  }
+  subEl.appendChild(delayEl);
+  const textEl = document.createElement("span");
+  textEl.className = "nText";
+  textEl.append(nameEl, subEl);
+
+  const flag = createFlagIcon(n.country);
+  if (flag) li.appendChild(flag);
+  li.appendChild(textEl);
+  if (n.selected) {
+    const cur = document.createElement("span");
+    cur.className = "curMark";
+    cur.textContent = t("currentMark").trim();
+    li.appendChild(cur);
+  }
+
+  // 节点卡不显示编辑/删除/详情按钮（Liu）：自建/自定义节点右键
+  // 菜单编辑+删除（编辑里勾选链式前置），订阅节点右键看详情。
+  li.title = isManual ? t("nodeCtxManual") : t("nodeCtxSub");
+  li.oncontextmenu = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (isManual) {
+      showNodeContextMenu(ev.clientX, ev.clientY, [
+        { label: t("menuEdit"), fn: () => openManualEdit(n) },
+        { label: t("delete"), danger: true, fn: () => run(async () => {
+          if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
+          if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
+          await refresh();
+        }) },
+      ]);
+    } else {
+      showNodeContextMenu(ev.clientX, ev.clientY, [
+        { label: t("detailBtn"), fn: () => openNodeDetail(n) },
+      ]);
+    }
+  };
+
+  li.onclick = () => {
+    if (n.disabled) { setMessage(t("groupDisabledMsg")); return; }
+    // Optimistic highlight at once: a connected switch restarts
+    // the core (seconds), and waiting for it before showing the
+    // click is the 卡顿 Liu feels. Only classes move — no full
+    // list rebuild. Rapid clicks coalesce to the latest node.
+    nodes.forEach((x) => { x.selected = (x === n); });
+    document.querySelectorAll(".nodeRow").forEach((row) => {
+      const on = row.dataset.nodeId === n.id;
+      row.classList.toggle("selected", on);
+      const mark = row.querySelector(".curMark");
+      if (on && !mark) {
+        const cur = document.createElement("span");
+        cur.className = "curMark";
+        cur.textContent = t("currentMark").trim();
+        row.appendChild(cur);
+      } else if (!on && mark) mark.remove();
+    });
+    if (switchInFlight) { pendingSwitchNode = n; return; }
+    switchInFlight = true;
+    connecting = true;
+    if (status) renderStatus({ ...status, nodeName: n.name, selectedId: n.id, selectedGroup: n.groupName || n.source || "" });
+    run(async () => {
+      let target = n;
+      try {
+        for (;;) {
+          const st = hasMethod("SelectNodeByID")
+            ? await App().SelectNodeByID(target.id)
+            : await App().SelectNode(target.index);
+          renderStatus(st);
+          if (st && st.message) setMessage(st.message);
+          if (!pendingSwitchNode || pendingSwitchNode === target) break;
+          target = pendingSwitchNode;
+          pendingSwitchNode = null;
+        }
+      } catch (e) {
+        await refresh().catch(() => null); // revert optimistic UI
+        throw e;
+      } finally {
+        switchInFlight = false;
+        pendingSwitchNode = null;
+        connecting = false;
+        renderStatus(await App().GetStatus().catch(() => status || {}));
+      }
+    });
+  };
+  return li;
+}
+
 function renderNodes() {
+  clearVirtualLists("nodes");
   delayEls.clear();
   const wrap = $("nodeGroups");
   // renderNodes 会重建胶囊栏；先记下当前横向位置，选后面的分组后
@@ -1290,119 +1555,20 @@ function renderNodes() {
       block.appendChild(head);
     }
     const ul = document.createElement("ul");
-    ul.className = "nodeList";
-    for (const n of sortNodes(items)) {
-      const grpOfNode = groups.find((g) => g.id === (n.groupId || "manual"));
-      const isManual = !grpOfNode || grpOfNode.kind !== "subscription";
-      const li = document.createElement("li");
-      li.className = "nodeRow" + (n.selected ? " selected" : "") + (n.disabled ? " disabled" : "");
-      if (n.id) li.dataset.nodeId = n.id;
-      const nameEl = document.createElement("span");
-      nameEl.className = "nName";
-      nameEl.textContent = displayNodeName(n.name, n.country);
-      const delayEl = document.createElement("span");
-      setDelayEl(delayEl, n);
-      if (n.id) { const arr = delayEls.get(n.id) || []; arr.push(delayEl); delayEls.set(n.id, arr); }
-      const subEl = document.createElement("span");
-      subEl.className = "nSub";
-      const proto = protocolText(n.protocol);
-      const srcLabel = (name === mergedName && mergedOn)
-        ? (n.groupName || n.source || "") : "";
-      const subText = [srcLabel, proto].filter(Boolean).join(" · ");
-      if (subText) {
-        const protoEl = document.createElement("span");
-        protoEl.className = "nProtocol";
-        protoEl.textContent = subText;
-        subEl.append(protoEl, document.createTextNode(" "));
-      }
-      subEl.appendChild(delayEl);
-      const textEl = document.createElement("span");
-      textEl.className = "nText";
-      textEl.append(nameEl, subEl);
-
-      const flag = createFlagIcon(n.country);
-      if (flag) li.appendChild(flag);
-      li.appendChild(textEl);
-      if (n.selected) {
-        const cur = document.createElement("span");
-        cur.className = "curMark";
-        cur.textContent = t("currentMark").trim();
-        li.appendChild(cur);
-      }
-
-      // 节点卡不显示编辑/删除/详情按钮（Liu）：自建/自定义节点右键
-      // 菜单编辑+删除（编辑里勾选链式前置），订阅节点右键看详情。
-      li.title = isManual ? t("nodeCtxManual") : t("nodeCtxSub");
-      li.oncontextmenu = (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        if (isManual) {
-          showNodeContextMenu(ev.clientX, ev.clientY, [
-            { label: t("menuEdit"), fn: () => openManualEdit(n) },
-            { label: t("delete"), danger: true, fn: () => run(async () => {
-              if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
-              if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
-              await refresh();
-            }) },
-          ]);
-        } else {
-          showNodeContextMenu(ev.clientX, ev.clientY, [
-            { label: t("detailBtn"), fn: () => openNodeDetail(n) },
-          ]);
-        }
-      };
-
-      li.onclick = () => {
-        if (n.disabled) { setMessage(t("groupDisabledMsg")); return; }
-        // Optimistic highlight at once: a connected switch restarts
-        // the core (seconds), and waiting for it before showing the
-        // click is the 卡顿 Liu feels. Only classes move — no full
-        // list rebuild. Rapid clicks coalesce to the latest node.
-        nodes.forEach((x) => { x.selected = (x === n); });
-        document.querySelectorAll(".nodeRow").forEach((row) => {
-          const on = row.dataset.nodeId === n.id;
-          row.classList.toggle("selected", on);
-          const mark = row.querySelector(".curMark");
-          if (on && !mark) {
-            const cur = document.createElement("span");
-            cur.className = "curMark";
-            cur.textContent = t("currentMark").trim();
-            row.appendChild(cur);
-          } else if (!on && mark) mark.remove();
-        });
-        if (switchInFlight) { pendingSwitchNode = n; return; }
-        switchInFlight = true;
-        connecting = true;
-        if (status) renderStatus({ ...status, nodeName: n.name, selectedId: n.id, selectedGroup: n.groupName || n.source || "" });
-        run(async () => {
-          let target = n;
-          try {
-            for (;;) {
-              const st = hasMethod("SelectNodeByID")
-                ? await App().SelectNodeByID(target.id)
-                : await App().SelectNode(target.index);
-              renderStatus(st);
-              if (st && st.message) setMessage(st.message);
-              if (!pendingSwitchNode || pendingSwitchNode === target) break;
-              target = pendingSwitchNode;
-              pendingSwitchNode = null;
-            }
-          } catch (e) {
-            await refresh().catch(() => null); // revert optimistic UI
-            throw e;
-          } finally {
-            switchInFlight = false;
-            pendingSwitchNode = null;
-            connecting = false;
-            renderStatus(await App().GetStatus().catch(() => status || {}));
-          }
-        });
-      };
-
-      ul.appendChild(li);
-    }
+    ul.className = "nodeList virtSpacer";
+    const win = document.createElement("div");
+    win.className = "nodeList nodeListWindow";
+    ul.appendChild(win);
     block.appendChild(ul);
     wrap.appendChild(block);
+    createVirtualList({
+      owner: "nodes",
+      scroller: document.querySelector(".content"),
+      spacer: ul, windowEl: win,
+      items: sortNodes(items),
+      defaultPitch: 52, gap: 6,
+      build: (n) => buildNodeCard(n, name, mergedOn),
+    });
   }
 
   const sel = $("exitNodeSelect");
@@ -1411,7 +1577,7 @@ function renderNodes() {
   // 没变就跳过重建，只恢复选中值。
   const exitOpts = nodes.filter((n) => !n.disabled && !n.info);
   const exitKey = exitOpts.map((n) => n.name).join("\u0001");
-  if (exitKey !== renderNodes._exitKey) {
+  if (!virtualReleased && exitKey !== renderNodes._exitKey) {
     renderNodes._exitKey = exitKey;
     const prev = sel.value;
     sel.textContent = "";
@@ -1451,6 +1617,8 @@ $("nodeLayoutBtn").onclick = () => run(async () => {
   const cur = [1,2,4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
   settings.nodeLayout = cur===1 ? 2 : cur===2 ? 4 : 1;
   applyNodeLayout();
+  virtualLists.forEach((st) => { if (st.owner === "nodes") st.measured = false; });
+  refreshVirtualLists(true);
   await saveSettings();
 });
 $("nodeSearch").oninput = () => renderNodes();
@@ -1546,7 +1714,9 @@ try {
       if (typeof ev.delayMs === "number") {
         nodes.forEach((n) => { if (n.id === ev.id) n.delayMs = ev.delayMs; });
         const n = nodes.find((x) => x.id === ev.id);
-        (delayEls.get(ev.id) || []).forEach((el) => { if (n) setDelayEl(el, n); });
+        const liveEls = (delayEls.get(ev.id) || []).filter((el) => el.isConnected);
+        delayEls.set(ev.id, liveEls);
+        liveEls.forEach((el) => { if (n) setDelayEl(el, n); });
       }
     });
     window.runtime.EventsOn("update-check", (ev) => {
@@ -1557,7 +1727,8 @@ try {
     // instead of trusting document.hidden in WebView2.
     window.runtime.EventsOn("window-visibility", (hidden) => {
       trayHidden = !!hidden;
-      if (!trayHidden) { pollStatus(); updateConnDuration(); }
+      if (trayHidden) releaseVirtualDom();
+      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }
     });
   }
 } catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
@@ -2306,6 +2477,7 @@ function setManualEditTab(tab) {
   btnServer.setAttribute("aria-selected", String(!onChain));
   btnChain.setAttribute("aria-selected", String(onChain));
   $("manualEditPanel").scrollTop = 0;
+  if (onChain) refreshVirtualLists(true);
 }
 function captureCandidateChecks() {
   // 只同步当前渲染出的行，隐藏分组的已选状态保留在 editingCandidates 里
@@ -2340,7 +2512,54 @@ function updateManualCount() {
   $("manualEditCount").textContent = t("selectedFrontsCount", { n: n });
   $("manualEditTabBtnChain").textContent = t("chainFrontsTab", { n: n });
 }
+function buildCandidateRow(c) {
+  const index = editingCandidates.indexOf(c);
+  const row = document.createElement("label");
+  row.className = "candidateRow" + (c.disabled ? " disabled" : "") + (c.checked ? " checked" : "");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.dataset.index = String(index);
+  box.checked = !!c.checked;
+  box.disabled = !!c.disabled;
+  const circle = document.createElement("span");
+  circle.className = "circleCheck";
+  circle.textContent = c.checked ? "✓" : "";
+  box.onchange = () => {
+    c.checked = box.checked;
+    row.classList.toggle("checked", box.checked);
+    circle.textContent = box.checked ? "✓" : "";
+    updateManualCount();
+    renderManualGroupDots();
+  };
+  const nameEl = document.createElement("span");
+  nameEl.className = "cName";
+  nameEl.textContent = displayNodeName(c.name, c.country);
+  const delayEl = document.createElement("span");
+  delayEl.className = "cDelay " + delayClass(c.delayMs || 0);
+  delayEl.textContent = delayText(c.delayMs || 0);
+  const subEl = document.createElement("span");
+  subEl.className = "cSub";
+  const proto = protocolText(c.protocol);
+  const srcLabel = editingGroup === t("mergedGroup") ? (c.groupName || "") : "";
+  const subText = [srcLabel, proto].filter(Boolean).join(" · ");
+  if (subText) {
+    const protoEl = document.createElement("span");
+    protoEl.className = "cProtocol";
+    protoEl.textContent = subText;
+    subEl.append(protoEl, document.createTextNode(" "));
+  }
+  subEl.appendChild(delayEl);
+  const textEl = document.createElement("span");
+  textEl.className = "cText";
+  textEl.append(nameEl, subEl);
+  row.append(box, circle);
+  const flag = createFlagIcon(c.country);
+  if (flag) row.appendChild(flag);
+  row.appendChild(textEl);
+  return row;
+}
 function renderManualCandidates() {
+  clearVirtualLists("candidates");
   const groupWrap = $("manualEditGroups");
   const wrap = $("manualEditCandidates");
   groupWrap.textContent = "";
@@ -2378,52 +2597,26 @@ function renderManualCandidates() {
     ((b.checked ? 1 : 0) - (a.checked ? 1 : 0)) ||
     (candRank(a.delayMs || 0) - candRank(b.delayMs || 0)) ||
     ((a.delayMs || 0) - (b.delayMs || 0)));
-  for (const c of candSorted) {
-    const index = editingCandidates.indexOf(c);
-    const row = document.createElement("label");
-    row.className = "candidateRow" + (c.disabled ? " disabled" : "") + (c.checked ? " checked" : "");
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.dataset.index = String(index);
-    box.checked = !!c.checked;
-    box.disabled = !!c.disabled;
-    const circle = document.createElement("span");
-    circle.className = "circleCheck";
-    circle.textContent = c.checked ? "✓" : "";
-    box.onchange = () => {
-      c.checked = box.checked;
-      row.classList.toggle("checked", box.checked);
-      circle.textContent = box.checked ? "✓" : "";
-      updateManualCount();
-      renderManualGroupDots();
-    };
-    const nameEl = document.createElement("span");
-    nameEl.className = "cName";
-    nameEl.textContent = displayNodeName(c.name, c.country);
-    const delayEl = document.createElement("span");
-    delayEl.className = "cDelay " + delayClass(c.delayMs || 0);
-    delayEl.textContent = delayText(c.delayMs || 0);
-    const subEl = document.createElement("span");
-    subEl.className = "cSub";
-    const proto = protocolText(c.protocol);
-    const srcLabel = editingGroup === t("mergedGroup") ? (c.groupName || "") : "";
-    const subText = [srcLabel, proto].filter(Boolean).join(" · ");
-    if (subText) {
-      const protoEl = document.createElement("span");
-      protoEl.className = "cProtocol";
-      protoEl.textContent = subText;
-      subEl.append(protoEl, document.createTextNode(" "));
-    }
-    subEl.appendChild(delayEl);
-    const textEl = document.createElement("span");
-    textEl.className = "cText";
-    textEl.append(nameEl, subEl);
-    row.append(box, circle);
-    const flag = createFlagIcon(c.country);
-    if (flag) row.appendChild(flag);
-    row.appendChild(textEl);
-    wrap.appendChild(row);
+  // 候选同样虚拟化：合并机场 186 行只渲染可视+缓冲约 24 行，
+  // 勾选状态在 editingCandidates 数据层（onchange 即时写回），
+  // 滚出窗口的行销毁也不丢勾选，保存按数据层收集。
+  if (editingGroup !== renderManualCandidates._group) {
+    renderManualCandidates._group = editingGroup;
+    wrap.scrollTop = 0;
   }
+  const spacer = document.createElement("div");
+  spacer.className = "virtSpacer";
+  const win = document.createElement("div");
+  win.className = "candidateListWindow";
+  spacer.appendChild(win);
+  wrap.appendChild(spacer);
+  createVirtualList({
+    owner: "candidates",
+    scroller: wrap, spacer: spacer, windowEl: win,
+    items: candSorted,
+    defaultPitch: 57, gap: 7,
+    build: buildCandidateRow,
+  });
   updateManualCount();
 }
 function renderManualGroupDots() {
@@ -3241,16 +3434,23 @@ function pollStatus() {
 }
 setInterval(pollStatus, 2000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { pollStatus(); updateConnDuration(); }
+  if (document.hidden) releaseVirtualDom();
+  else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }
 });
 // A second launch surfaces this window directly (single-instance),
 // bypassing the backend show path: focus means visible again.
 window.addEventListener("focus", () => {
-  if (trayHidden) { trayHidden = false; pollStatus(); updateConnDuration(); }
+  if (trayHidden) {
+    trayHidden = false;
+    restoreVirtualDom(); pollStatus(); updateConnDuration();
+  }
 });
 // Started minimized/autostart-hidden: learn it before first poll.
 if (hasMethod("WindowHidden")) {
-  App().WindowHidden().then((h) => { trayHidden = !!h; }).catch(() => {});
+  App().WindowHidden().then((h) => {
+    trayHidden = !!h;
+    if (trayHidden) releaseVirtualDom();
+  }).catch(() => {});
 }
 
 /* 固定标准大小：不再监听 resize 保存尺寸；位置由后端 window.json 恢复 */
