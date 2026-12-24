@@ -197,7 +197,9 @@ func Evaluate(s Snapshot) Report {
 		add(Advice{ID: "dns_ok", Rule: "DNS_OK", Severity: SeverityInfo,
 			Title:          "DNS 状态正常",
 			Evidence:       "最近一次连接时远程 DNS 探测通过，未触发备用切换。",
-			Recommendation: "无需处理。"})
+			Recommendation: "无需处理。需要时可手动刷新规则集，更新后重连生效。",
+			Action: &Action{Kind: ActionRefreshRuleSets, Label: "刷新规则集",
+				ConfirmText: "立即下载更新全部已启用规则集？失败的规则集保留旧文件，更新后重连生效。"}})
 	}
 	// 11 解析策略与网络不匹配（证据确凿才报）
 	if s.IPFamilyKnown {
@@ -229,6 +231,13 @@ func Evaluate(s Snapshot) Report {
 			Recommendation: "到分应用代理页查看/调整规则，或到网络诊断做路由测试验证单个目标。",
 			Action:         gotoAction("perapp", "打开分应用代理", "打开分应用代理页查看进程规则，不会自动修改。")})
 	}
+
+	// 订阅维护入口（手动采纳，不自动刷新）
+	add(Advice{ID: "subscription_maintenance", Rule: "SUB_MAINTENANCE", Severity: SeverityInfo,
+		Title: "订阅维护", Evidence: "顾问不会自动刷新订阅；节点改名、失效引用或机场换线路时，手动刷新可拉取最新节点表，链式勾选按指纹保留、失效引用会明确报错。",
+		Recommendation: "需要时点「刷新订阅」，完成后顾问会重新诊断。",
+		Action: &Action{Kind: ActionRefreshSubs, Label: "刷新订阅",
+			ConfirmText: "立即刷新全部订阅？自建节点与链式勾选保留，失效引用不会被静默删除。"}})
 
 	// --- 配置类 ---
 	// 13 设置矛盾

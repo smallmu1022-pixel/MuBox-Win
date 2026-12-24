@@ -46,6 +46,13 @@ func TestHealthySnapshotNoWarnings(t *testing.T) {
 	if findAdvice(r, "dns_ok") == nil || findAdvice(r, "process_route_entry") == nil {
 		t.Fatalf("info cards missing: %+v", r.Advices)
 	}
+	// Refresh adoption actions must be reachable from cards, not dead code.
+	if a := findAdvice(r, "subscription_maintenance"); a == nil || a.Action == nil || a.Action.Kind != ActionRefreshSubs {
+		t.Fatalf("refresh-subscriptions action unreachable: %+v", a)
+	}
+	if a := findAdvice(r, "dns_ok"); a.Action == nil || a.Action.Kind != ActionRefreshRuleSets {
+		t.Fatalf("info cards missing: %+v", r.Advices)
+	}
 }
 
 func TestSelectedUnreachableAndDisabled(t *testing.T) {
