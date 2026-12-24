@@ -189,11 +189,23 @@ func Evaluate(s Snapshot) Report {
 			Evidence:       "连接时远程 DNS 探测未通过，已自动切换到备用 DNS 解析。浏览不受影响，但说明远程 DNS 链路当前不通。",
 			Recommendation: "检查远程 DNS 设置与代理连通性；恢复后重连会重新探测。",
 			Action:         gotoAction("dns", "打开 DNS 设置", "打开 DNS 设置页查看，不会自动修改。")})
-	} else if dnsRemoteFailedNoBackup(s.LogLines) {
+	} else if dnsBackupCheckFailed(s.LogLines) {
+		// "backup dns check failed" is the invalid-backup-address
+		// error that blocks connecting — a real failure, warning.
 		add(Advice{ID: "dns_remote_failed", Rule: "DNS_REMOTE_PROBE_FAILED", Severity: SeverityWarning,
-			Title:          "远程 DNS 探测失败且备用未接管",
-			Evidence:       "日志显示主 DNS 直连探测未通、备用也未成功接管，当前仍用主 DNS 经代理解析；直连受限时经代理可能可用，但证据上属于未接管状态。",
-			Recommendation: "检查远程/备用 DNS 设置；重连会重新探测。",
+			Title:          "备用 DNS 检查失败，连接被拦截",
+			Evidence:       "日志显示备用 DNS 检查失败（多为备用地址不合法），连接在 DNS 校验一步被拦下，未能建立。",
+			Recommendation: "到 DNS 设置修正备用 DNS 地址（须为 https DoH 地址），或关闭备用 DNS 后重连。",
+			Action:         gotoAction("dns", "打开 DNS 设置", "打开 DNS 设置页查看，不会自动修改。")})
+	} else if dnsDirectLimited(s.LogLines) {
+		// "DNS 直连探测未通" means both direct probes failed but
+		// the primary DoH is kept through the proxy and works
+		// (Liu log 2026-12-24: 解析正常). Normal state, info only,
+		// never counts toward the badge.
+		add(Advice{ID: "dns_direct_limited", Rule: "DNS_DIRECT_LIMITED", Severity: SeverityInfo,
+			Title:          "直连 DNS 受限，主 DNS 经代理正常",
+			Evidence:       "连接时主/备 DNS 直连探测未通（直连环境受限），已用主 DNS 经代理连接，解析正常，不影响使用。",
+			Recommendation: "无需处理。这不是远程 DNS 故障，也不需要改 DNS 设置。",
 			Action:         gotoAction("dns", "打开 DNS 设置", "打开 DNS 设置页查看，不会自动修改。")})
 	} else if s.DNSProbeKnown && !s.DNSProbeSwitched {
 		add(Advice{ID: "dns_ok", Rule: "DNS_OK", Severity: SeverityInfo,
@@ -654,21 +666,29 @@ func countryName(code string) string {
 	return code
 }
 
-// dnsRemoteFailedNoBackup reports whether the most recent DNS
-// probe marker in the log is a both-failed/no-takeover line. A
-// later successful switch marker supersedes it.
-func dnsRemoteFailedNoBackup(lines []string) bool {
-	failed := false
+// dnsLogMarker returns the most recent DNS probe verdict in the
+// log: "direct_limited" (both direct probes failed, primary kept
+// through the proxy — normal), "backup_failed" (invalid backup
+// address blocked the connect — real failure), or "" when a later
+// switch-to-backup marker supersedes both.
+func dnsLogMarker(lines []string) string {
+	marker := ""
 	for _, line := range lines {
-		if strings.Contains(line, "DNS 直连探测未通") || strings.Contains(line, "backup dns check failed") {
-			failed = true
+		if strings.Contains(line, "DNS 直连探测未通") {
+			marker = "direct_limited"
+		}
+		if strings.Contains(line, "backup dns check failed") {
+			marker = "backup_failed"
 		}
 		if strings.Contains(line, "备用 DNS 已切换") {
-			failed = false
+			marker = ""
 		}
 	}
-	return failed
+	return marker
 }
+
+func dnsDirectLimited(lines []string) bool     { return dnsLogMarker(lines) == "direct_limited" }
+func dnsBackupCheckFailed(lines []string) bool { return dnsLogMarker(lines) == "backup_failed" }
 
 // ChainTestEligibility decides whether a manual whole-chain probe
 // would really traverse front -> exit right now. Checked fronts in

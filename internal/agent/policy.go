@@ -27,7 +27,7 @@ var AllowedPages = map[string]bool{
 // ValidateActionKind rejects any action outside the whitelist.
 func ValidateActionKind(kind string) error {
 	if !AllowedActionKinds[kind] {
-		return fmt.Errorf("智能顾问动作不在白名单内，已拒绝: %s", kind)
+		return fmt.Errorf("猫猫顾问动作不在白名单内，已拒绝: %s", kind)
 	}
 	return nil
 }
@@ -35,7 +35,7 @@ func ValidateActionKind(kind string) error {
 // ValidatePage rejects navigation targets outside the app.
 func ValidatePage(page string) error {
 	if !AllowedPages[page] {
-		return fmt.Errorf("智能顾问跳转页面不在白名单内，已拒绝: %s", page)
+		return fmt.Errorf("猫猫顾问跳转页面不在白名单内，已拒绝: %s", page)
 	}
 	return nil
 }

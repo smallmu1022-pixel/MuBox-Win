@@ -404,19 +404,55 @@ func TestInsufficientEvidenceNoWarning(t *testing.T) {
 	}
 }
 
-func TestDNSRemoteFailedNoBackup(t *testing.T) {
+func TestDNSDirectLimitedIsInfoNotWarning(t *testing.T) {
+	// Liu log 2026-12-24: direct probes blocked, primary DoH kept
+	// through the proxy and resolving fine. Info card only, never
+	// counts toward the badge, never the old warning card.
 	s := baseSnapshot()
 	s.DNSProbeKnown = false
-	s.LogLines = []string{"2026-12-25 00:01:00 DNS 直连探测未通（直连环境受限），已用主 DNS 经代理连接，不影响使用"}
+	s.LogLines = []string{"2026-12-24 23:39:38 DNS 直连探测未通（直连环境受限），已用主 DNS 经代理连接，不影响使用"}
 	r := Evaluate(s)
-	a := findAdvice(r, "dns_remote_failed")
-	if a == nil {
-		t.Fatalf("dns no-backup advice missing: %+v", r.Advices)
+	a := findAdvice(r, "dns_direct_limited")
+	if a == nil || a.Severity != SeverityInfo {
+		t.Fatalf("direct-limited must be info card: %+v", r.Advices)
+	}
+	if findAdvice(r, "dns_remote_failed") != nil {
+		t.Fatal("direct-limited must not produce the warning card")
+	}
+	for _, adv := range r.Advices {
+		if adv.ID == "dns_direct_limited" && adv.Severity != SeverityInfo {
+			t.Fatal("direct-limited counted as warning")
+		}
 	}
 	// Later switch marker supersedes.
-	s.LogLines = append(s.LogLines, "2026-12-25 00:02:00 备用 DNS 已切换: https://1.1.1.1/dns-query -> https://8.8.8.8/dns-query")
-	if findAdvice(Evaluate(s), "dns_remote_failed") != nil {
-		t.Fatal("superseded DNS failure must not warn")
+	s.LogLines = append(s.LogLines, "2026-12-24 23:40:00 备用 DNS 已切换: https://1.1.1.1/dns-query -> https://8.8.8.8/dns-query")
+	if findAdvice(Evaluate(s), "dns_direct_limited") != nil {
+		t.Fatal("superseded direct-limited marker must not show")
+	}
+}
+
+func TestDNSBackupCheckFailedWarns(t *testing.T) {
+	// Invalid backup address blocks the connect: real failure.
+	s := baseSnapshot()
+	s.DNSProbeKnown = false
+	s.LogLines = []string{"2026-12-25 00:01:00 backup dns check failed: 备用 DNS 地址不合法"}
+	r := Evaluate(s)
+	a := findAdvice(r, "dns_remote_failed")
+	if a == nil || a.Severity != SeverityWarning {
+		t.Fatalf("backup check failed must warn: %+v", r.Advices)
+	}
+	if findAdvice(r, "dns_direct_limited") != nil {
+		t.Fatal("backup failure must not be downgraded to info")
+	}
+}
+
+func TestDNSBackupActiveStillWarns(t *testing.T) {
+	s := baseSnapshot()
+	s.DNSProbeKnown, s.DNSProbeSwitched = true, true
+	r := Evaluate(s)
+	a := findAdvice(r, "dns_backup_active")
+	if a == nil || a.Severity != SeverityWarning {
+		t.Fatalf("backup takeover must stay warning: %+v", r.Advices)
 	}
 }
 

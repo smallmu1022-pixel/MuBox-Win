@@ -446,6 +446,28 @@ func HasUpdate(current, latest string) bool {
 	return err == nil && cmp > 0
 }
 
+// applyUpdateVerdict fills HasUpdate/Message from the current vs
+// latest comparison — the ONE place update wording is decided, so
+// the API and version.json paths cannot drift. Current ahead of
+// the latest formal release (preview builds) is stated plainly
+// instead of "already latest" next to a lower latest version, and
+// the stale release/download links are cleared so the UI cannot
+// offer installing an older formal build.
+func applyUpdateVerdict(res *UpdateResult, current, latest string) {
+	cmp, err := CompareVersions(current, latest)
+	switch {
+	case err == nil && cmp < 0:
+		res.HasUpdate = true
+		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
+	case err == nil && cmp > 0:
+		res.Message = fmt.Sprintf("当前版本 v%s，高于线上最新正式版 v%s，无需更新", current, latest)
+		res.ReleaseURL, res.DownloadURL = "", ""
+	default:
+		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
+		res.ReleaseURL, res.DownloadURL = "", ""
+	}
+}
+
 // CheckUpdate queries a GitHub "latest release" API endpoint. A 404
 // means no formal release exists yet and is reported as such with
 // the current version; network/HTTP failures are reported verbatim
@@ -503,12 +525,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 			res.DownloadURL = a.URL
 		}
 	}
-	if HasUpdate(current, latest) {
-		res.HasUpdate = true
-		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
-	} else {
-		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
-	}
+	applyUpdateVerdict(&res, current, latest)
 	return res
 }
 
@@ -577,12 +594,7 @@ func checkVersionJSON(client *http.Client, versionJSONURL, current string) (Upda
 	if res.ReleaseURL == "" {
 		res.ReleaseURL = payload.HTMLURL
 	}
-	if HasUpdate(current, latest) {
-		res.HasUpdate = true
-		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
-	} else {
-		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
-	}
+	applyUpdateVerdict(&res, current, latest)
 	return res, true
 }
 

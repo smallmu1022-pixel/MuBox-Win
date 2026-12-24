@@ -236,10 +236,18 @@ func TestCheckUpdate(t *testing.T) {
 	if !res.HasUpdate || res.LatestVersion != "0.3.0" || res.ReleaseURL != "https://example.com/r" {
 		t.Fatalf("newer result = %+v", res)
 	}
-	// Same version: no update.
+	// Same version: no update, one plain sentence, no stale links.
 	res = CheckUpdate(nil, srv2.URL, "0.3.0")
-	if res.HasUpdate || !strings.Contains(res.Message, "已是最新") {
+	if res.HasUpdate || res.Message != "已是最新版本 v0.3.0" || res.ReleaseURL != "" || res.DownloadURL != "" {
 		t.Fatalf("same result = %+v", res)
+	}
+	// Current ahead of latest formal (preview build, Liu 1.0.4 vs
+	// formal 1.0.2 screenshot): say so plainly, never "already
+	// latest" beside a lower latest version, no old release link.
+	res = CheckUpdate(nil, srv2.URL, "0.4.0")
+	if res.HasUpdate || res.Message != "当前版本 v0.4.0，高于线上最新正式版 v0.3.0，无需更新" ||
+		res.ReleaseURL != "" || res.DownloadURL != "" {
+		t.Fatalf("ahead result = %+v", res)
 	}
 	// Server error: reported, never "already latest".
 	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,8 +277,14 @@ func TestCheckUpdateVersionJSONFirst(t *testing.T) {
 	}
 	// Equal version: no update, no popup.
 	res = CheckUpdateWithFallback(nil, vj.URL, api.URL, "1.1.0")
-	if res.HasUpdate {
+	if res.HasUpdate || res.Message != "已是最新版本 v1.1.0" || res.DownloadURL != "" {
 		t.Fatalf("equal version must not claim update: %+v", res)
+	}
+	// Ahead via version.json: same plain wording, links cleared.
+	res = CheckUpdateWithFallback(nil, vj.URL, api.URL, "1.2.0")
+	if res.HasUpdate || res.Message != "当前版本 v1.2.0，高于线上最新正式版 v1.1.0，无需更新" ||
+		res.ReleaseURL != "" || res.DownloadURL != "" {
+		t.Fatalf("ahead via version.json = %+v", res)
 	}
 	// version.json missing (404): anonymous API fallback with asset URL.
 	vj404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

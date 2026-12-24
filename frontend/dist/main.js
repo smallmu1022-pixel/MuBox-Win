@@ -47,7 +47,7 @@ const I18N = {
     navPerApp: "分应用代理", navGroupTools: "工具", navDiagnose: "网络诊断", navLog: "运行日志",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
     appLanguage: "应用语言", navBackup: "备份与恢复",     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
-    agentTitle: "智能顾问", agentCatTitle: "智能顾问：本地诊断与建议",
+    agentTitle: "猫猫顾问", agentCatTitle: "猫猫顾问：本地诊断与建议",
     agentSubtitle: "本地诊断 · 不联网调模型 · 不自动修改配置", agentRefresh: "重新诊断", agentChainTest: "测整链",
     agentChainTestConfirm: "立即测一次整链（当前前置 → 出口的端到端延迟）？只测量并记录日志，不会自动换前置、不改勾选、不重连。",
     agentStatusState: "状态", agentStatusExit: "出口", agentStatusFront: "当前前置",
@@ -55,8 +55,8 @@ const I18N = {
     agentFoot: "所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略仅本次运行有效 · 诊断与动作记录可在运行日志查看",
     agentBack: "← 返回主界面", agentBubble: "有 {n} 条建议，点我看看",
     agentAdopt: "采纳", agentIgnore: "忽略", agentEmpty: "没有建议，一切正常",
-    agentLoading: "诊断中…", agentUnsupported: "此构建不支持智能顾问",
-    agentConfirmTitle: "确认执行智能顾问建议？",
+    agentLoading: "诊断中…", agentUnsupported: "此构建不支持猫猫顾问",
+    agentConfirmTitle: "确认执行猫猫顾问建议？",
     agentDone: "已执行", agentFailed: "执行失败：{err}",
     agentSeverityCritical: "严重", agentSeverityWarning: "需注意", agentSeverityInfo: "正常",
     agentStateConnected: "已连接", agentStateDisconnected: "未连接",
@@ -913,7 +913,7 @@ $("homeDelayTestBtn").onclick = () => {
 };
 
 
-/* ---------- 智能顾问（本地诊断，顾问猫入口） ----------
+/* ---------- 猫猫顾问（本地诊断，顾问猫入口） ----------
    角标只在现有刷新点计算：进仪表盘、refresh()、连接状态变化、
    测速完成、订阅更新（经 refresh）。禁止 setInterval 轮询顾问。 */
 let agentReport = null;
@@ -2646,16 +2646,22 @@ function showUpdateResult(res) {
   const hasUpdate = pick(res, "hasUpdate", "updateAvailable", "available");
   const message = pick(res, "message", "detail");
   const releaseUrl = pick(res, "releaseUrl", "releaseURL", "url", "htmlUrl");
+  // One verdict line only: the backend Message already states the
+  // current-vs-latest relationship (newer / equal / preview ahead
+  // of the latest formal). Appending current/latest/message/
+  // release-page rows here produced the contradictory duplicate
+  // text Liu screenshot. Release page shows only with an update.
   const lines = [];
-  if (hasUpdate === true && latest !== undefined) {
+  if (message !== undefined && String(message) !== "") {
+    lines.push(String(message));
+  } else if (hasUpdate === true && latest !== undefined) {
     lines.push(t("updateAvailable", { latest: latest, current: current !== undefined ? current : "—" }));
   } else if (hasUpdate === false && current !== undefined) {
     lines.push(t("updateLatest", { current: current }));
   }
-  if (current !== undefined) lines.push(t("updateCurrentVer") + "：" + current);
-  if (latest !== undefined) lines.push(t("updateLatestVer") + "：" + latest);
-  if (message !== undefined && lines.indexOf(String(message)) < 0) lines.push(String(message));
-  if (releaseUrl !== undefined) lines.push(t("updateReleasePage") + "：" + releaseUrl);
+  if (hasUpdate === true && releaseUrl !== undefined) lines.push(t("updateReleasePage") + "：" + releaseUrl);
+  const dlBtn = $("downloadUpdateBtn");
+  if (dlBtn) dlBtn.hidden = hasUpdate !== true;
   const text = lines.length ? lines.join("\n") : JSON.stringify(res || {});
   $("checkUpdateResult").textContent = text;
   setMessage(lines.length ? lines[0] : text);
