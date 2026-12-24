@@ -1406,15 +1406,23 @@ function renderNodes() {
   }
 
   const sel = $("exitNodeSelect");
-  const prev = sel.value;
-  sel.textContent = "";
-  nodes.filter((n) => !n.disabled && !n.info).forEach((n) => {
-    const opt = document.createElement("option");
-    opt.value = n.name;
-    opt.textContent = n.name;
-    sel.appendChild(opt);
-  });
-  if (prev) sel.value = prev;
+  // 内存/卡顿：出口下拉以前每次 renderNodes 都重建全部 option
+  // （合并后近 200 个），搜索打字/切分组都白建一遍。节点集合
+  // 没变就跳过重建，只恢复选中值。
+  const exitOpts = nodes.filter((n) => !n.disabled && !n.info);
+  const exitKey = exitOpts.map((n) => n.name).join("\u0001");
+  if (exitKey !== renderNodes._exitKey) {
+    renderNodes._exitKey = exitKey;
+    const prev = sel.value;
+    sel.textContent = "";
+    exitOpts.forEach((n) => {
+      const opt = document.createElement("option");
+      opt.value = n.name;
+      opt.textContent = n.name;
+      sel.appendChild(opt);
+    });
+    if (prev) sel.value = prev;
+  }
 }
 
 $("nodeSortMode").onchange = () => run(async () => {
@@ -3210,6 +3218,7 @@ try {
 } catch (e) { /* 本地存储不可用时默认中文，settings 到达后恢复 */ }
 run(refresh);
 let polling = false;
+let lastPollSig = "";
 function pollStatus() {
   // Hidden to tray: do not wake the renderer/bridge every 2s; nobody
   // sees the status and the wakeups block Chromium memory trimming.
@@ -3218,7 +3227,15 @@ function pollStatus() {
   if (polling || connecting || document.hidden || trayHidden) return;
   polling = true;
   App().GetStatus()
-    .then(renderStatus)
+    .then((st) => {
+      // 内存/唤醒：状态和上次一模一样（未连接/无流量变化）就不
+      // 重绘整页状态 DOM，省渲染进程反复布局。流量/速度/链式
+      // 前置一变签名就变，照常刷新，不影响显示和自动切换。
+      const sig = JSON.stringify(st);
+      if (sig === lastPollSig) return;
+      lastPollSig = sig;
+      renderStatus(st);
+    })
     .catch(() => { /* 轮询失败静默，下轮再试 */ })
     .finally(() => { polling = false; });
 }

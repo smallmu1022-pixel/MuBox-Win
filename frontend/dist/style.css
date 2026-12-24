@@ -2017,3 +2017,11 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
 @media (max-width: 620px) {
   #manualEditPanel .candidateList { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 内存优化（Liu 220.9MB 截图）：合并机场 191 张卡片/链式候选 191 行
+   全量在 DOM 里（搜索/排序/测速/勾选都靠它，不能虚拟化丢节点），
+   但离屏卡片不做布局/绘制，Chromium 只渲染视口附近的，
+   滚动到哪渲染到哪。contain-intrinsic-size 给占位高度防滚动条跳。
+   节点卡约 44px（双排紧凑行），候选行 min-height 50px。 */
+.nodeRow { content-visibility: auto; contain-intrinsic-size: auto 44px; }
+#manualEditPanel .candidateRow { content-visibility: auto; contain-intrinsic-size: auto 50px; }
