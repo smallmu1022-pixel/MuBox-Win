@@ -149,7 +149,7 @@ const I18N = {
     importBackup: "导入备份", importBackupHint: "选择备份文件恢复节点与订阅。",
     backupExported: "备份已导出（仅节点与订阅）",
     appProduct: "产品", appVersion: "应用版本", appCompany: "公司", appLicense: "许可证", kernelVersion: "内核版本",
-    aboutDescLabel: "说明", aboutDesc: "基于 Sing-box 内核构建", aboutAddrLabel: "地址",
+    aboutDescLabel: "说明", aboutDesc: "基于 Sing-box 内核构建", aboutAddrLabel: "地址", telegramGroup: "Telegram 群组",
     checkUpdate: "检查更新", checkingUpdate: "检查中…",
     autoCheckUpdate: "自动检查更新", autoCheckUpdateSub: "启动时自动检查新版本，有更新时提示",
     updateAvailable: "有新版本 {latest}（当前 {current}）",
@@ -315,7 +315,7 @@ const I18N = {
     importBackup: "Import Backup", importBackupHint: "Choose a backup file to restore nodes and subscriptions.",
     backupExported: "Backup exported (nodes and subscriptions only)",
     appProduct: "Product", appVersion: "App Version", appCompany: "Company", appLicense: "License", kernelVersion: "Core Version",
-    aboutDescLabel: "About", aboutDesc: "Built on the Sing-box core", aboutAddrLabel: "Address",
+    aboutDescLabel: "About", aboutDesc: "Built on the Sing-box core", aboutAddrLabel: "Address", telegramGroup: "Telegram Group",
     checkUpdate: "Check for Updates", checkingUpdate: "Checking…",
     autoCheckUpdate: "Auto-check for Updates",
     autoCheckUpdateSub: "Check for a new version on startup and notify when one is available",
@@ -2203,6 +2203,13 @@ function showUpdateResult(res) {
   $("checkUpdateResult").textContent = text;
   setMessage(lines.length ? lines[0] : text);
 }
+if ($("aboutTelegramLink")) $("aboutTelegramLink").onclick = (ev) => {
+  ev.preventDefault();
+  const url = "https://t.me/MuBox_Slim";
+  if (window.runtime && typeof window.runtime.BrowserOpenURL === "function") {
+    window.runtime.BrowserOpenURL(url);
+  } else { window.open(url, "_blank"); }
+};
 $("checkUpdateBtn").onclick = () => run(async () => {
   if (!hasMethod("CheckUpdate")) { $("checkUpdateResult").textContent = t("updateUnsupported"); return; }
   $("checkUpdateBtn").disabled = true;
