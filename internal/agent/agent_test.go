@@ -25,6 +25,7 @@ func baseSnapshot() Snapshot {
 		},
 		DNSBackupEnabled: true, DNSProbeKnown: true,
 		DNSStrategy: "ipv4_only", IPFamilyKnown: true, HasIPv4: true,
+		LogEnabled: true, LogHasData: true,
 	}
 }
 
@@ -291,6 +292,10 @@ func TestLogErrorClassification(t *testing.T) {
 	if strings.Contains(a.Evidence, "hunter2") {
 		t.Fatal("secret leaked into evidence")
 	}
+	if !strings.Contains(a.Evidence, "脱敏示例：") || a.Action == nil ||
+		a.Action.Kind != ActionGotoPage || a.Action.Page != "log" || a.Action.Search != "timeout" {
+		t.Fatalf("log card must carry masked sample + log search action: %+v", a)
+	}
 	// Single transient timeout: quiet.
 	s.LogLines = []string{"2026-12-25 00:01:00 dial tcp: i/o timeout"}
 	if findAdvice(Evaluate(s), "log_repeated_errors") != nil {
@@ -414,5 +419,26 @@ func TestNotConnectedAdvice(t *testing.T) {
 	s.ActiveMode = ""
 	if findAdvice(Evaluate(s), "not_connected") == nil {
 		t.Fatal("not_connected advice missing")
+	}
+}
+
+func TestLogInsufficientEvidenceCard(t *testing.T) {
+	s := baseSnapshot()
+	s.LogEnabled, s.LogHasData = false, false
+	s.LogLines = []string{"i/o timeout", "i/o timeout", "i/o timeout"}
+	r := Evaluate(s)
+	a := findAdvice(r, "log_insufficient")
+	if a == nil || a.Severity != SeverityInfo || a.Action == nil || a.Action.Page != "log" {
+		t.Fatalf("log-off must show info insufficient card: %+v", a)
+	}
+	if findAdvice(r, "log_repeated_errors") != nil {
+		t.Fatal("log-off must not classify errors")
+	}
+	if r.WarningCount != 0 {
+		t.Fatalf("insufficient card must not count toward badge: %d", r.WarningCount)
+	}
+	s.LogEnabled, s.LogHasData = true, false
+	if findAdvice(Evaluate(s), "log_insufficient") == nil {
+		t.Fatal("log on but empty must show insufficient card")
 	}
 }

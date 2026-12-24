@@ -39,6 +39,7 @@ func (a *App) agentSnapshot() agent.Snapshot {
 		ProcessExitCount:    len(a.settings.ProcessExits),
 		BlockProcessCount:   len(a.settings.BlockProcesses),
 		MergedSubscriptions: a.settings.MergedSubscriptions,
+		LogEnabled:          a.settings.RunningLog,
 		GeneratedAt:         time.Now().Format("2006-01-02 15:04:05"),
 	}
 	// DNS probe evidence only counts while the cache entry matches
@@ -127,6 +128,12 @@ func (a *App) agentSnapshot() agent.Snapshot {
 		lines[i] = agent.MaskText(lines[i])
 	}
 	snap.LogLines = lines
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			snap.LogHasData = true
+			break
+		}
+	}
 	snap.ChainProbeKnown, snap.ChainProbeFailed, snap.ChainProbeMs, snap.FrontFailCount =
 		agent.ParseChainProbe(lines)
 

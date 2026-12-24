@@ -114,6 +114,11 @@ type Snapshot struct {
 	// capped by the app layer. Rules classify repeated errors from
 	// it; evidence quotes are masked again before display.
 	LogLines []string `json:"-"`
+	// LogEnabled/LogHasData drive the evidence-insufficient card:
+	// log off or empty means the log rule cannot judge, shown as
+	// info (never counted in the badge), with an entry to enable it.
+	LogEnabled bool `json:"logEnabled"`
+	LogHasData bool `json:"logHasData"`
 
 	GeneratedAt string `json:"generatedAt"`
 }
@@ -129,6 +134,7 @@ type Action struct {
 	TargetNames []string `json:"targetNames,omitempty"`
 	GroupID     string   `json:"groupId,omitempty"`
 	Page        string   `json:"page,omitempty"`
+	Search      string   `json:"search,omitempty"` // log-page search prefill for goto_page
 	ConfirmText string   `json:"confirmText"`
 }
 

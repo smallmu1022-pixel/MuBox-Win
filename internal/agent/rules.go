@@ -246,8 +246,17 @@ func Evaluate(s Snapshot) Report {
 			Recommendation: "回主界面点「重连生效」，或断开后重新连接。",
 			Action:         gotoAction("dashboard", "回主界面", "回主界面使用重连按钮，不会自动断开。")})
 	}
-	// 14 日志反复错误归类
-	if advice, ok := logErrorAdvice(s.LogLines); ok {
+	// 14 日志反复错误归类（只进顾问卡片，不弹窗；计入角标）
+	if !s.LogEnabled || !s.LogHasData {
+		ev := "运行日志未开启，顾问没有日志证据可归类；这不代表没有错误，只是看不见。"
+		if s.LogEnabled {
+			ev = "运行日志已开启但暂无记录，顾问没有日志证据可归类。"
+		}
+		add(Advice{ID: "log_insufficient", Rule: "KERNEL_ERROR_IN_LOG", Severity: SeverityInfo,
+			Title: "日志证据不足", Evidence: ev,
+			Recommendation: "到运行日志页开启记录开关，重新连接后再看顾问，日志类诊断才有依据。",
+			Action:         gotoAction("log", "打开运行日志", "打开运行日志页开启记录开关，不会自动开启。")})
+	} else if advice, ok := logErrorAdvice(s.LogLines); ok {
 		add(advice)
 	}
 
@@ -490,28 +499,29 @@ var logTimeRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
 // need repetition so one transient timeout does not alarm.
 func logErrorAdvice(lines []string) (Advice, bool) {
 	type class struct {
-		name  string
-		match func(string) bool
-		count int
-		last  string
-		when  string
+		name   string
+		search string
+		match  func(string) bool
+		count  int
+		last   string
+		when   string
 	}
 	classes := []*class{
-		{name: "连接超时", match: func(l string) bool {
+		{name: "连接超时", search: "timeout", match: func(l string) bool {
 			return strings.Contains(l, "i/o timeout") || strings.Contains(l, "deadline exceeded") || strings.Contains(l, "超时")
 		}},
-		{name: "连接被拒绝", match: func(l string) bool {
+		{name: "连接被拒绝", search: "refused", match: func(l string) bool {
 			return strings.Contains(l, "connection refused") || strings.Contains(l, "actively refused") || strings.Contains(l, "拒绝连接")
 		}},
-		{name: "DNS 解析失败", match: func(l string) bool {
+		{name: "DNS 解析失败", search: "dns", match: func(l string) bool {
 			low := strings.ToLower(l)
 			return strings.Contains(low, "no such host") || strings.Contains(low, "server misbehaving") ||
 				(strings.Contains(low, "dns") && (strings.Contains(low, "fail") || strings.Contains(low, "error") || strings.Contains(l, "失败")))
 		}},
-		{name: "端口被占用", match: func(l string) bool {
+		{name: "端口被占用", search: "already in use", match: func(l string) bool {
 			return strings.Contains(l, "address already in use") || strings.Contains(l, "端口被占用") || strings.Contains(l, "bind: ")
 		}},
-		{name: "内核启动失败", match: func(l string) bool {
+		{name: "内核启动失败", search: "FATAL", match: func(l string) bool {
 			return strings.Contains(l, "FATAL") || strings.Contains(l, "panic") ||
 				strings.Contains(l, "start service") && strings.Contains(l, "error") ||
 				strings.Contains(l, "内核启动失败") || strings.Contains(l, "connect config error")
@@ -529,6 +539,7 @@ func logErrorAdvice(lines []string) (Advice, bool) {
 		}
 	}
 	var parts []string
+	var sample, search string
 	severity := SeverityWarning
 	for _, c := range classes {
 		threshold := logRepeatWarnAt
@@ -541,6 +552,10 @@ func logErrorAdvice(lines []string) (Advice, bool) {
 				part += "（最近 " + c.when + "）"
 			}
 			parts = append(parts, part)
+			if sample == "" || c.name == "内核启动失败" {
+				sample = c.last
+				search = c.search
+			}
 			if c.name == "内核启动失败" {
 				severity = SeverityCritical
 			}
@@ -551,9 +566,10 @@ func logErrorAdvice(lines []string) (Advice, bool) {
 	}
 	return Advice{ID: "log_repeated_errors", Rule: "KERNEL_ERROR_IN_LOG", Severity: severity,
 		Title:          "日志反复出现同类错误",
-		Evidence:       "日志尾部统计：" + strings.Join(parts, "；") + "。单次超时不报警，重复出现才报。",
-		Recommendation: "到运行日志按错误类别搜索原文定位；端口占用先关掉占用程序，内核启动失败看配置报错行。",
-		Action:         gotoAction("log", "打开运行日志", "打开运行日志页查看原文，不会自动修改。")}, true
+		Evidence:       "日志尾部统计：" + strings.Join(parts, "；") + "。单次超时不报警，重复出现才报。脱敏示例：" + sample,
+		Recommendation: "点「查看日志」跳运行日志页并预填搜索词定位原文；端口占用先关掉占用程序，内核启动失败看配置报错行。",
+		Action: &Action{Kind: ActionGotoPage, Label: "查看日志", Page: "log", Search: search,
+			ConfirmText: "打开运行日志页并预填搜索词「" + search + "」查看原文，不会自动修改。"}}, true
 }
 
 // ParseChainProbe extracts the most recent chain-probe evidence

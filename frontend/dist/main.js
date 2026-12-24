@@ -1035,6 +1035,11 @@ async function adoptAdvice(advice, btn) {
     }
     if (res && res.ok && action.kind === "goto_page" && action.page) {
       gotoPage(action.page);
+      if (action.page === "log" && action.search) {
+        // 预填搜索词：gotoPage 已触发 loadLog，渲染时读输入框过滤
+        $("logSearch").value = action.search;
+        if (fullLog) renderLog();
+      }
       return;
     }
     window.alert((res && res.message) || (res && res.ok ? t("agentDone") : t("agentFailed", { err: "" })));
