@@ -47,6 +47,10 @@ sing-box v1.15.0-beta.4 内核，固定 800×600 窗口，关闭窗口最小化�
 产物中下载安装包。构建使用 Go + Wails v2，内核为 sing-box
 v1.15.0-beta.4（含 VLESS encryption 客户端补丁）。
 
+## 交流群
+
+Telegram 群组：[t.me/MuBox_Slim](https://t.me/MuBox_Slim)
+
 ## 开源协议
 
 本项目采用 **GPL-3.0** 公开协议开源，完整协议文本见
