@@ -1137,6 +1137,7 @@ function releaseVirtualDom() {
   virtualReleased = true;
   virtualLists.forEach((st) => {
     st.windowEl.textContent = "";
+    if (st.pool) st.pool.clear();
     st.start = -1; st.end = -1;
   });
   delayEls.clear();
@@ -1182,9 +1183,18 @@ function createVirtualList(opts) {
   const st = {
     owner: opts.owner || "",
     scroller: opts.scroller, spacer: opts.spacer, windowEl: opts.windowEl,
-    items: opts.items || [], build: opts.build,
+    items: opts.items || [], build: opts.build, refresh: opts.refresh || null,
+    dispose: opts.dispose || null,
     gap: opts.gap || 0, pitch: opts.defaultPitch || 52,
     measured: false, start: -1, end: -1, cols: 0,
+    // 窗口内元素池（index -> el）：滚动一步只新建进窗的几张、
+    // 移除出窗的几张，重叠部分原样复用。旧版每步把整个窗口
+    // ~40 张全拆全建（国旗 SVG 反复解析），且 buildNodeCard 把
+    // 每张新卡的 delayEl 登记进 delayEls 只增不剪，脱离文档的
+    // 旧卡整棵子树被留住——刘真机滚合并页渲染进程涨到 279.8MB
+    // （虚拟前 114.2MB）。复用+登记时剪除断开引用后，DOM 与
+    // 登记表都恒定在窗口大小。
+    pool: new Map(),
   };
   st.colsOf = () => {
     if (opts.colsFn) return opts.colsFn();
@@ -1210,16 +1220,33 @@ function createVirtualList(opts) {
     st.spacer.style.height = range.totalH + "px";
     if (virtualReleased) {
       if (st.windowEl.firstChild) st.windowEl.textContent = "";
+      st.pool.clear();
       st.start = -1; st.end = -1;
       return;
     }
     if (!force && range.start === st.start && range.end === st.end && cols === st.cols) return;
     st.start = range.start; st.end = range.end; st.cols = cols;
     st.windowEl.style.transform = "translateY(" + range.offsetY + "px)";
-    st.windowEl.textContent = "";
+    const nextPool = new Map();
     for (let i = range.start; i < range.end; i++) {
-      st.windowEl.appendChild(st.build(st.items[i], i));
+      let el = st.pool.get(i);
+      if (el) {
+        // 复用：数据层状态（选中/延迟/勾选）可能已变，同步一次
+        if (st.refresh) st.refresh(el, st.items[i], i);
+      } else {
+        el = st.build(st.items[i], i);
+      }
+      nextPool.set(i, el);
+      st.windowEl.appendChild(el); // 已在窗内的 appendChild 只调整顺序
     }
+    st.pool.forEach((el, i) => {
+      if (!nextPool.has(i)) {
+        el.remove();
+        // 出窗即注销登记（如 delayEls），否则登记表留住整棵旧卡
+        if (st.dispose) st.dispose(el, st.items[i], i);
+      }
+    });
+    st.pool = nextPool;
     // 实测校准 pitch：窗口实际高度/行数（候选行名换行时行高不一，
     // 用窗口均高自适应；节点卡等高，实测即真值）。校准后 spacer
     // 总高与偏移重算一次，避免滚动条长度与全量渲染不一致。
@@ -1256,7 +1283,14 @@ function buildNodeCard(n, groupName, mergedOn) {
   nameEl.textContent = displayNodeName(n.name, n.country);
   const delayEl = document.createElement("span");
   setDelayEl(delayEl, n);
-  if (n.id) { const arr = delayEls.get(n.id) || []; arr.push(delayEl); delayEls.set(n.id, arr); }
+  li._delayEl = delayEl;
+  if (n.id) {
+    // 登记前剪掉已脱离文档的旧引用：旧卡整棵子树靠 parentNode
+    // 链被 delayEl 留住，不剪则滚动越多留得越多（279.8MB 根因）。
+    const arr = (delayEls.get(n.id) || []).filter((el) => el.isConnected);
+    arr.push(delayEl);
+    delayEls.set(n.id, arr);
+  }
   const subEl = document.createElement("span");
   subEl.className = "nSub";
   const proto = protocolText(n.protocol);
@@ -1353,6 +1387,28 @@ function buildNodeCard(n, groupName, mergedOn) {
     });
   };
   return li;
+}
+
+/* 虚拟窗口复用卡片时同步数据层状态；出窗时注销 delayEls 登记，
+   登记表只留窗口内活卡，滚动多少次都不增长。 */
+function refreshNodeCard(li, n) {
+  li.classList.toggle("selected", !!n.selected);
+  li.classList.toggle("disabled", !!n.disabled);
+  if (li._delayEl) setDelayEl(li._delayEl, n);
+  const mark = li.querySelector(".curMark");
+  if (n.selected && !mark) {
+    const cur = document.createElement("span");
+    cur.className = "curMark";
+    cur.textContent = t("currentMark").trim();
+    li.appendChild(cur);
+  } else if (!n.selected && mark) mark.remove();
+}
+function disposeNodeCard(li, n) {
+  if (!n || !n.id || !li._delayEl) return;
+  const arr = delayEls.get(n.id);
+  if (!arr) return;
+  const next = arr.filter((el) => el !== li._delayEl && el.isConnected);
+  if (next.length) delayEls.set(n.id, next); else delayEls.delete(n.id);
 }
 
 function renderNodes() {
@@ -1568,6 +1624,8 @@ function renderNodes() {
       items: sortNodes(items),
       defaultPitch: 52, gap: 6,
       build: (n) => buildNodeCard(n, name, mergedOn),
+      refresh: refreshNodeCard,
+      dispose: disposeNodeCard,
     });
   }
 
@@ -2552,11 +2610,23 @@ function buildCandidateRow(c) {
   const textEl = document.createElement("span");
   textEl.className = "cText";
   textEl.append(nameEl, subEl);
+  row._box = box; row._circle = circle; row._delayEl = delayEl;
   row.append(box, circle);
   const flag = createFlagIcon(c.country);
   if (flag) row.appendChild(flag);
   row.appendChild(textEl);
   return row;
+}
+/* 虚拟窗口复用候选行时同步勾选/延迟（勾选在数据层，行复用不丢） */
+function refreshCandidateRow(row, c) {
+  row.classList.toggle("checked", !!c.checked);
+  row.classList.toggle("disabled", !!c.disabled);
+  if (row._box) { row._box.checked = !!c.checked; row._box.disabled = !!c.disabled; }
+  if (row._circle) row._circle.textContent = c.checked ? "✓" : "";
+  if (row._delayEl) {
+    row._delayEl.className = "cDelay " + delayClass(c.delayMs || 0);
+    row._delayEl.textContent = delayText(c.delayMs || 0);
+  }
 }
 function renderManualCandidates() {
   clearVirtualLists("candidates");
@@ -2616,6 +2686,7 @@ function renderManualCandidates() {
     items: candSorted,
     defaultPitch: 57, gap: 7,
     build: buildCandidateRow,
+    refresh: refreshCandidateRow,
   });
   updateManualCount();
 }
