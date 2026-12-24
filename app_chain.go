@@ -107,22 +107,32 @@ func currentChainFront(frontNames []string) (name, mode string) {
 
 // chainProbeAsync runs the post-connect discriminating probe and,
 // for multi-front chains, the front failover described above.
-func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames []string) {
+func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, frontLabels []string) {
+	// label renders a front for logs: name（source·fp8） when the
+	// parallel labels slice is present, plain name otherwise.
+	label := func(name string) string {
+		for i, n := range frontNames {
+			if n == name && i < len(frontLabels) {
+				return frontLabels[i]
+			}
+		}
+		return name
+	}
 	start := time.Now()
 	err := probeViaProxyErr(port, testURL)
 	frontName, frontMode := currentChainFront(frontNames)
 	if err == nil {
 		a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
-			exitName, frontName, frontMode, time.Since(start).Milliseconds())
+			exitName, label(frontName), frontMode, time.Since(start).Milliseconds())
 		return
 	}
 	if len(frontNames) < 2 {
 		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v",
-			exitName, frontName, frontMode, err)
+			exitName, label(frontName), frontMode, err)
 		return
 	}
 	a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v (trying %d fronts)",
-		exitName, frontName, frontMode, err, len(frontNames))
+		exitName, label(frontName), frontMode, err, len(frontNames))
 	lastErr := err
 	for i, name := range frontNames {
 		if !a.chainStillActive(frontNames) {
@@ -136,7 +146,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames []s
 		probeStart := time.Now()
 		if perr := probeViaProxyErrTimeout(port, testURL, 5*time.Second); perr == nil {
 			a.chainLog("chain front switched exit=%s front=%s ms=%d (pinned %s, then auto)",
-				exitName, name, time.Since(probeStart).Milliseconds(), chainFrontPinWindow)
+				exitName, label(name), time.Since(probeStart).Milliseconds(), chainFrontPinWindow)
 			// Return to urltest auto after the pin window, unless
 			// the user disconnected or reconnected another chain.
 			time.AfterFunc(chainFrontPinWindow, func() {
@@ -144,14 +154,14 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames []s
 					if serr := selectDetourMember("front"); serr == nil {
 						name, mode := currentChainFront(frontNames)
 						a.chainLog("chain front returned to auto exit=%s front=%s front_mode=%s",
-							exitName, name, mode)
+							exitName, label(name), mode)
 					}
 				}
 			})
 			return
 		} else {
 			lastErr = perr
-			a.chainLog("chain front failed exit=%s front=%s err=%v", exitName, name, perr)
+			a.chainLog("chain front failed exit=%s front=%s err=%v", exitName, label(name), perr)
 		}
 	}
 	if a.chainStillActive(frontNames) {

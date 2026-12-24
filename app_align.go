@@ -39,7 +39,16 @@ func (a *App) CreateManualNode(fields node.EditFields, frontNames []string) Impo
 	}
 	a.nodes = append(a.nodes, n)
 	if len(frontNames) > 0 {
-		a.settings.SetChainFronts(n.Name, frontNames)
+		// Store checks by fingerprint ID (legacy names resolve).
+		refs := []string{}
+		seen := map[string]bool{}
+		for _, ref := range frontNames {
+			if front, err := settings.FindNodeRef(a.nodes, ref); err == nil && front != n && !seen[front.ID()] {
+				seen[front.ID()] = true
+				refs = append(refs, front.ID())
+			}
+		}
+		a.settings.SetChainFronts(n.Name, refs)
 		a.saveSettingsLocked()
 	}
 	a.saveNodesLocked()

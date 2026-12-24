@@ -49,7 +49,10 @@ type Group struct {
 	// (default on; nil = on for groups saved before this field).
 	DNSPreResolve *bool `json:"dnsPreResolve,omitempty"`
 	// DNSPreResolveServer: cloudflare|google|alidns (Android
-	// subscription-options dialog radio; empty = cloudflare).
+	// subscription-options dialog radio; empty = cloudflare,
+	// Liu 2026-12-24 kept the CF default — the frontcache
+	// circuit breaker, not a default change, stops the
+	// 1.1.1.1 timeout flood when CF is unreachable).
 	DNSPreResolveServer string `json:"dnsPreResolveServer,omitempty"`
 	// DNSOverride: write pre-resolved node IPs into the generated
 	// config server field (nil = off, Android default).
@@ -64,7 +67,9 @@ const (
 )
 
 // NormalizePreResolveServer maps any stored/entered value to a
-// known choice; unknown/empty becomes the Cloudflare default.
+// known choice; unknown/empty becomes the Cloudflare default
+// (Liu 2026-12-24: keep CF default; unreachable-CF timeout
+// flooding is handled by the frontcache circuit breaker).
 func NormalizePreResolveServer(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case PreResolveGoogle, "8.8.8.8":

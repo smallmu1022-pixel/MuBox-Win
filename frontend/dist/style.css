@@ -1891,3 +1891,137 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
    本块在文件末尾且带 #page-nodes 前缀，压过前面多轮紧凑化覆盖。排内不动。 */
 #page-nodes .toolbar { margin-bottom: 14px; }
 #page-nodes .groupCapsuleBar { padding: 4px 2px 14px; }
+
+/* 编辑页扩大最终版（Liu 确认双排预览图并补充「可以下拉滑动哦，
+   别固定了」）：编辑时隐藏左侧栏整窗显示，双页签分开——服务器
+   配置字段全部保留放大整页滚动；链式前置双排（2 列）大行，
+   候选列表占满剩余高度、内部下拉滚动（191 个滚动浏览，不是
+   固定 14 个），一屏约 12 个；保存/取消固定底部，列表滚动不
+   带动整页。本块在文件末尾压过前面紧凑化覆盖，只作用于编辑
+   面板与 body.manual-editing 状态，不动节点页/合并/链式逻辑。 */
+body.manual-editing .sidebar { display: none; }
+body.manual-editing .content { overflow: hidden; padding: 8px 14px 10px; }
+body.manual-editing #page-nodes {
+  height: 100%; max-width: none;
+  display: flex; flex-direction: column;
+}
+body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !important; }
+#manualEditPanel:not([hidden]) {
+  position: relative;
+  display: flex; flex-direction: column;
+  height: 100%; margin: 0; padding: 12px 18px 10px; overflow: hidden;
+}
+#manualEditPanel h2 { font-size: 19px; line-height: 1.25; margin: 0; flex: 0 0 auto; }
+#manualEditPanel .manualEditTabs {
+  display: flex; gap: 4px; padding: 4px; margin: 8px 0 10px; flex: 0 0 auto;
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: 14px;
+}
+#manualEditPanel .manualEditTab {
+  flex: 1 1 0; min-width: 0; height: 42px; padding: 0 12px;
+  border: 0; border-radius: 11px; background: transparent;
+  color: var(--muted); font-size: 15px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
+}
+#manualEditPanel .manualEditTab.active {
+  background: var(--accent-grad); color: #ffffff;
+}
+#manualEditPanel .manualEditTabPage { flex: 1 1 auto; min-height: 0; }
+#manualEditPanel .manualEditTabPage[hidden] { display: none !important; }
+/* 服务器配置页签：全部字段保留放大，整页滚动 */
+#manualEditTabServer { overflow-y: auto; padding-right: 4px; }
+#manualEditFields {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+#manualEditFields .editSectionTitle {
+  grid-column: 1 / -1; font-size: 16px; font-weight: 700;
+  margin: 14px 0 0; padding-top: 10px;
+}
+#manualEditFields .fieldRow { margin: 0; gap: 5px; font-size: 13px; min-width: 0; }
+#manualEditFields .fieldRow label { font-size: 13px; line-height: 1.35; }
+#manualEditFields .fieldRow input, #manualEditFields .fieldRow select {
+  height: 40px; padding: 8px 12px; font-size: 14.5px;
+  border-radius: 10px; min-width: 0; width: 100%; box-sizing: border-box;
+}
+#manualEditFields .fieldRow input[type="checkbox"] {
+  width: 18px; height: 18px; flex: 0 0 auto;
+}
+#manualEditFields .secretWrap { gap: 6px; min-width: 0; }
+#manualEditFields .eyeBtn {
+  padding: 6px 10px; font-size: 14px; flex: 0 0 auto;
+}
+/* 链式前置页签：双排大行，列表占满剩余高度内部滚动 */
+#manualEditTabChain { display: flex; flex-direction: column; }
+#manualEditTabChain > .fieldRow {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; margin: 0; gap: 0;
+}
+/* 页签标题已写明链式前置，重复标签隐藏，把高度让给候选列表 */
+#manualEditTabChain > .fieldRow > span { display: none; }
+#manualEditPanel .candidateGroups { gap: 8px; margin: 0 0 10px; flex: 0 0 auto; }
+#manualEditPanel .candidateGroupCapsule {
+  min-height: 40px; padding: 8px 16px; gap: 7px; font-size: 15px;
+}
+#manualEditPanel .candidateList {
+  flex: 1 1 auto; min-height: 0; max-height: none;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 7px; padding: 8px; overflow-y: auto;
+}
+#manualEditPanel .candidateRow {
+  min-height: 50px; padding: 6px 12px; gap: 10px;
+  border: 1px solid var(--border); border-radius: 13px;
+  align-items: center; min-width: 0;
+}
+#manualEditPanel .candidateRow.checked {
+  background: var(--green-soft); border-color: var(--green);
+}
+#manualEditPanel .candidateRow .circleCheck {
+  width: 26px; height: 26px; font-size: 15px; flex: 0 0 auto;
+}
+#manualEditPanel .candidateRow .flagIcon {
+  width: 22px; height: 15px; flex: 0 0 auto;
+}
+#manualEditPanel .candidateRow .cText { min-width: 0; gap: 1px; }
+#manualEditPanel .candidateRow .cName {
+  font-size: 15px; line-height: 1.25; font-weight: 600;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; word-break: break-word;
+}
+#manualEditPanel .candidateRow .cSub {
+  font-size: 12.5px; line-height: 1.25; white-space: normal;
+  overflow-wrap: anywhere;
+}
+#manualEditPanel .candidateEmpty { font-size: 15px; padding: 18px 10px; }
+/* 已选计数与保存/取消同一底行，不再单独占高 */
+#manualEditPanel .candidateCount {
+  position: absolute; left: 18px; bottom: 20px;
+  font-size: 13.5px; padding: 0; pointer-events: none;
+}
+#manualEditPanel .formError { font-size: 14px; margin: 6px 0 0; flex: 0 0 auto; }
+#manualEditPanel .formError:empty { display: none; }
+#manualEditPanel .manualEditActions {
+  flex: 0 0 auto; justify-content: flex-end; gap: 10px;
+  margin-top: 8px; padding: 0;
+}
+#manualEditPanel .manualEditActions button {
+  min-height: 40px; padding: 8px 24px; font-size: 14.5px;
+  border-radius: 11px;
+}
+@media (max-width: 760px) {
+  #manualEditFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #manualEditPanel .manualEditTab { font-size: 14px; padding: 0 6px; }
+}
+@media (max-width: 620px) {
+  #manualEditPanel .candidateList { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 内存优化（Liu 220.9MB 截图）：合并机场 191 张卡片/链式候选 191 行
+   全量在 DOM 里（搜索/排序/测速/勾选都靠它，不能虚拟化丢节点），
+   但离屏卡片不做布局/绘制，Chromium 只渲染视口附近的，
+   滚动到哪渲染到哪。contain-intrinsic-size 给占位高度防滚动条跳。
+   节点卡约 44px（双排紧凑行），候选行 min-height 50px。 */
+.nodeRow { content-visibility: auto; contain-intrinsic-size: auto 44px; }
+#manualEditPanel .candidateRow { content-visibility: auto; contain-intrinsic-size: auto 50px; }

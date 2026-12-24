@@ -8,7 +8,7 @@
 ; our control and independent of the Wails template.
 ;
 ; Run from the repository root, e.g.:
-;   makensis /DPRODUCT_VERSION=1.0.1 /DPRODUCT_VERSION4=1.0.1.0 ^
+;   makensis /DPRODUCT_VERSION=1.0.2 /DPRODUCT_VERSION4=1.0.2.0 ^
 ;     "/DSOURCE_EXE=$PWD\build\bin\MuBox.exe" ^
 ;     "/DOUTPUT_FILE=$PWD\build\bin\MuBox-Slim-Setup.exe" ^
 ;     "/DLICENSE_FILE=$PWD\LICENSE" ^
@@ -32,10 +32,10 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.0.1"
+  !define PRODUCT_VERSION "1.0.2"
 !endif
 !ifndef PRODUCT_VERSION4
-  !define PRODUCT_VERSION4 "1.0.1.0"
+  !define PRODUCT_VERSION4 "1.0.2.0"
 !endif
 !ifndef SOURCE_EXE
   !define SOURCE_EXE "..\..\bin\MuBox.exe"

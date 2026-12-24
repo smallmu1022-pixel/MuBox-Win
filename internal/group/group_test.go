@@ -137,7 +137,7 @@ func TestPreResolveChoicePersists(t *testing.T) {
 func TestPreResolveServerChoiceAndOverride(t *testing.T) {
 	g := Group{}
 	if g.PreResolveServerChoice() != PreResolveCloudflare || g.PreResolveServerIP() != "1.1.1.1" {
-		t.Fatal("default pre-resolve server must be Cloudflare 1.1.1.1")
+		t.Fatal("default pre-resolve server must stay Cloudflare 1.1.1.1 (Liu 2026-12-24)")
 	}
 	if g.DNSOverrideEnabled() {
 		t.Fatal("DNS override must default off")

@@ -132,7 +132,7 @@ func TestConcurrentCacheAccess(t *testing.T) {
 		return []net.IP{net.ParseIP("203.0.113.9")}, 0, nil
 	}
 	c := NewWithServerLookups(time.Now, map[string]LookupFunc{"223.5.5.5": lookup})
-	c.lookups = []LookupFunc{lookup}
+	c.lookups = []namedLookup{{"", lookup}}
 	var hosts []string
 	for i := 0; i < 32; i++ {
 		hosts = append(hosts, fmt.Sprintf("h%d.example.com", i))
@@ -246,5 +246,132 @@ func TestShortDNSTTLExpiresEntry(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expired entry must re-resolve, calls=%d", calls.Load())
+	}
+}
+
+// A DoH server that keeps timing out (Cloudflare direct on Liu's
+// network, 81 ERRORs in one bulk pre-resolve 2026-12-24) must be
+// circuit-broken: after BreakerThreshold consecutive failures
+// ResolveVia skips it without calling the lookup, until
+// BreakerOpen passes; a success resets the count.
+func TestResolveViaCircuitBreaker(t *testing.T) {
+	now := time.Date(2026, 12, 24, 11, 22, 0, 0, time.Local)
+	var calls atomic.Int32
+	fail := true
+	c := NewWithServerLookups(func() time.Time { return now }, map[string]LookupFunc{
+		"1.1.1.1": func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+			calls.Add(1)
+			if fail {
+				return nil, 0, errors.New("i/o timeout")
+			}
+			return []net.IP{net.ParseIP("203.0.113.9")}, 0, nil
+		},
+	})
+	// Distinct hosts: per-host negative cache must not be what
+	// stops the calls — the server breaker is.
+	for i := 0; i < BreakerThreshold; i++ {
+		host := fmt.Sprintf("h%d.example.com", i)
+		if _, _, err := c.ResolveVia("1.1.1.1", host); err == nil {
+			t.Fatalf("failure %d must error", i)
+		}
+	}
+	if calls.Load() != BreakerThreshold {
+		t.Fatalf("calls=%d want %d", calls.Load(), BreakerThreshold)
+	}
+	// Breaker open: bulk pre-resolve skips instantly, no lookup.
+	for i := 0; i < 20; i++ {
+		host := fmt.Sprintf("bulk%d.example.com", i)
+		if _, _, err := c.ResolveVia("1.1.1.1", host); err == nil {
+			t.Fatal("breaker-open resolve must error explicitly, not fake-succeed")
+		}
+	}
+	if calls.Load() != BreakerThreshold {
+		t.Fatalf("breaker must suppress lookups, calls=%d", calls.Load())
+	}
+	// Still open just before the window ends; retries after it.
+	now = now.Add(BreakerOpen - time.Minute)
+	if _, _, err := c.ResolveVia("1.1.1.1", "late.example.com"); err == nil || calls.Load() != BreakerThreshold {
+		t.Fatalf("breaker must stay open inside window, calls=%d", calls.Load())
+	}
+	now = now.Add(2 * time.Minute)
+	fail = false
+	ip, _, err := c.ResolveVia("1.1.1.1", "back.example.com")
+	if err != nil || ip != "203.0.113.9" {
+		t.Fatalf("after breaker window must retry and succeed: %s %v", ip, err)
+	}
+	// Success reset the count: one new failure must not reopen.
+	fail = true
+	if _, _, err := c.ResolveVia("1.1.1.1", "again.example.com"); err == nil {
+		t.Fatal("expected failure")
+	}
+	before := calls.Load()
+	if _, _, err := c.ResolveVia("1.1.1.1", "again2.example.com"); err == nil {
+		t.Fatal("expected failure")
+	}
+	if calls.Load() != before+1 {
+		t.Fatal("single failure after success must not reopen breaker")
+	}
+}
+
+// Default race keeps system + Ali + Cloudflare legs (Liu
+// 2026-12-24: CF default/leg stays); the breaker, not leg
+// removal, stops the timeout flood.
+func TestDefaultRaceKeepsCloudflareLeg(t *testing.T) {
+	legs := New().lookups
+	if len(legs) != 3 || legs[1].serverIP != "223.5.5.5" || legs[2].serverIP != "1.1.1.1" {
+		t.Fatalf("default race legs=%+v want system+Ali+CF", legs)
+	}
+}
+
+// Race path: Ali wins instantly while the CF leg keeps timing
+// out. The background drain must feed those failures to the
+// breaker, after which the CF leg is skipped entirely — a bulk
+// pre-resolve then dials 1.1.1.1 only a handful of times, and
+// resolution still succeeds via Ali.
+func TestRaceCloudflareLegCircuitBreaker(t *testing.T) {
+	now := time.Date(2026, 12, 24, 11, 22, 0, 0, time.Local)
+	var cfCalls atomic.Int32
+	c := &Cache{
+		entries: map[string]entry{},
+		now:     func() time.Time { return now },
+		lookups: []namedLookup{
+			{"223.5.5.5", func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+				return []net.IP{net.ParseIP("203.0.113.5")}, 0, nil
+			}},
+			{"1.1.1.1", func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+				cfCalls.Add(1)
+				return nil, 0, errors.New("i/o timeout")
+			}},
+		},
+	}
+	for i := 0; i < 30; i++ {
+		ip, _, err := c.Resolve(fmt.Sprintf("bulk%d.example.com", i))
+		if err != nil || ip != "203.0.113.5" {
+			t.Fatalf("race must keep succeeding via Ali: %s %v", ip, err)
+		}
+	}
+	// Drainer records CF failures asynchronously; wait for the
+	// breaker to open, then prove no further CF dials happen.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, open := c.breakerOpenUntil("1.1.1.1"); open {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("breaker never opened, cfCalls=%d", cfCalls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	before := cfCalls.Load()
+	if before > BreakerThreshold+3 {
+		t.Fatalf("CF dialed %d times in 30-domain bulk, want a handful", before)
+	}
+	for i := 0; i < 10; i++ {
+		if _, _, err := c.Resolve(fmt.Sprintf("after%d.example.com", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfCalls.Load() != before {
+		t.Fatalf("breaker open but CF still dialed: %d -> %d", before, cfCalls.Load())
 	}
 }
