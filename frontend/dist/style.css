@@ -2438,3 +2438,12 @@ body.advisorAnimPaused .agentCardCritical { animation-play-state: paused; }
 @media (max-width: 700px) {
   #page-nodes .nodesLayout { grid-template-columns: 112px minmax(0, 1fr); gap: 8px; }
 }
+
+/* 组头下流量行（已用/总量/剩余/到期）：玻璃变量深浅可读，
+   长文本换行不截断，不进 124px 订阅列。 */
+#page-nodes .groupTrafficLine {
+  margin: 0 2px 8px; padding: 6px 10px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border);
+  color: var(--text); font-size: 12px; line-height: 1.55;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}

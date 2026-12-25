@@ -2110,19 +2110,33 @@ function renderNodes() {
   }
   // 用量/到期/更新时间放各自分组里面（Liu）：只在该分组块顶部显示，
   // 不再在胶囊下方把所有分组的信息堆在一起。无数据不编造。
-  const groupUsageText = (name) => {
+  // 组头两行：meta 行（订阅/禁用/更新时间）+ 独立流量行
+  // （已用/总量/剩余 · 到期，数据来自后端 ListGroups 的
+  // trafficText/expireText，源头 subscription-userinfo）。
+  // 选中组在右侧节点区顶部直接可见，不用进订阅编辑/选项
+  // （Liu Beta1/2 反馈流量不显示）；无数据不占行、不编造，
+  // 合并机场/自建无此行（不做假汇总）。订阅内原显示不动。
+  const groupMetaText = (name) => {
     const grp = groups.find((g) => g.name === name);
     if (!grp) return "";
     const parts = [];
     if (grp.kind === "subscription") parts.push(t("subKind"));
     if (grp.enabled === false) parts.push(t("badgeDisabled"));
-    if (grp.trafficText) parts.push(grp.trafficText);
-    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
-      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
     const upd = fmtUpdatedAt(grp.updatedAt);
     if (upd) parts.push(t("updatedAt", { time: upd }));
     return parts.join(" · ");
   };
+  const groupTrafficText = (name) => {
+    const grp = groups.find((g) => g.name === name);
+    if (!grp || grp.kind !== "subscription") return "";
+    const parts = [];
+    if (grp.trafficText) parts.push(grp.trafficText);
+    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
+      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
+    return parts.join(" · ");
+  };
+  const groupUsageText = (name) =>
+    [groupMetaText(name), groupTrafficText(name)].filter(Boolean).join(" · ");
   const capsuleBar = railList; // 竖列容器（变量名沿用，下方项逻辑不变）
   for (const name of nonEmpty) {
     const cap = document.createElement("button");
@@ -2268,10 +2282,21 @@ function renderNodes() {
     } else if (usage || showGroups.length > 1 || name !== selectedNodeGroup) {
       const head = document.createElement("div");
       head.className = "groupInfoLine";
-      head.textContent = usage
-        ? (showGroups.length > 1 || name !== selectedNodeGroup ? name + "：" + usage : usage)
+      const meta = groupMetaText(name);
+      head.textContent = meta
+        ? (showGroups.length > 1 || name !== selectedNodeGroup ? name + "：" + meta : name + " · " + meta)
         : name;
       block.appendChild(head);
+      // 流量行紧贴组头下方、节点列表上方：选中订阅组直接可见。
+      // 更新订阅后 updateSubscriptionsUI 走 refresh()->ListGroups
+      // ->renderNodes()，本行随新 trafficText/expireText 刷新。
+      const traffic = groupTrafficText(name);
+      if (traffic) {
+        const line = document.createElement("div");
+        line.className = "groupTrafficLine";
+        line.textContent = traffic;
+        block.appendChild(line);
+      }
     }
     const ul = document.createElement("ul");
     ul.className = "nodeList virtSpacer";

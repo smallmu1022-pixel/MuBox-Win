@@ -106,3 +106,37 @@ func TestReorderGroupsPersistsOrder(t *testing.T) {
 		t.Fatalf("partial reorder = %v", out)
 	}
 }
+
+// 更新订阅本次响应无 subscription-userinfo（路由/UA/格式差异）时
+// 不得把已存流量/到期清零——Liu Beta1/2 节点页组头只剩
+// 「良心云·订阅」、流量行消失。报告了新 Total/Expire 才覆盖。
+func TestReplaceGroupNodesKeepsUserInfoWhenMissing(t *testing.T) {
+	a := testAppWithGroups(t)
+	g := &a.groups[1]
+	g.Upload, g.Download, g.Total, g.Expire = 1<<30, 2<<30, 100<<30, 1798761600
+
+	// 本次无 userinfo：全部保留，组头流量行数据不丢。
+	a.replaceGroupNodesLocked(g, fetchedNodes())
+	if g.Upload != 1<<30 || g.Download != 2<<30 || g.Total != 100<<30 || g.Expire != 1798761600 {
+		t.Fatalf("missing userinfo wiped stored info: %+v", *g)
+	}
+	if g.TrafficText() == "" || g.ExpireText() == "" {
+		t.Fatalf("traffic/expire text empty after missing-userinfo update: %q %q", g.TrafficText(), g.ExpireText())
+	}
+
+	// 只报告新到期：到期更新，流量保留。
+	f := fetchedNodes()
+	f.info.Expire = 1893456000
+	a.replaceGroupNodesLocked(g, f)
+	if g.Expire != 1893456000 || g.Total != 100<<30 || g.Download != 2<<30 {
+		t.Fatalf("expire-only update: %+v", *g)
+	}
+
+	// 报告新 Total（周期重置已用归零）：用量以新报告为准。
+	f = fetchedNodes()
+	f.info.Total = 200 << 30
+	a.replaceGroupNodesLocked(g, f)
+	if g.Total != 200<<30 || g.Upload != 0 || g.Download != 0 || g.Expire != 1893456000 {
+		t.Fatalf("new total update: %+v", *g)
+	}
+}

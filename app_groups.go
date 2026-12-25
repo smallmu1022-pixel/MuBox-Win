@@ -816,8 +816,26 @@ func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) strin
 		}
 	}
 	g.UpdatedAt = time.Now().Unix()
-	g.Upload, g.Download = fetched.info.Upload, fetched.info.Download
-	g.Total, g.Expire = fetched.info.Total, fetched.info.Expire
+	// subscription-userinfo is route/UA/format dependent: the same
+	// panel may omit the header (and embed no info nodes) on the
+	// fetch that succeeds for nodes. Zero there means "not
+	// reported", not "quota reset to zero" — overwriting wiped the
+	// stored traffic/expiry and the node page head lost its
+	// 已用/总量/剩余/到期 line (Liu Beta1/2: only 良心云·订阅 left,
+	// traffic visible nowhere on the node page). Merge instead:
+	// a reported Total makes upload/download/total authoritative
+	// (including a genuine used=0 after a cycle reset), a reported
+	// Expire updates expiry; missing parts keep the previous
+	// panel-reported values until a fetch reports fresh ones.
+	if fetched.info.Total > 0 {
+		g.Upload, g.Download, g.Total = fetched.info.Upload, fetched.info.Download, fetched.info.Total
+	} else if g.Total > 0 {
+		a.appendLogLine(fmt.Sprintf(
+			"subscription userinfo missing group=%s kept previous traffic total=%d", g.Name, g.Total))
+	}
+	if fetched.info.Expire > 0 {
+		g.Expire = fetched.info.Expire
+	}
 	// Restore selection by fingerprint first (rename-proof),
 	// then by name (same group first, then anywhere).
 	a.selected = -1
