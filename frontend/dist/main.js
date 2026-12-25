@@ -1152,6 +1152,15 @@ function agentVisibleAdvices() {
   if (!agentReport || !Array.isArray(agentReport.advices)) return [];
   return agentReport.advices.filter((a) => !agentIgnored.has(a.id));
 }
+/* 需注意计数唯一口径：warning+critical 未忽略卡。主界面数字
+   角标、气泡、顾问页汇总行共用，永不各算各的（刘 2026-12-25
+   要求小猫显示需注意数量；delay_unknown 升 warning 后计入）。 */
+function advisorWarnStats() {
+  const visible = agentVisibleAdvices();
+  const warn = visible.filter((a) => a.severity === "warning" || a.severity === "critical");
+  return { count: warn.length, hasCritical: warn.some((a) => a.severity === "critical"),
+    infoCount: visible.length - warn.length };
+}
 /* Beta4 A克制灵动：状态全由真实诊断/测量驱动，不随机。
    thinking 深度计数（诊断刷新/测整链/巡检事件），其余按
    需注意数 alert / 全正常 happy / 尚无报告 idle。动画在 CSS，
@@ -1161,7 +1170,7 @@ let advisorLastWarnCount = 0;
 function syncAdvisorCatState() {
   const btn = $("advisorCatBtn"), mood = $("advisorCatMood");
   if (!btn) return;
-  const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
+  const count = advisorWarnStats().count;
   const state = advisorThinkingDepth > 0 ? "thinking"
     : !agentReport ? "idle" : count > 0 ? "alert" : "happy";
   if (btn.dataset.state !== state) btn.dataset.state = state;
@@ -1188,11 +1197,16 @@ function advisorNod(btn) {
   });
 }
 function renderAdvisorBadge() {
-  const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
+  const { count, hasCritical } = advisorWarnStats();
   const badge = $("advisorBadge"), bubble = $("advisorBubble");
   if (!badge || !bubble) return;
   badge.hidden = count === 0;
-  badge.textContent = String(count);
+  badge.textContent = count > 9 ? "9+" : String(count);
+  badge.classList.toggle("advisorBadgeCritical", hasCritical);
+  badge.classList.toggle("advisorBadgeWarning", count > 0 && !hasCritical);
+  badge.title = count ? t("agentSummary", { w: count, i: advisorWarnStats().infoCount }) : "";
+  const btn = $("advisorCatBtn");
+  if (btn) btn.dataset.severity = count === 0 ? "" : hasCritical ? "critical" : "warning";
   bubble.hidden = count === 0;
   bubble.textContent = count ? t("agentBubble", { n: count }) : "";
   syncAdvisorCatState();
@@ -1239,9 +1253,7 @@ function renderAgentPanel() {
     " · " + (r.mode === "smart" ? t("modeSmart") : t("modeGlobal"));
   $("agentExit").textContent = r.exitName || t("agentUnknown");
   $("agentFront").textContent = r.currentFront || t("agentNoFront");
-  const visible = agentVisibleAdvices();
-  const warnCount = visible.filter((a) => a.severity === "warning" || a.severity === "critical").length;
-  const infoCount = visible.length - warnCount;
+  const { count: warnCount, infoCount } = advisorWarnStats();
   const summaryEl = $("agentSummary");
   summaryEl.textContent = t("agentSummary", { w: warnCount, i: infoCount });
   summaryEl.className = "agentStatusVal " + (warnCount ? "agentSummaryWarn" : "agentSummaryGood");
