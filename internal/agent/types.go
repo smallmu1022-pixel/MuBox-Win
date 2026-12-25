@@ -27,6 +27,17 @@ const (
 	ActionGotoPage        = "goto_page"
 )
 
+// Delay failure categories (mirror internal/delay ErrKind values;
+// agent stays import-free of the delay package). "" = success,
+// untested, unclassified, or a pre-Beta4 record with no category —
+// rules treat "" as evidence-unknown, never as a guessed layer.
+const (
+	DelayErrDNS       = "dns"
+	DelayErrTimeout   = "timeout"
+	DelayErrRefused   = "refused"
+	DelayErrCancelled = "cancelled"
+)
+
 // NodeInfo is the masked per-node snapshot entry. It deliberately
 // carries no server, credentials, UUID or raw link — only display
 // and diagnosis fields. DelayMs follows the app convention:
@@ -48,6 +59,9 @@ type NodeInfo struct {
 	// measured before timestamps existed. Trend rules may only
 	// call a delay stale when DelayAt > 0.
 	DelayAt int64 `json:"delayAt,omitempty"`
+	// DelayErrKind classifies a -1 delay (dns|timeout|refused|
+	// cancelled); "" on success and on pre-Beta4 records.
+	DelayErrKind string `json:"delayErrKind,omitempty"`
 }
 
 // FrontInfo is one checked chain front for the selected exit.
@@ -62,6 +76,12 @@ type FrontInfo struct {
 	Disabled   bool   `json:"disabled,omitempty"`
 	DelayMs    int    `json:"delayMs,omitempty"`
 	DelayKnown bool   `json:"delayKnown,omitempty"`
+	// DelayAt/DelayErrKind: when the delay was measured and, for
+	// -1, why it failed. Chain layering only trusts fresh
+	// (<=24h) records and reads dns failures as DNS-layer
+	// evidence instead of blaming the front.
+	DelayAt      int64  `json:"delayAt,omitempty"`
+	DelayErrKind string `json:"delayErrKind,omitempty"`
 }
 
 // MissingFrontRef is one checked front reference on ANY exit
