@@ -33,6 +33,8 @@ const (
 	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
+	DefaultTunStack         = "system" // sing-box TUN default stack
+	DefaultTunMTU           = 1400     // current TUN MTU
 	DNSStrategyAuto         = "auto"
 	DNSStrategyIPv4Only     = "ipv4_only"
 	DNSStrategyIPv6Only     = "ipv6_only"
@@ -125,6 +127,13 @@ type Settings struct {
 	// candidates gain the same merged view. Display only — nodes,
 	// groups and subscription updates stay per-group.
 	MergedSubscriptions bool `json:"mergedSubscriptions"`
+	// Throughput A/B knobs (Beta5, Liu speed-test round). Defaults
+	// equal the previous hard-coded behaviour exactly: system
+	// stack, MTU 1400, no injected front multiplex. Changing any
+	// of them needs a reconnect to take effect.
+	TunStack       string `json:"tunStack"`       // system|gvisor|mixed
+	TunMTU         int    `json:"tunMtu"`         // 1280|1400|1500
+	FrontMultiplex bool   `json:"frontMultiplex"` // inject smux on VLESS/Trojan chain fronts
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -175,6 +184,7 @@ func Default() Settings {
 		DNSStrategy:  DefaultDNSStrategy,
 		DelayTestURL: DefaultDelayTestURL,
 		TakeoverMode: "tun", DNSTimeoutSec: 10,
+		TunStack: DefaultTunStack, TunMTU: DefaultTunMTU,
 	}
 }
 
@@ -271,6 +281,20 @@ func (s *Settings) Normalize() {
 	case "tun", "proxy", "system":
 	default:
 		s.TakeoverMode = "tun"
+	}
+	// Throughput A/B knobs: old files lack the fields (zero
+	// values) and any illegal value falls back to the previous
+	// hard-coded behaviour, never to an untested档位.
+	s.TunStack = strings.ToLower(strings.TrimSpace(s.TunStack))
+	switch s.TunStack {
+	case "system", "gvisor", "mixed":
+	default:
+		s.TunStack = DefaultTunStack
+	}
+	switch s.TunMTU {
+	case 1280, 1400, 1500:
+	default:
+		s.TunMTU = DefaultTunMTU
 	}
 	switch s.DNSTimeoutSec {
 	case 3, 5, 10, 20:
@@ -392,6 +416,27 @@ func (s *Settings) Normalize() {
 		if _, ok := s.ChainFrontsByExit[s.ChainExit]; !ok {
 			s.ChainFrontsByExit[s.ChainExit] = append([]string(nil), s.ChainFronts...)
 		}
+	}
+}
+
+// EffectiveTunStack returns the whitelisted TUN stack even when
+// Normalize has not run (connect log / configgen input).
+func (s Settings) EffectiveTunStack() string {
+	switch strings.ToLower(strings.TrimSpace(s.TunStack)) {
+	case "gvisor", "mixed":
+		return strings.ToLower(strings.TrimSpace(s.TunStack))
+	default:
+		return DefaultTunStack
+	}
+}
+
+// EffectiveTunMTU returns the whitelisted TUN MTU.
+func (s Settings) EffectiveTunMTU() int {
+	switch s.TunMTU {
+	case 1280, 1500:
+		return s.TunMTU
+	default:
+		return DefaultTunMTU
 	}
 }
 

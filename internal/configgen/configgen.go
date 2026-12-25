@@ -175,6 +175,57 @@ type Options struct {
 	BlockProcesses     []string
 	CustomRules        []CustomRule
 	DNSTimeoutSec      int
+	// Throughput A/B knobs (Beta5). TunStack system|gvisor|mixed
+	// (empty/illegal = system, the previous sing-box default);
+	// TunMTU 1280|1400|1500 (0/illegal = 1400, previous value).
+	// FrontMultiplex injects sing-mux smux (max_connections 4)
+	// into VLESS/Trojan chain-front outbounds only; a front with
+	// its own multiplex config is never overridden, and the exit
+	// / single-node outbound is never injected.
+	TunStack       string
+	TunMTU         int
+	FrontMultiplex bool
+}
+
+// normalizeTunStack whitelists the TUN stack档位.
+func normalizeTunStack(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "gvisor", "mixed":
+		return strings.ToLower(strings.TrimSpace(v))
+	default:
+		return "system"
+	}
+}
+
+// normalizeTunMTU whitelists the TUN MTU档位.
+func normalizeTunMTU(v int) int {
+	switch v {
+	case 1280, 1500:
+		return v
+	default:
+		return 1400
+	}
+}
+
+// injectFrontMultiplex adds the A/B smux block to one chain-front
+// outbound. Only VLESS/Trojan carry sing-mux in sing-box (AnyTLS
+// multiplexes internally; HY2/SOCKS/HTTP have no such field), and
+// a node-supplied multiplex block always wins.
+func injectFrontMultiplex(f *node.Node, out map[string]any) {
+	if f.Protocol != "vless" && f.Protocol != "trojan" {
+		return
+	}
+	if f.Multiplex != nil {
+		return // node's own config (even disabled) wins
+	}
+	if _, has := out["multiplex"]; has {
+		return
+	}
+	out["multiplex"] = map[string]any{
+		"enabled":         true,
+		"protocol":        "smux",
+		"max_connections": 4,
+	}
 }
 
 // CustomRule mirrors settings.CustomRule (kept local to avoid import cycle).
@@ -267,7 +318,11 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		for i, f := range opts.Fronts {
 			tag := fmt.Sprintf("front-%d", i)
 			frontTags = append(frontTags, tag)
-			outbounds = append(outbounds, outboundFor(f, tag, opts))
+			frontOut := outboundFor(f, tag, opts)
+			if opts.FrontMultiplex {
+				injectFrontMultiplex(f, frontOut)
+			}
+			outbounds = append(outbounds, frontOut)
 		}
 		if len(frontTags) == 1 {
 			detourTag = frontTags[0]
@@ -346,7 +401,8 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			// leak protection does not depend on strict_route.
 			"interface_name":           "MuBox",
 			"address":                  []string{"172.19.0.1/30", "fd00::1/126"},
-			"mtu":                      1400,
+			"stack":                    normalizeTunStack(opts.TunStack),
+			"mtu":                      normalizeTunMTU(opts.TunMTU),
 			"auto_route":               true,
 			"strict_route":             false,
 			"endpoint_independent_nat": true,

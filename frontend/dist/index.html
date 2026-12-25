@@ -335,6 +335,18 @@
           <span class="rowText"><span data-i18n="icmpEcho">ICMP Echo 分流</span><span class="rowSub" data-i18n="icmpEchoSub">处理 Ping（ICMP Echo）流量，改动需重连生效</span></span>
           <span class="switch"><input type="checkbox" id="icmpEcho" /><span class="track"></span></span>
         </label>
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="tunStack">TUN 协议栈</span><span class="rowSub" data-i18n="tunStackSub">吞吐对比档位，修改后断开重连生效</span></span>
+          <select id="tunStack"><option value="system">system</option><option value="gvisor">gvisor</option><option value="mixed">mixed</option></select>
+        </div>
+        <div class="editRow">
+          <span class="rowText"><span data-i18n="tunMtu">TUN MTU</span><span class="rowSub" data-i18n="tunMtuSub">吞吐对比档位，修改后断开重连生效</span></span>
+          <select id="tunMtu"><option value="1280">1280</option><option value="1400">1400</option><option value="1500">1500</option></select>
+        </div>
+        <label class="switchRow">
+          <span class="rowText"><span data-i18n="frontMultiplex">前置复用（multiplex）</span><span class="rowSub" data-i18n="frontMultiplexSub">链式前置 VLESS/Trojan 启用 smux 复用，修改后断开重连生效</span></span>
+          <span class="switch"><input type="checkbox" id="frontMultiplex" /><span class="track"></span></span>
+        </label>
       </div>
 
       <div class="card formCard">

@@ -783,6 +783,9 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 		BlockProcesses:     a.settings.BlockProcesses,
 		CustomRules:        customRulesForConfig(a.settings.CustomRules),
 		DNSTimeoutSec:      a.settings.DNSTimeoutSec,
+		TunStack:           a.settings.EffectiveTunStack(),
+		TunMTU:             a.settings.EffectiveTunMTU(),
+		FrontMultiplex:     a.settings.FrontMultiplex,
 	})
 	return cfg, frontNames, pinnedHosts, err
 }
@@ -877,7 +880,13 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	if a.activeMode == settings.ModeSmart {
 		modeName = "智能分流"
 	}
-	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds()))
+	frontMux := "off"
+	if a.settings.FrontMultiplex {
+		frontMux = "on"
+	}
+	// Throughput A/B档位 in the connect line so Liu's speed-test
+	// runs can be matched to the exact stack/MTU/mux档位.
+	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d tun_stack=%s tun_mtu=%d front_mux=%s", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds(), a.settings.EffectiveTunStack(), a.settings.EffectiveTunMTU(), frontMux))
 	if a.settings.TakeoverMode == "proxy" {
 		// Pure proxy only listens on the mixed port: browsers
 		// show no traffic in core.log until pointed at it.

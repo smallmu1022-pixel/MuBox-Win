@@ -142,6 +142,9 @@ const I18N = {
     defaultRule: "默认规则", defaultRuleSub: "未命中任何规则时的处理（智能分流）",
     ruleDirect: "直连", ruleProxy: "代理", ruleBlock: "拦截",
     delayTestUrl: "延迟测试地址", delayTestUrlSub: "测速时请求的地址，返回 204 视为可达",
+    tunStack: "TUN 协议栈", tunStackSub: "吞吐对比档位，修改后断开重连生效",
+    tunMtu: "TUN MTU", tunMtuSub: "吞吐对比档位，修改后断开重连生效",
+    frontMultiplex: "前置复用（multiplex）", frontMultiplexSub: "链式前置 VLESS/Trojan 启用 smux 复用，修改后断开重连生效",
     blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
     bypassLan: "绕过局域网", bypassLanSub: "局域网 / 私有地址直连",
     icmpEcho: "ICMP Echo 分流", icmpEchoSub: "处理 Ping（ICMP Echo）流量，改动需重连生效",
@@ -322,6 +325,9 @@ const I18N = {
     defaultRule: "Default Rule", defaultRuleSub: "For traffic matching no rule (smart routing)",
     ruleDirect: "Direct", ruleProxy: "Proxy", ruleBlock: "Block",
     delayTestUrl: "Delay Test URL", delayTestUrlSub: "URL requested by delay tests; 204 means reachable",
+    tunStack: "TUN Stack", tunStackSub: "Throughput A/B option; disconnect and reconnect to apply",
+    tunMtu: "TUN MTU", tunMtuSub: "Throughput A/B option; disconnect and reconnect to apply",
+    frontMultiplex: "Front Multiplex", frontMultiplexSub: "Enable smux on VLESS/Trojan chain fronts; disconnect and reconnect to apply",
     blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
     bypassLan: "Bypass LAN", bypassLanSub: "LAN / private addresses go direct",
     icmpEcho: "ICMP Echo Routing", icmpEchoSub: "Handle Ping (ICMP Echo) traffic; reconnect to apply",
@@ -656,6 +662,9 @@ function normalizeSettings(s) {
   delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
+  s.tunStack = ["system","gvisor","mixed"].includes(s.tunStack) ? s.tunStack : "system";
+  s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
+  s.frontMultiplex = bool(s.frontMultiplex, false);
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
   s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
@@ -2456,6 +2465,9 @@ $("autoStartNoConnect").onchange = () => run(async () => {
 });
 bindSwitch("startMinimized", "startMinimized");
 $("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
+$("tunStack").onchange = () => run(async () => { if (!settings) return; settings.tunStack = $("tunStack").value; await saveSettings(); });
+$("tunMtu").onchange = () => run(async () => { if (!settings) return; settings.tunMtu = parseInt($("tunMtu").value, 10); await saveSettings(); });
+bindSwitch("frontMultiplex", "frontMultiplex");
 $("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
 $("saveCustomRules").onclick = () => run(async () => {
   if (!settings) return;
@@ -2563,6 +2575,9 @@ function syncSettingsUI() {
   $("backupDns").value = settings.backupDns;
   $("dnsStrategy").value = settings.dnsStrategy;
   $("takeoverMode").value = settings.takeoverMode;
+  $("tunStack").value = settings.tunStack;
+  $("tunMtu").value = String(settings.tunMtu);
+  $("frontMultiplex").checked = !!settings.frontMultiplex;
   $("autoStart").checked = settings.autoStart;
   $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;

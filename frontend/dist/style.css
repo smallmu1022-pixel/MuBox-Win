@@ -11,6 +11,7 @@ html[data-theme="dark"] { color-scheme: dark; }
   --bg-2: #dde7f1;
   --surface: rgba(255, 255, 255, 0.72);
   --surface-strong: rgba(255, 255, 255, 0.88);
+  --dialog-surface: rgba(248, 250, 253, 0.97);
   --surface-muted: rgba(226, 235, 245, 0.75);
   --border: rgba(70, 100, 140, 0.22);
   --text: #16283d;
@@ -26,7 +27,7 @@ html[data-theme="dark"] { color-scheme: dark; }
   --danger: #b23a24;
   --danger-solid: #b23a24;
   --on-danger: #ffffff;
-  --overlay-bg: rgba(18, 32, 50, 0.38);
+  --overlay-bg: rgba(18, 32, 50, 0.48);
   --shadow: 0 12px 32px rgba(40, 70, 110, 0.16), 0 2px 8px rgba(40, 70, 110, 0.10);
   --accent-grad: linear-gradient(135deg, #1c66b4, #5b4bc4);
   --input-bg: rgba(255, 255, 255, 0.85);
@@ -38,7 +39,7 @@ html[data-theme="dark"] { color-scheme: dark; }
     --bg-1: #0a1120;
     --bg-2: #101a2e;
     --surface: rgba(38, 49, 63, 0.78);
-    --surface-strong: rgba(44, 57, 72, 0.92);
+    --surface-strong: rgba(44, 57, 72, 0.92); --dialog-surface: rgba(38, 49, 63, 0.97);
     --surface-muted: rgba(30, 40, 52, 0.80);
     --border: rgba(160, 185, 215, 0.22);
     --text: #e8f0f8;
@@ -54,7 +55,7 @@ html[data-theme="dark"] { color-scheme: dark; }
     --danger: #f0937d;
     --danger-solid: #c6452c;
     --on-danger: #ffffff;
-    --overlay-bg: rgba(0, 0, 0, 0.55);
+    --overlay-bg: rgba(0, 0, 0, 0.65);
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
     --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
     --input-bg: rgba(24, 33, 44, 0.85);
@@ -538,12 +539,16 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 .overlay {
   position: fixed; inset: 0; z-index: 60;
   background: var(--overlay-bg);
+  /* Beta5 弹窗透字修复：遮罩压暗 + 背景模糊（不支持时纯压暗兜底），
+     弹窗底色改近不透明 --dialog-surface，背景文字不可透入叠字。 */
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .overlay[hidden] { display: none; }
 .socksDialog {
   width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; margin-bottom: 0;
-  background: var(--surface-strong); color: var(--text);
+  background: var(--dialog-surface); color: var(--text);
   border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow);
 }
 .socksDialog h2 { color: var(--text); }
@@ -988,7 +993,7 @@ html.maximised .overlay { border-radius: 0; }
 /* 动态主题：JS 按系统深浅设置 data-theme（跟随系统时实时切换，250ms 过渡，不重启不重连） */
 html[data-theme="dark"] {
   --bg-1: #0a1120; --bg-2: #101a2e;
-  --surface: rgba(38, 49, 63, 0.78); --surface-strong: rgba(44, 57, 72, 0.92);
+  --surface: rgba(38, 49, 63, 0.78); --surface-strong: rgba(44, 57, 72, 0.92); --dialog-surface: rgba(38, 49, 63, 0.97);
   --surface-muted: rgba(30, 40, 52, 0.80); --border: rgba(160, 185, 215, 0.22);
   --text: #e8f0f8; --muted: #9db2c7; --accent: #5aa7e8;
   --accent-soft: rgba(90, 167, 232, 0.22); --accent-text: #8ec4f2;
@@ -997,7 +1002,7 @@ html[data-theme="dark"] {
   --danger: #f0937d;
   --danger-solid: #c6452c;
   --on-danger: #ffffff;
-  --overlay-bg: rgba(0, 0, 0, 0.55);
+  --overlay-bg: rgba(0, 0, 0, 0.65);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
   --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
   --input-bg: rgba(24, 33, 44, 0.85);
@@ -1899,8 +1904,8 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .flagIcon.flagSvg svg { display: block; width: 100%; height: 100%; border-radius: inherit; }
 
 /* 更新提示弹窗（安卓流程：有新版才弹） */
-.updatePopupOverlay{position:fixed;inset:0;z-index:90;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;padding:20px}
-.updatePopupCard{width:min(520px,92vw);max-height:82vh;overflow:auto;border-radius:20px;padding:20px;background:var(--surface-strong);color:var(--text);border:1px solid var(--border);box-shadow:var(--shadow);font-family:inherit}
+.updatePopupOverlay{position:fixed;inset:0;z-index:90;background:var(--overlay-bg);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px}
+.updatePopupCard{width:min(520px,92vw);max-height:82vh;overflow:auto;border-radius:20px;padding:20px;background:var(--dialog-surface);color:var(--text);border:1px solid var(--border);box-shadow:var(--shadow);font-family:inherit}
 .updatePopupTitle{font-size:18px;font-weight:700;color:var(--text)}
 .updatePopupSub{margin-top:6px;color:var(--muted);font-size:13px}
 .updatePopupNotes{margin-top:12px;white-space:pre-wrap;font-size:13px;line-height:1.55;color:var(--text);overflow-wrap:anywhere}
@@ -2171,7 +2176,7 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .themedDialogOverlay { z-index: 320; }
 .resultDialog {
   width: min(460px, 94vw); padding: 20px 22px 16px;
-  background: var(--surface-strong); color: var(--text);
+  background: var(--dialog-surface); color: var(--text);
   border: 1px solid var(--border); border-radius: 20px;
   box-shadow: var(--shadow);
   font-family: inherit;
