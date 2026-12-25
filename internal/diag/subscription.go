@@ -1,9 +1,14 @@
 package diag
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -82,14 +87,30 @@ func (e *SubscriptionHTTPError) Error() string {
 var subscriptionRetryDelay = SubscriptionRetryDelay
 
 // FetchSubscriptionRotated pulls a subscription rotating the
-// Android UA families (at most MaxSubscriptionUAAttempts):
-// rotate on HTTP errors (403 = UA blocked), network errors and
-// responses accept() rejects (no usable nodes / wrong format
-// for that family); stop at once on 429. Returns the first
-// accepted body with its headers and the UA that succeeded.
-// On total failure the last error is returned verbatim (a 403
-// stays "订阅下载失败: HTTP 403").
+// Android UA families (at most MaxSubscriptionUAAttempts) over a
+// direct connection: rotate on HTTP errors (403 = UA blocked),
+// network errors and responses accept() rejects (no usable nodes
+// / wrong format for that family); stop at once on 429. Returns
+// the first accepted body with its headers and the UA that
+// succeeded. timeout is the total budget across UA attempts.
+// FetchSubscriptionRouted is the route-fallback entry used by
+// subscription updates; this stays for direct-only callers/tests.
 func FetchSubscriptionRotated(rawURL string, timeout time.Duration,
+	accept func(body []byte) bool) ([]byte, http.Header, string, error) {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	client := &http.Client{Transport: baseSubTransport()}
+	defer client.CloseIdleConnections()
+	return fetchRotated(ctx, client, rawURL, accept)
+}
+
+// fetchRotated runs the UA rotation inside one route's budget
+// (ctx deadline). The first attempt may use the whole remaining
+// budget (slow panel); fast failures leave room for later UAs.
+func fetchRotated(ctx context.Context, client *http.Client, rawURL string,
 	accept func(body []byte) bool) ([]byte, http.Header, string, error) {
 	userAgents := SubscriptionUserAgents(time.Now())
 	if len(userAgents) > MaxSubscriptionUAAttempts {
@@ -98,9 +119,20 @@ func FetchSubscriptionRotated(rawURL string, timeout time.Duration,
 	var lastErr error
 	for i, ua := range userAgents {
 		if d := subscriptionRetryDelay(i); d > 0 {
-			time.Sleep(d)
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+				return nil, nil, "", lastErrOrTimeout(lastErr, ctx)
+			}
 		}
-		body, header, err := FetchSubscriptionBody(rawURL, timeout, ua)
+		if ctx.Err() != nil {
+			return nil, nil, "", lastErrOrTimeout(lastErr, ctx)
+		}
+		budget := time.Duration(0)
+		if dl, ok := ctx.Deadline(); ok {
+			budget = time.Until(dl)
+		}
+		body, header, err := fetchBodyWithClient(ctx, client, rawURL, ua, budget)
 		if err != nil {
 			lastErr = err
 			var httpErr *SubscriptionHTTPError
@@ -110,13 +142,111 @@ func FetchSubscriptionRotated(rawURL string, timeout time.Duration,
 			continue
 		}
 		if accept != nil && !accept(body) {
-			lastErr = fmt.Errorf("订阅响应无可用节点")
+			lastErr = errSubNoNodes
 			continue
 		}
 		return body, header, ua, nil
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("订阅响应无可用节点")
+		lastErr = errSubNoNodes
 	}
 	return nil, nil, "", lastErr
+}
+
+func lastErrOrTimeout(lastErr error, ctx context.Context) error {
+	if lastErr != nil {
+		return lastErr
+	}
+	return &subscriptionFetchError{category: "timeout", msg: "订阅下载超时"}
+}
+
+// fetchBodyWithClient downloads one subscription body with the
+// given client under ctx. Every error is classified and rebuilt
+// without the subscription URL (its query carries the token).
+func fetchBodyWithClient(ctx context.Context, client *http.Client,
+	rawURL, userAgent string, budget time.Duration) ([]byte, http.Header, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, nil, &subscriptionFetchError{category: "invalid-url",
+			msg: "订阅地址必须以 http:// 或 https:// 开头"}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, nil, &subscriptionFetchError{category: "invalid-url",
+			msg: "订阅地址无法解析"}
+	}
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
+	// Same Accept as Android buildSubscriptionRequest; some
+	// panels content-negotiate (or WAF) on it.
+	req.Header.Set("Accept", "application/yaml,text/yaml,text/plain,application/json,*/*")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, classifyFetchErr(ctx, err, rawURL, budget)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.Header.Clone(), &SubscriptionHTTPError{Code: resp.StatusCode}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return nil, nil, classifyFetchErr(ctx, err, rawURL, budget)
+	}
+	return body, resp.Header.Clone(), nil
+}
+
+// formatApproxSeconds renders a duration for user-facing timeout
+// text with one decimal (Beta3: route budgets like 9.579642728s
+// read as noise in logs/dialogs — "约9.6秒" is the honest form).
+func formatApproxSeconds(d time.Duration) string {
+	return fmt.Sprintf("约%.1f秒", d.Seconds())
+}
+
+func classifyFetchErr(ctx context.Context, err error, rawURL string, budget time.Duration) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) {
+		return &subscriptionFetchError{category: "timeout",
+			msg: fmt.Sprintf("订阅下载超时（路线预算%s），可在设置里调大订阅更新超时", formatApproxSeconds(budget))}
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return &subscriptionFetchError{category: "dns",
+			msg: "订阅域名解析失败（DNS）"}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &subscriptionFetchError{category: "timeout",
+			msg: fmt.Sprintf("订阅下载超时（路线预算%s），可在设置里调大订阅更新超时", formatApproxSeconds(budget))}
+	}
+	// Unwrap *url.Error so the full URL (with token) never leaks.
+	inner := err
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		inner = urlErr.Err
+	}
+	msg := inner.Error()
+	msg = strings.ReplaceAll(msg, rawURL, "订阅地址")
+	if i := strings.Index(msg, "?"); i >= 0 {
+		msg = msg[:i]
+	}
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return &subscriptionFetchError{category: "network",
+		msg: "订阅下载失败: " + msg}
+}
+
+// FetchSubscriptionBodyWithClient downloads one subscription
+// body with a caller-supplied client (the winning route's, for
+// traffic-info peeks) under ctx. Errors are classified and
+// URL-free, same as FetchSubscriptionBody.
+func FetchSubscriptionBodyWithClient(ctx context.Context, client *http.Client,
+	rawURL, userAgent string) ([]byte, http.Header, error) {
+	budget := time.Duration(0)
+	if dl, ok := ctx.Deadline(); ok {
+		budget = time.Until(dl)
+	}
+	return fetchBodyWithClient(ctx, client, rawURL, userAgent, budget)
 }

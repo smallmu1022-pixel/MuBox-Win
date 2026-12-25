@@ -13,6 +13,40 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # Version single source: wails.json info.productVersion is the
+      # current formal base (pure x.y.z). Preview builds do not
+      # consume a formal number (Liu 2026-12-25): if the repo-root
+      # version-preview.txt marker exists ("Beta1", "Beta2", ...),
+      # the display version is base+marker (1.0.2 -> 1.0.2Beta1 ->
+      # verified formal 1.0.3). Read both once here and derive:
+      #   MUBOX_BASE_VERSION  x.y.z base formal
+      #   MUBOX_VERSION       display version (base + optional BetaN),
+      #                       injected into appinfo.Version and used
+      #                       as the NSIS display version
+      #   MUBOX_VERSION4      numeric x.y.z.0 for the Windows
+      #                       manifest and NSIS VIProductVersion
+      #                       (Windows numeric versions reject Beta)
+      # Formal release = delete version-preview.txt and bump
+      # wails.json productVersion to the next formal; nothing else.
+      - name: Read product version from wails.json plus optional preview marker (single source)
+        shell: pwsh
+        run: |
+          $base = (Get-Content wails.json -Raw | ConvertFrom-Json).info.productVersion
+          if (-not $base -or $base -notmatch '^\d+\.\d+\.\d+$') {
+            throw "info.productVersion missing or not x.y.z in wails.json: '$base'"
+          }
+          $display = $base
+          if (Test-Path version-preview.txt) {
+            $preview = (Get-Content version-preview.txt -Raw).Trim()
+            if ($preview -cnotmatch '^Beta[1-9]\d*$') {
+              throw "version-preview.txt must contain exactly BetaN (e.g. Beta1), got: '$preview'"
+            }
+            $display = "$base$preview"
+          }
+          "MUBOX_BASE_VERSION=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MUBOX_VERSION=$display" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MUBOX_VERSION4=$base.0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "MUBOX_BASE_VERSION=$base MUBOX_VERSION=$display MUBOX_VERSION4=$base.0"
       - uses: actions/setup-go@v5
         with:
           # sing-box v1.15.0-beta.4 requires Go 1.26.11 (same as Android CI).
@@ -43,9 +77,29 @@ jobs:
         run: go test ./internal/...
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.1
+      # The committed manifest carries a 0.0.0.0 placeholder; stamp the
+      # numeric assemblyIdentity version from MUBOX_VERSION4 (pure x.y.z.0 even for Beta previews). Fail loudly
+      # if the placeholder is gone (someone hardcoded a version).
+      - name: Sync manifest version from MUBOX_VERSION4
+        shell: pwsh
+        run: |
+          if ($env:MUBOX_VERSION4 -notmatch '^\d+\.\d+\.\d+\.0$') {
+            throw "MUBOX_VERSION4 missing or not numeric x.y.z.0: '$env:MUBOX_VERSION4'"
+          }
+          $path = "build\windows\wails.exe.manifest"
+          $content = Get-Content $path -Raw
+          $pattern = '(<assemblyIdentity type="win32" name="com\.mubox\.MuBox" version=")0\.0\.0\.0(")'
+          if ($content -notmatch $pattern) {
+            throw "manifest 0.0.0.0 placeholder not found in $path - refusing to build with a hardcoded assembly version"
+          }
+          $content = $content -replace $pattern, "`${1}$env:MUBOX_VERSION4`${2}"
+          Set-Content $path $content -NoNewline -Encoding utf8
+          Write-Host "manifest assemblyIdentity version set to $env:MUBOX_VERSION4"
       - name: Build MuBox.exe with embedded slim kernel
         shell: bash
-        run: wails build -platform windows/amd64 -tags "mubox_core with_quic with_utls with_clash_api with_low_memory"
+        run: |
+          echo "Injecting appinfo.Version=${MUBOX_VERSION} (display version) via -ldflags"
+          wails build -platform windows/amd64 -tags "mubox_core with_quic with_utls with_clash_api with_low_memory" -ldflags "-X mubox-win/internal/appinfo.Version=${MUBOX_VERSION}"
       - name: Verify requireAdministrator manifest is embedded
         shell: pwsh
         run: |
@@ -55,6 +109,19 @@ jobs:
             throw "requireAdministrator not found in MuBox.exe - manifest was not embedded"
           }
           Write-Host "requireAdministrator manifest embedded in MuBox.exe"
+      - name: Build MuBoxLauncher.exe (no-shield shortcut target)
+        shell: bash
+        run: |
+          go build -trimpath -ldflags "-s -w -H windowsgui" -o build/bin/MuBoxLauncher.exe ./cmd/launcher
+      - name: Verify launcher carries no requireAdministrator manifest
+        shell: pwsh
+        run: |
+          $exe = [System.IO.File]::ReadAllBytes("build\bin\MuBoxLauncher.exe")
+          $text = [System.Text.Encoding]::UTF8.GetString($exe)
+          if ($text.Contains("requireAdministrator")) {
+            throw "requireAdministrator found in MuBoxLauncher.exe - shortcuts would get the UAC shield back"
+          }
+          Write-Host "MuBoxLauncher.exe is asInvoker (no shield)"
       - name: Sign MuBox.exe (self-signed, if secrets present)
         shell: pwsh
         env:
@@ -71,18 +138,20 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (-not $signtool) { throw "signtool.exe not found under Windows Kits" }
           Write-Host "Using signtool: $signtool"
-          & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox /tr http://timestamp.digicert.com /td SHA256 build\bin\MuBox.exe
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "::warning::Timestamped signing failed (exit $LASTEXITCODE), retrying without timestamp"
-            & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox build\bin\MuBox.exe
-            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for MuBox.exe with exit code $LASTEXITCODE" }
-          }
           $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MUBOX_SIGN_PASSWORD)
-          $sig = Get-AuthenticodeSignature build\bin\MuBox.exe
-          if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
-            throw "MuBox.exe signer thumbprint does not match signing PFX certificate"
+          foreach ($file in @("build\bin\MuBox.exe", "build\bin\MuBoxLauncher.exe")) {
+            & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox /tr http://timestamp.digicert.com /td SHA256 $file
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::warning::Timestamped signing failed (exit $LASTEXITCODE), retrying without timestamp"
+              & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox $file
+              if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $file with exit code $LASTEXITCODE" }
+            }
+            $sig = Get-AuthenticodeSignature $file
+            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+              throw "$file signer thumbprint does not match signing PFX certificate"
+            }
+            Write-Host "$file signed, thumbprint $($cert.Thumbprint)"
           }
-          Write-Host "MuBox.exe signed, thumbprint $($cert.Thumbprint)"
           "MUBOX_SIGNED=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "MUBOX_SIGNTOOL=$signtool" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Ensure NSIS (makensis)
@@ -102,16 +171,14 @@ jobs:
       - name: Build MuBox-Slim-Setup.exe (NSIS installer)
         shell: pwsh
         run: |
-          $wails = Get-Content wails.json -Raw | ConvertFrom-Json
-          $version = $wails.info.productVersion
-          if (-not $version) { throw "info.productVersion missing in wails.json" }
-          $parts = @($version -split '\.')
-          while ($parts.Count -lt 4) { $parts += '0' }
-          $version4 = ($parts[0..3] -join '.')
-          Write-Host "Building MuBox-Slim-Setup.exe version $version ($version4)"
-          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
+          $version = $env:MUBOX_VERSION
+          $version4 = $env:MUBOX_VERSION4
+          if (-not $version) { throw "MUBOX_VERSION missing - the Read product version step must run first" }
+          if ($version4 -notmatch '^\d+\.\d+\.\d+\.0$') { throw "MUBOX_VERSION4 missing or not numeric x.y.z.0: '$version4'" }
+          Write-Host "Building MuBox-Slim-Setup.exe display version $version (numeric $version4)"
+          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DSOURCE_LAUNCHER=${{ github.workspace }}\build\bin\MuBoxLauncher.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
-          Get-Item build\bin\MuBox.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
+          Get-Item build\bin\MuBox.exe, build\bin\MuBoxLauncher.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
       - name: Sign MuBox-Slim-Setup.exe (self-signed, if secrets present)
         shell: pwsh
         env:

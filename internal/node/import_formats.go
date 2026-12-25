@@ -28,13 +28,15 @@ func ParseStructuredImport(text string) (ImportResult, bool) {
 	return ImportResult{}, false
 }
 
-func linksToResult(links []string, errs []string) ImportResult {
+func linksToResult(links []string, errs []error) ImportResult {
 	var res ImportResult
-	res.Errors = append(res.Errors, errs...)
+	for _, err := range errs {
+		res.addParseError(err)
+	}
 	for _, link := range links {
 		n, err := ParseLink(link)
 		if err != nil {
-			res.Errors = append(res.Errors, err.Error())
+			res.addParseError(err)
 			continue
 		}
 		if IsInfoNode(n) {
@@ -179,12 +181,13 @@ func parseSingBoxJSON(text string) (ImportResult, bool) {
 	} else if err := json.Unmarshal([]byte(text), &outbounds); err != nil || len(outbounds) == 0 {
 		return ImportResult{}, false
 	}
-	var links, errs []string
+	var links []string
+	var errs []error
 	for _, o := range outbounds {
 		link, err := sbToLink(o)
 		if err != nil {
 			if err.Error() != "skip" {
-				errs = append(errs, err.Error())
+				errs = append(errs, err)
 			}
 			continue
 		}
@@ -200,10 +203,15 @@ func sbToLink(o sbOutbound) (string, error) {
 		return "", fmt.Errorf("skip")
 	case "vless", "trojan", "hysteria2", "anytls", "socks", "http":
 	default:
-		return "", fmt.Errorf("不支持的出站类型 %s（%s）", o.Type, o.Tag)
+		return "", newSkipped(o.Tag, proto,
+			fmt.Sprintf("不支持的出站类型 %s（%s）", o.Type, o.Tag))
 	}
 	if o.Server == "" || o.ServerPort == 0 {
-		return "", fmt.Errorf("节点 %s 缺服务器/端口", o.Tag)
+		cat := "other"
+		if isReminderName(o.Tag) {
+			cat = "reminder"
+		}
+		return "", newSkipped(o.Tag, cat, fmt.Sprintf("节点 %s 缺服务器/端口", o.Tag))
 	}
 	q := url.Values{}
 	// Advanced fields are collected on a scratch node and encoded
@@ -212,7 +220,8 @@ func sbToLink(o sbOutbound) (string, error) {
 	adv := &Node{}
 	if o.Transport != nil && o.Transport.Type != "" && o.Transport.Type != "tcp" {
 		if o.Transport.Type == "xhttp" || o.Transport.Type == "splithttp" {
-			return "", fmt.Errorf("Win 版不支持 XHTTP 节点 %s", o.Tag)
+			return "", newSkipped(o.Tag, "xhttp",
+				fmt.Sprintf("Win 版不支持 XHTTP 节点 %s", o.Tag))
 		}
 		q.Set("type", o.Transport.Type)
 		if o.Transport.Path != "" {
@@ -567,11 +576,12 @@ func parseClashYAML(text string) (ImportResult, bool) {
 	if len(items) == 0 {
 		return ImportResult{}, false
 	}
-	var links, errs []string
+	var links []string
+	var errs []error
 	for _, m := range items {
 		link, err := clashToLink(m)
 		if err != nil {
-			errs = append(errs, err.Error())
+			errs = append(errs, err)
 			continue
 		}
 		links = append(links, link)
@@ -644,7 +654,11 @@ func clashToLink(m map[string]string) (string, error) {
 	name := m["name"]
 	server, port := m["server"], m["port"]
 	if server == "" || port == "" {
-		return "", fmt.Errorf("Clash 节点 %s 缺服务器/端口", name)
+		cat := "other"
+		if isReminderName(name) {
+			cat = "reminder"
+		}
+		return "", newSkipped(name, cat, fmt.Sprintf("Clash 节点 %s 缺服务器/端口", name))
 	}
 	host := server + ":" + port
 	q := url.Values{}
@@ -659,7 +673,8 @@ func clashToLink(m map[string]string) (string, error) {
 	}
 	network := strings.ToLower(get("network"))
 	if network == "xhttp" || network == "splithttp" {
-		return "", fmt.Errorf("Win 版不支持 XHTTP 节点 %s", name)
+		return "", newSkipped(name, "xhttp",
+			fmt.Sprintf("Win 版不支持 XHTTP 节点 %s", name))
 	}
 	// mihomo models HTTPUpgrade as ws + v2ray-http-upgrade.
 	if truthy(get("ws-opts.v2ray-http-upgrade")) {
@@ -889,7 +904,8 @@ func clashToLink(m map[string]string) (string, error) {
 		}
 		return link + "#" + esc, nil
 	}
-	return "", fmt.Errorf("不支持的 Clash 节点类型 %s（%s）", proto, name)
+	return "", newSkipped(name, proto,
+		fmt.Sprintf("不支持的 Clash 节点类型 %s（%s）", proto, name))
 }
 
 // yamlList reads "[h2, http/1.1]" or a comma-joined block list.

@@ -221,8 +221,7 @@ func (c *Cache) ResolveVia(serverIP, host string) (string, bool, error) {
 	return "", false, fmt.Errorf("解析 %s 无结果（DoH %s）", host, serverIP)
 }
 
-// PreResolveVia is PreResolve pinned to one DoH server.
-func (c *Cache) PreResolveVia(serverIP string, hosts []string) (int, int) {
+func preResolveDomains(hosts []string) []string {
 	seen := map[string]bool{}
 	var domains []string
 	for _, h := range hosts {
@@ -233,25 +232,76 @@ func (c *Cache) PreResolveVia(serverIP string, hosts []string) (int, int) {
 		seen[h] = true
 		domains = append(domains, h)
 	}
+	return domains
+}
+
+// resolveManyVia resolves domains through one DoH server
+// concurrently; returns the domains that still failed.
+func (c *Cache) resolveManyVia(serverIP string, domains []string) (ok int, failed []string) {
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	ok := 0
 	for _, h := range domains {
 		wg.Add(1)
 		go func(host string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if _, _, err := c.ResolveVia(serverIP, host); err == nil {
-				mu.Lock()
+			_, _, err := c.ResolveVia(serverIP, host)
+			mu.Lock()
+			if err == nil {
 				ok++
-				mu.Unlock()
+			} else {
+				failed = append(failed, host)
 			}
+			mu.Unlock()
 		}(h)
 	}
 	wg.Wait()
+	return ok, failed
+}
+
+// PreResolveVia is PreResolve pinned to one DoH server.
+func (c *Cache) PreResolveVia(serverIP string, hosts []string) (int, int) {
+	domains := preResolveDomains(hosts)
+	ok, _ := c.resolveManyVia(serverIP, domains)
 	return ok, len(domains)
+}
+
+// PreResolveAttempt is one server's leg of a fallback pre-resolve.
+type PreResolveAttempt struct {
+	ServerIP string
+	OK       int
+	Total    int // domains attempted on this server
+}
+
+// PreResolveFallback pre-resolves through servers in order: the
+// first server takes every domain, later servers only retry the
+// ones still unresolved. Beta3: direct 1.1.1.1 is unreachable on
+// Liu's network (pre-resolve ok=0/28 via Cloudflare), so callers
+// pass Ali 223.5.5.5 first and Cloudflare as backup; the existing
+// per-server circuit breaker still gates each leg via ResolveVia,
+// so a dead server is skipped fast instead of flooding timeouts.
+func (c *Cache) PreResolveFallback(servers []string, hosts []string) (int, int, []PreResolveAttempt) {
+	domains := preResolveDomains(hosts)
+	remaining := domains
+	ok := 0
+	var attempts []PreResolveAttempt
+	seen := map[string]bool{}
+	for _, serverIP := range servers {
+		if len(remaining) == 0 {
+			break
+		}
+		if serverIP == "" || seen[serverIP] {
+			continue
+		}
+		seen[serverIP] = true
+		got, failed := c.resolveManyVia(serverIP, remaining)
+		attempts = append(attempts, PreResolveAttempt{ServerIP: serverIP, OK: got, Total: len(remaining)})
+		ok += got
+		remaining = failed
+	}
+	return ok, len(domains), attempts
 }
 
 // Resolve returns a cached IP inside TTL, otherwise races lookups
@@ -376,6 +426,23 @@ func (c *Cache) Warmup(hosts []string) int {
 		}
 	}
 	return done
+}
+
+// Invalidate drops cached answers for hosts (pin-fallback: the
+// pinned IP proved blocked/wrong, so the next pre-resolution must
+// re-query instead of re-pinning the same answer). Returns how
+// many entries were dropped.
+func (c *Cache) Invalidate(hosts []string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dropped := 0
+	for _, h := range hosts {
+		if _, ok := c.entries[h]; ok {
+			delete(c.entries, h)
+			dropped++
+		}
+	}
+	return dropped
 }
 
 // Cached reports whether host has a fresh (inside its DNS TTL) cached IP —

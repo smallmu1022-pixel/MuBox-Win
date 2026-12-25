@@ -1,19 +1,34 @@
-// Package appinfo is the single source of truth for MuBox-Win
-// product metadata: product/package name, company, version,
-// description and licence. wails.json info.*, the NSIS installer
-// defaults, the Windows manifest and the About page must agree with
-// these values; appinfo_test.go enforces that in CI.
+// Package appinfo carries MuBox-Win product metadata: product/package
+// name, company, description and licence as constants below. The
+// product version has exactly one base source of truth: wails.json
+// info.productVersion (the current formal version, x.y.z). Preview
+// builds do not consume a formal number (Liu 2026-12-25): when the
+// repo-root version-preview.txt marker exists ("Beta1", "Beta2",
+// ...), CI appends it to the base to form the display version
+// (formal 1.0.2 -> preview 1.0.2Beta1 -> verified formal 1.0.3).
+// CI reads both once and derives everything else:
 //
-// CI injects the version at build time from wails.json
-// info.productVersion via:
+//	MUBOX_BASE_VERSION    wails.json productVersion, pure x.y.z
+//	MUBOX_VERSION         display version (base + optional BetaN)
+//	MUBOX_VERSION4        numeric x.y.z.0 for manifest / NSIS
+//	                      VIProductVersion (Windows rejects Beta)
 //
-//	-ldflags "-X mubox-win/internal/appinfo.Version=<version>"
+// this package's Version gets the display version via
 //
-// so the running program, MuBox.exe file properties (Wails embeds
-// wails.json info into the Windows VERSIONINFO resource) and
-// MuBox-Slim-Setup.exe always report the same version. The default
-// below is the current preview version for local/dev builds.
+//	-ldflags "-X mubox-win/internal/appinfo.Version=<display>"
+//
+// so About page, running log, update check and User-Agent all show
+// e.g. 1.0.2Beta1, while the manifest assemblyIdentity and NSIS
+// numeric version stay 1.0.2.0 and the installer display name uses
+// the display version. Formal release = delete version-preview.txt
+// and bump wails.json productVersion to the next formal (1.0.3);
+// nothing else changes. appinfo_test.go locks this wiring in CI.
 package appinfo
+
+import (
+	"fmt"
+	"regexp"
+)
 
 // ProductName is the desktop program / package name (MuBox.exe).
 const ProductName = "MuBox"
@@ -35,12 +50,46 @@ const License = "GPL-3.0"
 // KernelVersion is the embedded full sing-box kernel version.
 const KernelVersion = "sing-box 1.15.0-beta.4"
 
-// Version is the MuBox-Win version. It is a var (not const) so CI
-// can inject it with -ldflags -X from wails.json productVersion.
-var Version = "1.0.2"
+// Version is the MuBox-Win display version, injected by CI with
+// -ldflags -X from wails.json info.productVersion plus the optional
+// version-preview.txt BetaN suffix (e.g. "1.0.2Beta1" preview,
+// "1.0.3" formal).
+// The "dev" default only appears in local builds that skip the
+// injection, so a forgotten -ldflags is obvious on the About page
+// and in the running log instead of silently reporting a stale
+// release version.
+var Version = "dev"
+
+var (
+	baseVersionRe   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	previewMarkerRe = regexp.MustCompile(`^Beta[1-9]\d*$`)
+)
+
+// DisplayVersion is the canonical version-derivation rule CI mirrors
+// in PowerShell (windows-build.yml): the display version is the
+// wails.json base formal version plus the optional
+// version-preview.txt marker. preview == "" (marker file absent)
+// means a formal build and returns the base unchanged; a present
+// marker must be exactly "BetaN" (N >= 1, no leading zeros) and is
+// appended verbatim: DisplayVersion("1.0.2", "Beta1") =
+// "1.0.2Beta1". The numeric Windows version is always base + ".0".
+func DisplayVersion(base, preview string) (string, error) {
+	if !baseVersionRe.MatchString(base) {
+		return "", fmt.Errorf("base version %q is not x.y.z", base)
+	}
+	if preview == "" {
+		return base, nil
+	}
+	if !previewMarkerRe.MatchString(preview) {
+		return "", fmt.Errorf("preview marker %q is not BetaN (e.g. Beta1)", preview)
+	}
+	return base + preview, nil
+}
 
 // UserAgent identifies MuBox-Win to subscription/rule-set/update
-// endpoints, e.g. "MuBox-Win/1.0.2".
+// endpoints, e.g. "MuBox-Win/1.0.2Beta1" in preview CI builds,
+// "MuBox-Win/1.0.3" in formal builds, "MuBox-Win/dev"
+// in uninjected local builds.
 func UserAgent() string { return "MuBox-Win/" + Version }
 
 // Info is the metadata bundle exposed to the frontend About page.

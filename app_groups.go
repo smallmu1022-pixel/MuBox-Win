@@ -2,13 +2,14 @@ package main
 
 // Subscription group management and delay testing.
 //
-// Delay caliber (Liu, 2026-12-23: 所有节点 TCP 测速): every
-// node measures a plain TCP connect to its own server:port —
-// airport, HY2 and chain-exit nodes alike. No throwaway core
-// URL test: the serial TCP/core/retry phases were why group
-// tests crawled. Caveat: a UDP-only HY2 port may not answer
-// TCP, and a chain exit's number is its direct connect, not
-// the whole chained path.
+// Delay caliber (Liu, 2026-12-23: 所有节点 TCP 测速; Beta3
+// 2026-12-25 两段式): pass 1 every node measures a plain TCP
+// connect to its own server:port — airport, HY2 and chain-exit
+// nodes alike, fast sweep. Pass 2 rescues only pass-1 failures:
+// non-HY2 one low-concurrency TCP retry (longer timeout, host
+// form swapped IP<->domain), HY2 failures one throwaway-core
+// urltest (UDP port may never answer TCP). A chain exit's number
+// is still its direct connect, not the whole chained path.
 
 import (
 	"context"
@@ -117,44 +118,119 @@ func (a *App) ListGroups() []GroupView {
 }
 
 type fetchedSub struct {
-	nodes     []*node.Node
-	skipped   int
-	errors    []string
-	info      group.UserInfo
-	name      string // airport name recognised from response headers
-	userAgent string // UA family that succeeded (log/diagnosis only)
+	nodes   []*node.Node
+	skipped int
+	errors  []string
+	// skippedNodes: unsupported/reminder entries structured by
+	// category for the one-line summary fold + log detail.
+	skippedNodes []node.SkippedNode
+	info         group.UserInfo
+	name         string // airport name recognised from response headers
+	userAgent    string // UA family that succeeded (log/diagnosis only)
+	route        diag.SubscriptionRoute
+	// routeMemory: hit|miss|updated vs the group's remembered
+	// route, for the subscription updated log line.
+	routeMemory string
 }
 
-// fetchSubscription downloads and parses one subscription with the
-// configured timeout (settings.SubUpdateTimeoutSec, seconds); a
-// timeout error names the seconds that fired.
+// logSkippedNodes writes the itemised skipped-node detail to the
+// running log (searchable "subscription skipped" / "import
+// skipped"): one aggregate line plus one line per entry with
+// name/category/reason, never credentials or links. The UI
+// summary only shows the folded count line. Reminder entries
+// (VPN Gate notices) are logged but excluded from the fold count.
+func (a *App) logSkippedNodes(prefix, groupName string, skipped []node.SkippedNode) {
+	if len(skipped) == 0 {
+		return
+	}
+	reminders := 0
+	for _, sn := range skipped {
+		if sn.Category == "reminder" {
+			reminders++
+		}
+	}
+	a.appendLogLine(fmt.Sprintf("%s skipped group=%s count=%d reminder=%d summary=%s",
+		prefix, groupName, len(skipped)-reminders, reminders,
+		node.SkippedSummaryLine(skipped)))
+	for _, sn := range skipped {
+		a.appendLogLine(fmt.Sprintf("%s skipped group=%s category=%s name=%s reason=%s",
+			prefix, groupName, sn.Category, sn.Name, sn.Reason))
+	}
+}
+
+// fetchSubscription downloads and parses one subscription.
+// Route order (diag.FetchSubscriptionRouted): direct -> DoH
+// direct (panel domain resolved via Ali/Cloudflare DoH, dialled
+// direct with original SNI/Host) -> mixed-inbound proxy, the
+// last only while the engine is running. Beta1 used system DNS
+// direct only: disconnected, panel domains that fail system
+// resolution made update silently do nothing (Liu device
+// evidence); connected, TUN remote DoH masked it. The
+// subscription timeout setting is the total budget across
+// routes (40/30/30 split inside diag).
 //
-// UA rotation aligned with Android (diag.FetchSubscriptionRotated):
-// panels/WAFs 403 unknown UAs — the old first attempt sent
-// "MuBox-Win/<ver>" and returned the 403 immediately, so a
-// subscription the phone pulled fine failed on Windows. If no UA
-// yields nodes the fetch errors and callers keep the existing
-// group untouched — an update must never wipe a group to zero.
-func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
+// UA rotation aligned with Android: panels/WAFs 403 unknown
+// UAs. If no route/UA yields nodes the fetch errors and callers
+// keep the existing group untouched — an update must never
+// wipe a group to zero. Errors never embed the subscription
+// URL or its query token.
+// rememberedRoute returns the stored last-successful fetch
+// route for the subscription group with this URL, if any.
+func (a *App) rememberedRoute(rawURL string) diag.SubscriptionRoute {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, g := range a.groups {
+		if g.Kind == group.KindSubscription && g.URL == rawURL {
+			return diag.SubscriptionRoute(g.LastRoute)
+		}
+	}
+	return ""
+}
+
+func (a *App) fetchSubscription(rawURL string, preferred diag.SubscriptionRoute) (*fetchedSub, error) {
+	a.mu.Lock()
+	timeoutSec := a.settings.SubUpdateTimeoutSec
+	proxyEnabled := a.engine.Running()
+	proxyPort := a.settings.ProxyPort
+	a.mu.Unlock()
+	if timeoutSec <= 0 {
+		timeoutSec = 20
+	}
 	timeout := time.Duration(timeoutSec) * time.Second
 	var res node.ImportResult
-	body, header, ua, err := diag.FetchSubscriptionRotated(rawURL, timeout,
-		func(b []byte) bool {
-			res = node.ParseImport(string(b))
-			return len(res.Nodes) > 0
-		})
+	result, err := diag.FetchSubscriptionRouted(rawURL, diag.SubscriptionFetchOptions{
+		Timeout:        timeout,
+		ProxyEnabled:   proxyEnabled,
+		ProxyPort:      proxyPort,
+		PreferredRoute: preferred,
+	}, func(b []byte) bool {
+		res = node.ParseImport(string(b))
+		return len(res.Nodes) > 0
+	})
 	if err != nil {
 		return nil, err
 	}
+	defer result.Close()
+	body, header, ua := result.Body, result.Header, result.UA
 	info := group.ParseUserInfo(header.Get("subscription-userinfo"))
 	info = group.MergeInfo(info, group.ParseInfoFromBody(body))
 	if info.Total == 0 && info.Expire == 0 {
 		// Traffic/expiry still missing: peek at the remaining UA
-		// families for the header only. Nodes stay from this
-		// response unless a peek parses at least as well.
+		// families on the SAME route for the header only. Peek
+		// merges info exclusively (group.MergePeekUserInfo takes
+		// no node list): Beta1 replaced the node set when a peek
+		// parsed at least as many nodes, which could swap fresh
+		// nodes back to another UA family's stale cached format.
 		userAgents := diag.SubscriptionUserAgents(time.Now())
 		if len(userAgents) > diag.MaxSubscriptionUAAttempts {
 			userAgents = userAgents[:diag.MaxSubscriptionUAAttempts]
+		}
+		peekTimeout := timeout / 3
+		if peekTimeout > 5*time.Second {
+			peekTimeout = 5 * time.Second
+		}
+		if peekTimeout < time.Second {
+			peekTimeout = time.Second
 		}
 		seen := false
 		for _, ua2 := range userAgents {
@@ -165,16 +241,15 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 			if !seen {
 				continue
 			}
-			b2, h2, err2 := diag.FetchSubscriptionBody(rawURL, timeout, ua2)
+			ctx, cancel := context.WithTimeout(context.Background(), peekTimeout)
+			b2, h2, err2 := diag.FetchSubscriptionBodyWithClient(ctx, result.Client, rawURL, ua2)
+			cancel()
 			if err2 != nil {
 				continue
 			}
-			info2 := group.ParseUserInfo(h2.Get("subscription-userinfo"))
-			if info2.Total > 0 || info2.Expire > 0 {
-				info = group.MergeInfo(info, info2)
-				if res2 := node.ParseImport(string(b2)); len(res2.Nodes) >= len(res.Nodes) {
-					res, header = res2, h2
-				}
+			merged := group.MergePeekUserInfo(info, h2, b2)
+			if merged.Total > 0 || merged.Expire > 0 {
+				info = merged
 				break
 			}
 		}
@@ -189,7 +264,9 @@ func fetchSubscription(rawURL string, timeoutSec int) (*fetchedSub, error) {
 	}
 	return &fetchedSub{
 		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
-		info: info, name: recognised, userAgent: ua,
+		skippedNodes: res.SkippedNodes,
+		info:         info, name: recognised, userAgent: ua, route: result.Route,
+		routeMemory: result.MemoryOutcome(),
 	}, nil
 }
 
@@ -214,6 +291,7 @@ type ImportPreview struct {
 	NodeCount           int      `json:"nodeCount"`
 	Skipped             int      `json:"skipped"`
 	Errors              []string `json:"errors"`
+	SkippedLine         string   `json:"skippedLine,omitempty"`
 	Existing            bool     `json:"existing"`
 	ExistingGroupID     string   `json:"existingGroupId"` // same-URL group, dialog default target
 	DNSPreResolve       bool     `json:"dnsPreResolve"`   // checkbox initial state
@@ -254,7 +332,7 @@ func subscriptionDisplayName(name string, fetched *fetchedSub, existing, rawURL 
 // default checked; an existing group keeps its saved choice).
 func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := fetchSubscription(rawURL, a.subTimeoutSec())
+	fetched, err := a.fetchSubscription(rawURL, a.rememberedRoute(rawURL))
 	if err != nil {
 		return ImportPreview{Errors: []string{err.Error()}}
 	}
@@ -276,7 +354,8 @@ func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "subscription", Name: display,
 		NodeCount: len(fetched.nodes), Skipped: fetched.skipped,
-		Errors: fetched.errors, Existing: existing, ExistingGroupID: existingID, DNSPreResolve: opts.preResolve,
+		Errors: fetched.errors, SkippedLine: node.SkippedSummaryLine(fetched.skippedNodes),
+		Existing: existing, ExistingGroupID: existingID, DNSPreResolve: opts.preResolve,
 		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
 }
@@ -354,6 +433,10 @@ func (a *App) PreviewImportText(text string) ImportPreview {
 		if len(res.Errors) > 0 {
 			msg += "：" + strings.Join(res.Errors, "；")
 		}
+		if line := node.SkippedSummaryLine(res.SkippedNodes); line != "" {
+			msg += "；" + line
+		}
+		a.logSkippedNodes("import", "", res.SkippedNodes)
 		return ImportPreview{Errors: []string{msg}}
 	}
 	a.mu.Lock()
@@ -372,6 +455,7 @@ func (a *App) PreviewImportText(text string) ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "text", Name: manualName,
 		NodeCount: len(res.Nodes), Skipped: res.Skipped, Errors: res.Errors,
+		SkippedLine:   node.SkippedSummaryLine(res.SkippedNodes),
 		DNSPreResolve: opts.preResolve, AutoUpdate: opts.autoUpdate,
 		DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
@@ -459,7 +543,7 @@ func (a *App) CancelImportPreview(token string) {
 // existing group keeps its saved choice.
 func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := fetchSubscription(rawURL, a.subTimeoutSec())
+	fetched, err := a.fetchSubscription(rawURL, a.rememberedRoute(rawURL))
 	if err != nil {
 		return ImportSummary{Errors: []string{err.Error()}}
 	}
@@ -525,10 +609,13 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 			if g.PreResolveEnabled() {
 				go a.preResolveGroup(g.ID)
 			}
+			a.logSkippedNodes("subscription", g.Name, fetched.skippedNodes)
 			return ImportSummary{
 				Added: added, Skipped: fetched.skipped + (len(fetched.nodes) - added),
 				Errors: fetched.errors, Total: len(a.nodes),
-				Message: fmt.Sprintf("导入完成：成功 %d 个节点到分组「%s」", added, g.Name),
+				Message:      fmt.Sprintf("导入完成：成功 %d 个节点到分组「%s」", added, g.Name),
+				SkippedLine:  node.SkippedSummaryLine(fetched.skippedNodes),
+				skippedNodes: fetched.skippedNodes,
 			}
 		}
 		g.URL = rawURL
@@ -563,6 +650,7 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 		g.SetDNSOverride(opts.dnsOverride)
 	}
 	msg := a.replaceGroupNodesLocked(g, fetched)
+	g.LastRoute = string(fetched.route) // route memory: latest success
 	a.saveNodesLocked()
 	if g.PreResolveEnabled() {
 		go a.preResolveGroup(g.ID) // DNS 预解析：后台 best-effort，不阻塞导入
@@ -581,46 +669,113 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 	if msg != "" {
 		verb += "；" + msg
 	}
+	a.logSkippedNodes("subscription", g.Name, fetched.skippedNodes)
 	return ImportSummary{
 		Added: len(fetched.nodes), Skipped: fetched.skipped,
 		Errors: fetched.errors, Total: len(a.nodes), Message: verb,
+		SkippedLine:  node.SkippedSummaryLine(fetched.skippedNodes),
+		skippedNodes: fetched.skippedNodes,
 	}
 }
 
 // UpdateSubscription re-downloads one subscription group, replacing
-// only its nodes. The selected node is preserved by name; if it
-// disappeared the selection is cleared with an explicit message.
+// only its nodes. The selected node is preserved by fingerprint;
+// if it disappeared the selection is cleared with an explicit
+// message. Every outcome leaves one log line (appendLogLine, so
+// it lands even with the running-log switch off — Beta1 failures
+// were invisible in both UI and log):
+//
+//	subscription updated group=<name> route=direct|doh-direct|proxy route_memory=hit|miss|updated nodes=N changed=true|false chain_fronts_kept=x/y
+//	subscription update failed group=<name> err=<category>: <route failures>
+//
+// The subscription URL and its query token are never logged.
 func (a *App) UpdateSubscription(id string) ImportSummary {
 	a.mu.Lock()
 	g, ok := a.groupByIDLocked(id)
+	var oldNodes []*node.Node
+	if ok {
+		for _, n := range a.nodes {
+			if n.GroupID == id {
+				oldNodes = append(oldNodes, n)
+			}
+		}
+	}
 	a.mu.Unlock()
 	if !ok || g.Kind != group.KindSubscription {
 		return ImportSummary{Errors: []string{"订阅分组不存在"}}
 	}
-	fetched, err := fetchSubscription(g.URL, a.subTimeoutSec())
+	fetched, err := a.fetchSubscription(g.URL, diag.SubscriptionRoute(g.LastRoute))
 	if err != nil {
-		return ImportSummary{Errors: []string{err.Error()}}
+		a.appendLogLine(fmt.Sprintf("subscription update failed group=%s err=%s: %s",
+			g.Name, diag.ClassifySubscriptionError(err), err.Error()))
+		line := "订阅「" + g.Name + "」更新失败：" + err.Error()
+		return ImportSummary{Errors: []string{line}, Details: []string{line}}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i := range a.groups {
 		if a.groups[i].ID == id {
+			changed := node.FingerprintSetChanged(oldNodes, fetched.nodes)
 			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
+			a.groups[i].LastRoute = string(fetched.route)
 			// Fingerprint refs survive renames; migrate any
 			// legacy name/ID refs and report 勾选保留数.
 			_, kept, total := a.settings.MigrateChainFrontRefs(a.nodes)
 			a.saveSettingsLocked()
-			a.logLocked(fmt.Sprintf("subscription updated group=%s nodes=%d chain_fronts_kept=%d/%d",
-				a.groups[i].Name, len(fetched.nodes), kept, total))
+			a.appendLogLine(fmt.Sprintf(
+				"subscription updated group=%s route=%s route_memory=%s nodes=%d changed=%v chain_fronts_kept=%d/%d",
+				a.groups[i].Name, fetched.route, fetched.routeMemory, len(fetched.nodes), changed, kept, total))
 			a.saveNodesLocked()
 			go a.preResolveGroup(id) // DNS 预解析 after subscription update
-			m := "订阅「" + a.groups[i].Name + "」已更新"
+			changeText := "内容无变化"
+			if changed {
+				changeText = "内容有变化"
+			}
+			line := fmt.Sprintf("订阅「%s」已更新：%d 个节点（%s拉取，%s）",
+				a.groups[i].Name, len(fetched.nodes), fetched.route.Label(), changeText)
+			details := []string{line}
+			m := line
 			if msg != "" {
 				m += "；" + msg
 			}
+			// Beta3: checked fronts invalidated by this update
+			// (kept<total, Liu log 40/41) must be visible in the
+			// summary dialog and log with their exit — never
+			// silently dropped. Refs are fingerprint IDs/names,
+			// no credentials.
+			if missing := a.settings.MissingChainFrontRefs(a.nodes); len(missing) > 0 {
+				exits := []string{}
+				seenExit := map[string]bool{}
+				parts := []string{}
+				for _, mf := range missing {
+					if mf.Exit != "" && !seenExit[mf.Exit] {
+						seenExit[mf.Exit] = true
+						exits = append(exits, mf.Exit)
+					}
+					part := mf.Ref
+					if mf.Exit != "" {
+						part = mf.Exit + " → " + mf.Ref
+					}
+					if mf.Combo != "" {
+						part += "（组合「" + mf.Combo + "」）"
+					}
+					parts = append(parts, part)
+				}
+				warn := fmt.Sprintf("⚠ %d 个已勾选前置已失效（出口：%s），请在出口的链式前置中重新选择；失效引用不会被自动删除",
+					len(missing), strings.Join(exits, "、"))
+				details = append(details, warn)
+				m += "；" + warn
+				a.appendLogLine(fmt.Sprintf(
+					"subscription chain fronts missing group=%s count=%d refs=%s",
+					a.groups[i].Name, len(missing), strings.Join(parts, ",")))
+			}
+			a.logSkippedNodes("subscription", a.groups[i].Name, fetched.skippedNodes)
 			return ImportSummary{
 				Added: len(fetched.nodes), Skipped: fetched.skipped,
 				Errors: fetched.errors, Total: len(a.nodes), Message: m,
+				Details:      details,
+				SkippedLine:  node.SkippedSummaryLine(fetched.skippedNodes),
+				skippedNodes: fetched.skippedNodes,
 			}
 		}
 	}
@@ -708,8 +863,10 @@ func (a *App) EditSubscription(id, name, rawURL string) ImportSummary {
 			if strings.TrimSpace(name) != "" {
 				a.groups[i].Name = strings.TrimSpace(name)
 			}
-			if strings.TrimSpace(rawURL) != "" {
+			if strings.TrimSpace(rawURL) != "" &&
+				strings.TrimSpace(rawURL) != a.groups[i].URL {
 				a.groups[i].URL = strings.TrimSpace(rawURL)
+				a.groups[i].LastRoute = "" // new panel: relearn route
 			}
 			a.saveNodesLocked()
 			return ImportSummary{Total: len(a.nodes), Message: "订阅已保存，点更新拉取节点"}
@@ -1026,14 +1183,15 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	a.mu.Lock()
 	timeoutMs := a.settings.LatencyTimeout
 	concurrency := a.settings.LatencyConcurrency
+	delayTestURL := a.settings.DelayTestURL
 	a.mu.Unlock()
-	// Liu 2026-12-23: 所有节点 TCP 测速 — every node (airport,
-	// HY2, chain exit alike) measures a plain TCP connect to its
-	// own server:port. No throwaway core, no URL test, no serial
-	// phases/retries: that stack was why group tests crawled.
-	// TCP connects are cheap, so concurrency floors at 50 and the
-	// per-node timeout caps at 3s (a >3s connect is unusable
-	// anyway); user settings above the floor still win.
+	// Liu 2026-12-23: 所有节点 TCP 测速 — pass 1 every node
+	// (airport, HY2, chain exit alike) measures a plain TCP
+	// connect to its own server:port. TCP connects are cheap, so
+	// concurrency floors at 50 and the per-node timeout caps at
+	// 3s; user settings above the floor still win. Beta3 pass 2
+	// (below) only rescues pass-1 failures, so the sweep stays
+	// fast and zero failures means zero extra time.
 	if concurrency < 50 {
 		concurrency = 50
 	}
@@ -1066,36 +1224,103 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		return results
 	}
 	targets := make([]delay.TcpTarget, len(nodes))
+	usedPreIP := make([]bool, len(nodes))
 	for i, n := range nodes {
 		host := n.Server
 		if ip := serverIP[n.Name]; ip != "" {
 			host = ip
+			usedPreIP[i] = true
 		}
 		targets[i] = delay.TcpTarget{ID: n.ID(), Name: n.Name, Host: host, Port: n.Port}
 	}
+	// emitResult mirrors one finished node into memory + UI.
+	// Memory only per node; one disk save at the end (per-node
+	// delays.json writes slowed big groups).
+	emitResult := func(done, total int, r delay.Result) {
+		a.mu.Lock()
+		if a.delays == nil {
+			a.delays = map[string]int{}
+		}
+		a.delays[r.ID] = r.DelayMs
+		a.mu.Unlock()
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
+				"done": done, "total": total,
+				"id": r.ID, "delayMs": r.DelayMs,
+			})
+		}
+	}
 	results := delay.TestTcpAll(ctx, targets, concurrency, timeoutMs,
 		func(done, _ int, r delay.Result) {
-			// Memory only per node; one disk save at the end
-			// (per-node delays.json writes slowed big groups).
-			a.mu.Lock()
-			if a.delays == nil {
-				a.delays = map[string]int{}
-			}
-			a.delays[r.ID] = r.DelayMs
-			a.mu.Unlock()
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
-					"done": done, "total": len(nodes),
-					"id": r.ID, "delayMs": r.DelayMs,
-				})
-			}
+			emitResult(done, len(nodes), r)
 		})
+
+	// Pass 2 (Beta3): rescue pass-1 failures only. Non-HY2 get
+	// one TCP retry at concurrency 10 / 3000ms with the host form
+	// swapped (pre-resolved IP <-> domain); HY2 failures get one
+	// throwaway-core urltest at concurrency 5 / 5000ms (real QUIC
+	// path — a UDP port may never answer TCP). Worst-case extra
+	// wall time is delay.RetryWorstCaseSeconds; zero failures
+	// skip both batches entirely. Cancel (ctx) covers both
+	// batches and never overwrites a success (MergeRetryResults).
+	protocols := make([]string, len(nodes))
+	for i, n := range nodes {
+		protocols[i] = n.Protocol
+	}
+	plan := delay.PlanRetry(protocols, results)
+	rescued := 0
+	retryTotal := len(plan.TCPIndexes) + len(plan.CoreIndexes)
+	if retryTotal > 0 && ctx.Err() == nil {
+		retryDone := 0
+		emitRetry := func(r delay.Result) {
+			retryDone++
+			emitResult(len(nodes)+retryDone, len(nodes)+retryTotal, r)
+		}
+		if len(plan.TCPIndexes) > 0 {
+			retryTargets := make([]delay.TcpTarget, len(plan.TCPIndexes))
+			for k, idx := range plan.TCPIndexes {
+				n := nodes[idx]
+				retryTargets[k] = delay.TcpTarget{
+					ID: n.ID(), Name: n.Name, Port: n.Port,
+					Host: delay.RetryHost(n.Server, serverIP[n.Name], usedPreIP[idx]),
+				}
+			}
+			retryResults := delay.TestTcpAll(ctx, retryTargets, 10, 3000,
+				func(_, _ int, r delay.Result) { emitRetry(r) })
+			var n int
+			results, n = delay.MergeRetryResults(results, plan.TCPIndexes, retryResults)
+			rescued += n
+		}
+		if len(plan.CoreIndexes) > 0 && ctx.Err() == nil {
+			hy2Nodes := make([]*node.Node, len(plan.CoreIndexes))
+			for k, idx := range plan.CoreIndexes {
+				hy2Nodes[k] = nodes[idx]
+			}
+			coreResults, coreErr := a.runDelayCore(ctx, hy2Nodes, nil, serverIP,
+				delayTestURL, 5000, 5, emitRetry)
+			if coreErr != "" {
+				// Core could not run: keep pass-1 failures as-is,
+				// log why instead of silently calling HY2 dead.
+				a.mu.Lock()
+				a.logLocked("delay test HY2 core retry unavailable: " + coreErr)
+				a.mu.Unlock()
+				for range plan.CoreIndexes {
+					retryDone++
+				}
+			} else {
+				var n int
+				results, n = delay.MergeRetryResults(results, plan.CoreIndexes, coreResults)
+				rescued += n
+			}
+		}
+	}
 	a.mu.Lock()
 	a.logLocked(fmt.Sprintf(
-		"delay test method: tcp-ping=%d core-url=0 (all nodes TCP, concurrency=%d timeout=%dms)",
-		len(nodes), concurrency, timeoutMs))
+		"delay test method: tcp-ping=%d (concurrency=%d timeout=%dms) retry=%d (concurrency=10 timeout=3000ms) core-url=%d (HY2 concurrency=5 timeout=5000ms) rescued=%d",
+		len(nodes), concurrency, timeoutMs,
+		len(plan.TCPIndexes), len(plan.CoreIndexes), rescued))
 	a.mu.Unlock()
-	a.logDelaySummary(nodes, results)
+	a.logDelaySummary(nodes, results, rescued)
 	a.recordDelays(results)
 	return results
 }
@@ -1217,7 +1442,7 @@ func (a *App) logDelayCoreErrors(path string, results []delay.Result) {
 // sample error per failing protocol in the running log, so a
 // "VLESS all timeout" report carries its cause instead of only
 // the timeout label. Node names only, never credentials.
-func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result) {
+func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result, rescued int) {
 	type stat struct{ ok, fail int }
 	stats := map[string]*stat{}
 	var order []string
@@ -1256,7 +1481,8 @@ func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result) {
 		parts = append(parts, part)
 	}
 	a.mu.Lock()
-	a.logLocked("delay test summary: " + strings.Join(parts, "; "))
+	a.logLocked(fmt.Sprintf("delay test summary: rescued=%d; %s",
+		rescued, strings.Join(parts, "; ")))
 	a.mu.Unlock()
 }
 
@@ -1299,7 +1525,10 @@ func (a *App) ClearRunningLog() string {
 }
 
 // UpdateAllSubscriptions refreshes every enabled subscription group
-// （仪表盘底栏 更新订阅）.
+// （仪表盘底栏 更新订阅）. The summary carries one detail line per
+// group (success with route/node count, or the classified
+// failure) so the UI can show exactly which airport failed and
+// why instead of a bare count.
 func (a *App) UpdateAllSubscriptions() ImportSummary {
 	a.mu.Lock()
 	var ids []string
@@ -1313,15 +1542,28 @@ func (a *App) UpdateAllSubscriptions() ImportSummary {
 		return ImportSummary{Message: "没有可更新的订阅"}
 	}
 	total := ImportSummary{}
+	okCount := 0
 	for _, id := range ids {
 		sum := a.UpdateSubscription(id)
 		total.Added += sum.Added
 		total.Skipped += sum.Skipped
 		total.Errors = append(total.Errors, sum.Errors...)
+		total.Details = append(total.Details, sum.Details...)
+		total.skippedNodes = append(total.skippedNodes, sum.skippedNodes...)
+		if len(sum.Errors) == 0 {
+			okCount++
+		}
 	}
+	// One folded line across all airports, not one per group.
+	total.SkippedLine = node.SkippedSummaryLine(total.skippedNodes)
 	a.mu.Lock()
 	total.Total = len(a.nodes)
 	a.mu.Unlock()
-	total.Message = fmt.Sprintf("已更新 %d 个订阅", len(ids))
+	if okCount == len(ids) {
+		total.Message = fmt.Sprintf("已更新全部 %d 个订阅", len(ids))
+	} else {
+		total.Message = fmt.Sprintf("订阅更新完成：成功 %d/%d 个，失败 %d 个",
+			okCount, len(ids), len(ids)-okCount)
+	}
 	return total
 }

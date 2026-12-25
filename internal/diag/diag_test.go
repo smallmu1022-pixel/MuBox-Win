@@ -165,7 +165,7 @@ func TestFetchSubscriptionTimeout(t *testing.T) {
 	defer srv.Close()
 	_, _, err := FetchSubscriptionBody(srv.URL, 200*time.Millisecond, "MuBox-Win/0.2")
 	if err == nil || !strings.Contains(err.Error(), "超时") ||
-		!strings.Contains(err.Error(), "0.2 秒") {
+		!strings.Contains(err.Error(), "约0.2秒") {
 		t.Fatalf("timeout err = %v", err)
 	}
 	// Fast server succeeds and header passes through.
@@ -197,6 +197,17 @@ func TestCompareVersions(t *testing.T) {
 		{"1.0.0-beta.2", "1.0.0-beta.10", -1},
 		{"1.0.0+build5", "1.0.0", 0},
 		{"2.0.0", "1.9.9", 1},
+		// Preview BetaN ordering (Liu 2026-12-25): previews sit on
+		// the current formal base and must not consume a formal
+		// number: 1.0.2 < 1.0.2Beta1 < 1.0.2Beta2 < 1.0.3.
+		{"1.0.2", "1.0.2Beta1", -1},
+		{"1.0.2Beta1", "1.0.2", 1},
+		{"1.0.2Beta1", "1.0.2Beta2", -1},
+		{"1.0.2Beta2", "1.0.2Beta10", -1}, // numeric, not lexicographic
+		{"1.0.2Beta9", "1.0.3", -1},
+		{"v1.0.2Beta1", "1.0.2beta1", 0}, // case-insensitive suffix
+		{"1.0.3Beta1", "1.0.3", 1},       // next cycle: preview above its base formal
+		{"1.0.3Beta1", "1.0.4", -1},
 	}
 	for _, c := range cases {
 		got, err := CompareVersions(c.a, c.b)
@@ -206,6 +217,27 @@ func TestCompareVersions(t *testing.T) {
 	}
 	if _, err := CompareVersions("abc", "1.0.0"); err == nil {
 		t.Error("invalid version must error")
+	}
+	for _, bad := range []string{"1.0.2Beta", "1.0.2Beta0", "1.0.2Beta01", "1.0.2BetaX"} {
+		if _, err := CompareVersions(bad, "1.0.2"); err == nil {
+			t.Errorf("invalid preview version %q must error", bad)
+		}
+	}
+	if got := NormalizeVersion("v1.0.2beta1"); got != "1.0.2Beta1" {
+		t.Errorf("NormalizeVersion beta case = %q, want 1.0.2Beta1", got)
+	}
+	if !IsPreviewVersion("1.0.2Beta1") || IsPreviewVersion("1.0.3") || IsPreviewVersion("dev") {
+		t.Error("IsPreviewVersion semantics broken")
+	}
+	// The full preview ladder in one chain.
+	ladder := []string{"1.0.2", "1.0.2Beta1", "1.0.2Beta2", "1.0.3"}
+	for i := 0; i+1 < len(ladder); i++ {
+		if cmp, err := CompareVersions(ladder[i], ladder[i+1]); err != nil || cmp != -1 {
+			t.Errorf("ladder %s < %s: cmp=%d err=%v", ladder[i], ladder[i+1], cmp, err)
+		}
+		if !HasUpdate(ladder[i], ladder[i+1]) {
+			t.Errorf("HasUpdate(%s, %s) = false, want true", ladder[i], ladder[i+1])
+		}
 	}
 	if !HasUpdate("0.2.0", "v0.3.0") || HasUpdate("0.2.0", "0.2.0") ||
 		HasUpdate("0.2.0", "garbage") {
@@ -236,10 +268,18 @@ func TestCheckUpdate(t *testing.T) {
 	if !res.HasUpdate || res.LatestVersion != "0.3.0" || res.ReleaseURL != "https://example.com/r" {
 		t.Fatalf("newer result = %+v", res)
 	}
-	// Same version: no update.
+	// Same version: no update, one plain sentence, no stale links.
 	res = CheckUpdate(nil, srv2.URL, "0.3.0")
-	if res.HasUpdate || !strings.Contains(res.Message, "已是最新") {
+	if res.HasUpdate || res.Message != "已是最新版本 v0.3.0" || res.ReleaseURL != "" || res.DownloadURL != "" {
 		t.Fatalf("same result = %+v", res)
+	}
+	// Current ahead of latest formal (preview build, Liu 1.0.4 vs
+	// formal 1.0.2 screenshot): say so plainly, never "already
+	// latest" beside a lower latest version, no old release link.
+	res = CheckUpdate(nil, srv2.URL, "0.4.0")
+	if res.HasUpdate || res.Message != "当前版本 v0.4.0，高于线上最新正式版 v0.3.0，无需更新" ||
+		res.ReleaseURL != "" || res.DownloadURL != "" {
+		t.Fatalf("ahead result = %+v", res)
 	}
 	// Server error: reported, never "already latest".
 	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,8 +309,14 @@ func TestCheckUpdateVersionJSONFirst(t *testing.T) {
 	}
 	// Equal version: no update, no popup.
 	res = CheckUpdateWithFallback(nil, vj.URL, api.URL, "1.1.0")
-	if res.HasUpdate {
+	if res.HasUpdate || res.Message != "已是最新版本 v1.1.0" || res.DownloadURL != "" {
 		t.Fatalf("equal version must not claim update: %+v", res)
+	}
+	// Ahead via version.json: same plain wording, links cleared.
+	res = CheckUpdateWithFallback(nil, vj.URL, api.URL, "1.2.0")
+	if res.HasUpdate || res.Message != "当前版本 v1.2.0，高于线上最新正式版 v1.1.0，无需更新" ||
+		res.ReleaseURL != "" || res.DownloadURL != "" {
+		t.Fatalf("ahead via version.json = %+v", res)
 	}
 	// version.json missing (404): anonymous API fallback with asset URL.
 	vj404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +331,36 @@ func TestCheckUpdateVersionJSONFirst(t *testing.T) {
 	if !res.HasUpdate || res.LatestVersion != "1.2.0" || res.Notes != "说明" ||
 		res.DownloadURL != "https://example.com/setup.exe" {
 		t.Fatalf("api fallback result = %+v", res)
+	}
+	// Preview verdicts (Liu 2026-12-25): Beta1 on formal base 1.0.2
+	// checking online formal 1.0.2 is a preview notice, never
+	// "already latest", and carries no download/release links.
+	vj102 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"1.0.2","downloadUrl":"https://example.com/MuBox-Slim-Setup.exe","releaseUrl":"https://example.com/r102"}`))
+	}))
+	defer vj102.Close()
+	res = CheckUpdateWithFallback(nil, vj102.URL, api.URL, "1.0.2Beta1")
+	if res.HasUpdate || res.Message != "当前为预览版 v1.0.2Beta1，线上最新正式版 v1.0.2" ||
+		res.CurrentVersion != "1.0.2Beta1" || res.LatestVersion != "1.0.2" ||
+		res.ReleaseURL != "" || res.DownloadURL != "" {
+		t.Fatalf("preview vs base formal = %+v", res)
+	}
+	// Once formal 1.0.3 ships, the same Beta1 sees a real update
+	// with the download link kept.
+	vj103 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"1.0.3","downloadUrl":"https://example.com/MuBox-Slim-Setup.exe","releaseUrl":"https://example.com/r103"}`))
+	}))
+	defer vj103.Close()
+	res = CheckUpdateWithFallback(nil, vj103.URL, api.URL, "1.0.2beta1")
+	if !res.HasUpdate || res.Message != "有新版本 v1.0.3（当前 v1.0.2Beta1）" ||
+		res.DownloadURL != "https://example.com/MuBox-Slim-Setup.exe" ||
+		res.ReleaseURL != "https://example.com/r103" {
+		t.Fatalf("preview vs next formal = %+v", res)
+	}
+	// Formal 1.0.3 checking online 1.0.3: already latest.
+	res = CheckUpdateWithFallback(nil, vj103.URL, api.URL, "1.0.3")
+	if res.HasUpdate || res.Message != "已是最新版本 v1.0.3" || res.DownloadURL != "" {
+		t.Fatalf("formal vs same formal = %+v", res)
 	}
 }
 

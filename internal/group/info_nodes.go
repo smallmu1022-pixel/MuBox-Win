@@ -2,6 +2,7 @@ package group
 
 import (
 	"encoding/base64"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -96,4 +97,18 @@ func MergeInfo(a, b UserInfo) UserInfo {
 		a.Expire = b.Expire
 	}
 	return a
+}
+
+// MergePeekUserInfo merges traffic/expiry info from a peek
+// response (a second UA family fetched only because the first
+// response lacked subscription-userinfo) into current. It
+// deliberately takes no node list and returns none: Beta1 code
+// replaced the whole node set when the peek parsed at least as
+// many nodes, which could swap fresh nodes back to a stale
+// cached format from another UA family (Liu: some airports
+// never showed the latest data). Peek may fill info only.
+func MergePeekUserInfo(current UserInfo, peekHeader http.Header, peekBody []byte) UserInfo {
+	peek := ParseUserInfo(peekHeader.Get("subscription-userinfo"))
+	peek = MergeInfo(peek, ParseInfoFromBody(peekBody))
+	return MergeInfo(current, peek)
 }

@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -282,51 +281,19 @@ func ResolveEffectiveRemoteDNSWithWarning(primary, backup string, backupEnabled 
 
 // ---------- subscription download with timeout ----------
 
-// FetchSubscriptionBody downloads a subscription body with a hard
-// timeout (<=0 means 20s). A timeout error names the seconds so the
-// user can see which setting fired.
+// FetchSubscriptionBody downloads a subscription body directly
+// (no env/system proxy) with a hard timeout (<=0 means 20s).
+// Errors are classified and never embed the subscription URL.
+// Routed updates use FetchSubscriptionRouted instead.
 func FetchSubscriptionBody(rawURL string, timeout time.Duration, userAgent string) ([]byte, http.Header, error) {
-	rawURL = strings.TrimSpace(rawURL)
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, nil, fmt.Errorf("订阅地址必须以 http:// 或 https:// 开头")
-	}
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
-	}
-	// Same Accept as Android buildSubscriptionRequest; some
-	// panels content-negotiate (or WAF) on it.
-	req.Header.Set("Accept", "application/yaml,text/yaml,text/plain,application/json,*/*")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, nil, fmt.Errorf("订阅下载超时（%g 秒），可在设置里调大订阅更新超时: %w",
-				timeout.Seconds(), err)
-		}
-		return nil, nil, fmt.Errorf("订阅下载失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, resp.Header.Clone(), &SubscriptionHTTPError{Code: resp.StatusCode}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, nil, fmt.Errorf("订阅下载超时（%g 秒），可在设置里调大订阅更新超时: %w",
-				timeout.Seconds(), err)
-		}
-		return nil, nil, fmt.Errorf("订阅读取失败: %w", err)
-	}
-	return body, resp.Header.Clone(), nil
+	client := &http.Client{Transport: baseSubTransport()}
+	defer client.CloseIdleConnections()
+	return fetchBodyWithClient(ctx, client, rawURL, userAgent, timeout)
 }
 
 // ---------- update check ----------
@@ -343,8 +310,17 @@ type UpdateResult struct {
 }
 
 // CompareVersions compares two semver-ish versions ("v1.2.3",
-// "1.2", "1.2.3-beta.1"): -1, 0 or 1. A release outranks its own
-// prereleases; build metadata (+...) is ignored.
+// "1.2", "1.2.3-beta.1", "1.0.2Beta1"): -1, 0 or 1. Hyphen
+// prereleases rank below their release (semver); build metadata
+// (+...) is ignored.
+//
+// MuBox-Win preview builds carry a BetaN suffix on the CURRENT
+// formal base instead of consuming a formal number (Liu
+// 2026-12-25): formal v1.0.2 -> previews v1.0.2Beta1, Beta2, ...
+// -> verified formal v1.0.3. So a BetaN suffix ranks ABOVE the
+// same-core formal and below the next patch:
+// 1.0.2 < 1.0.2Beta1 < 1.0.2Beta2 < 1.0.3. The suffix is matched
+// case-insensitively and displayed normalised as "BetaN".
 func CompareVersions(a, b string) (int, error) {
 	pa, err := parseVersion(a)
 	if err != nil {
@@ -361,6 +337,15 @@ func CompareVersions(a, b string) (int, error) {
 			}
 			return 1, nil
 		}
+	}
+	// Same core: BetaN preview suffix outranks the plain formal of
+	// the same core (see ordering note above); higher N wins. A
+	// hyphen prerelease still ranks below both.
+	if pa.beta != pb.beta {
+		if pa.beta < pb.beta {
+			return -1, nil
+		}
+		return 1, nil
 	}
 	if pa.pre == "" && pb.pre == "" {
 		return 0, nil
@@ -406,6 +391,33 @@ func CompareVersions(a, b string) (int, error) {
 type parsedVersion struct {
 	core [3]int
 	pre  string
+	// beta is the preview number from a "BetaN" suffix on the core
+	// (1.0.2Beta1 -> 1); 0 means a plain formal version.
+	beta int
+}
+
+// NormalizeVersion returns the canonical display form of a version:
+// "v1.0.2beta1" -> "1.0.2Beta1", "1.0" -> "1.0.0". Unparsable
+// input is returned trimmed but otherwise untouched.
+func NormalizeVersion(v string) string {
+	p, err := parseVersion(v)
+	if err != nil {
+		return strings.TrimSpace(v)
+	}
+	out := fmt.Sprintf("%d.%d.%d", p.core[0], p.core[1], p.core[2])
+	if p.beta > 0 {
+		out += fmt.Sprintf("Beta%d", p.beta)
+	}
+	if p.pre != "" {
+		out += "-" + p.pre
+	}
+	return out
+}
+
+// IsPreviewVersion reports whether v carries a BetaN preview suffix.
+func IsPreviewVersion(v string) bool {
+	p, err := parseVersion(v)
+	return err == nil && p.beta > 0
 }
 
 func parseVersion(v string) (parsedVersion, error) {
@@ -421,6 +433,18 @@ func parseVersion(v string) (parsedVersion, error) {
 		if p.pre == "" {
 			return p, fmt.Errorf("版本号不合法: %s", v)
 		}
+	}
+	// Preview suffix "BetaN" glued to the core: 1.0.2Beta1. Matched
+	// case-insensitively; N must be a positive integer with no
+	// leading zeros so Beta01 cannot alias Beta1.
+	if i := strings.Index(strings.ToLower(s), "beta"); i >= 0 {
+		num := s[i+len("beta"):]
+		s = s[:i]
+		n, err := strconv.Atoi(num)
+		if err != nil || n <= 0 || strconv.Itoa(n) != num {
+			return p, fmt.Errorf("版本号不合法: %s", v)
+		}
+		p.beta = n
 	}
 	if s == "" {
 		return p, fmt.Errorf("版本号不合法: %s", v)
@@ -444,6 +468,37 @@ func parseVersion(v string) (parsedVersion, error) {
 func HasUpdate(current, latest string) bool {
 	cmp, err := CompareVersions(latest, current)
 	return err == nil && cmp > 0
+}
+
+// applyUpdateVerdict fills HasUpdate/Message from the current vs
+// latest comparison — the ONE place update wording is decided, so
+// the API and version.json paths cannot drift. Preview builds
+// (BetaN on the current formal base) are stated as previews, never
+// "already latest" and never offered the older formal download;
+// once the next formal ships (1.0.3 > 1.0.2BetaN) the same preview
+// correctly sees an update. A plain current ahead of the latest
+// formal is stated plainly too, with stale links cleared so the UI
+// cannot offer installing an older formal build.
+func applyUpdateVerdict(res *UpdateResult, current, latest string) {
+	current, latest = NormalizeVersion(current), NormalizeVersion(latest)
+	res.CurrentVersion, res.LatestVersion = current, latest
+	cmp, err := CompareVersions(current, latest)
+	switch {
+	case err == nil && cmp < 0:
+		res.HasUpdate = true
+		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
+	case err == nil && cmp > 0 && IsPreviewVersion(current):
+		// Preview of the next formal, online formal is still the
+		// base (or older): no update, no download button.
+		res.Message = fmt.Sprintf("当前为预览版 v%s，线上最新正式版 v%s", current, latest)
+		res.ReleaseURL, res.DownloadURL = "", ""
+	case err == nil && cmp > 0:
+		res.Message = fmt.Sprintf("当前版本 v%s，高于线上最新正式版 v%s，无需更新", current, latest)
+		res.ReleaseURL, res.DownloadURL = "", ""
+	default:
+		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
+		res.ReleaseURL, res.DownloadURL = "", ""
+	}
 }
 
 // CheckUpdate queries a GitHub "latest release" API endpoint. A 404
@@ -503,12 +558,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 			res.DownloadURL = a.URL
 		}
 	}
-	if HasUpdate(current, latest) {
-		res.HasUpdate = true
-		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
-	} else {
-		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
-	}
+	applyUpdateVerdict(&res, current, latest)
 	return res
 }
 
@@ -577,12 +627,7 @@ func checkVersionJSON(client *http.Client, versionJSONURL, current string) (Upda
 	if res.ReleaseURL == "" {
 		res.ReleaseURL = payload.HTMLURL
 	}
-	if HasUpdate(current, latest) {
-		res.HasUpdate = true
-		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
-	} else {
-		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
-	}
+	applyUpdateVerdict(&res, current, latest)
 	return res, true
 }
 
@@ -949,7 +994,7 @@ func ProbeWhoami(ctx context.Context, services []WhoamiService,
 				}
 			case <-sctx.Done():
 				check.LatencyMs = time.Since(start).Milliseconds()
-				check.Error = fmt.Sprintf("查询超时（%g 秒）", timeout.Seconds())
+				check.Error = fmt.Sprintf("查询超时（%s）", formatApproxSeconds(timeout))
 			}
 			checks[i] = check
 			done <- i

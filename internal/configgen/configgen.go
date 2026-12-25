@@ -175,6 +175,61 @@ type Options struct {
 	BlockProcesses     []string
 	CustomRules        []CustomRule
 	DNSTimeoutSec      int
+	// Throughput A/B knobs (Beta5). TunStack default|system:
+	// "default" writes NO stack field (sing-box 1.15 sing-tun new
+	// stack, the previous behaviour); "system" writes
+	// stack:"system" (old system stack) for comparison. Empty,
+	// illegal and stale gvisor/mixed values all mean default —
+	// gvisor/mixed need with_gvisor (not in our build) and would
+	// only warn + fall back in the kernel, a fake A/B.
+	// TunMTU 1280|1400|1500 (0/illegal = 1400, previous value).
+	// FrontMultiplex injects sing-mux smux (max_connections 4)
+	// into VLESS/Trojan chain-front outbounds only; a front with
+	// its own multiplex config is never overridden, and the exit
+	// / single-node outbound is never injected.
+	TunStack       string
+	TunMTU         int
+	FrontMultiplex bool
+}
+
+// normalizeTunStack whitelists the TUN stack档位: only "system"
+// is explicit; everything else is the default new sing-tun stack.
+func normalizeTunStack(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), "system") {
+		return "system"
+	}
+	return "default"
+}
+
+// normalizeTunMTU whitelists the TUN MTU档位.
+func normalizeTunMTU(v int) int {
+	switch v {
+	case 1280, 1500:
+		return v
+	default:
+		return 1400
+	}
+}
+
+// injectFrontMultiplex adds the A/B smux block to one chain-front
+// outbound. Only VLESS/Trojan carry sing-mux in sing-box (AnyTLS
+// multiplexes internally; HY2/SOCKS/HTTP have no such field), and
+// a node-supplied multiplex block always wins.
+func injectFrontMultiplex(f *node.Node, out map[string]any) {
+	if f.Protocol != "vless" && f.Protocol != "trojan" {
+		return
+	}
+	if f.Multiplex != nil {
+		return // node's own config (even disabled) wins
+	}
+	if _, has := out["multiplex"]; has {
+		return
+	}
+	out["multiplex"] = map[string]any{
+		"enabled":         true,
+		"protocol":        "smux",
+		"max_connections": 4,
+	}
 }
 
 // CustomRule mirrors settings.CustomRule (kept local to avoid import cycle).
@@ -267,7 +322,11 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		for i, f := range opts.Fronts {
 			tag := fmt.Sprintf("front-%d", i)
 			frontTags = append(frontTags, tag)
-			outbounds = append(outbounds, outboundFor(f, tag, opts))
+			frontOut := outboundFor(f, tag, opts)
+			if opts.FrontMultiplex {
+				injectFrontMultiplex(f, frontOut)
+			}
+			outbounds = append(outbounds, frontOut)
 		}
 		if len(frontTags) == 1 {
 			detourTag = frontTags[0]
@@ -326,7 +385,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"listen": mixedListen(opts), "listen_port": opts.MixedPort, "reuse_addr": true,
 	}}
 	if opts.TUNEnabled {
-		inbounds = append([]map[string]any{{
+		tunIn := map[string]any{
 			"type": "tun", "tag": "tun-in",
 			// Stable unique adapter name: the sing-box default
 			// (tun0) collides with other sing-box clients'
@@ -346,11 +405,18 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			// leak protection does not depend on strict_route.
 			"interface_name":           "MuBox",
 			"address":                  []string{"172.19.0.1/30", "fd00::1/126"},
-			"mtu":                      1400,
+			"mtu":                      normalizeTunMTU(opts.TunMTU),
 			"auto_route":               true,
 			"strict_route":             false,
 			"endpoint_independent_nat": true,
-		}}, inbounds...)
+		}
+		// Only the old system stack is written explicitly; the
+		// default档位 omits "stack" so sing-tun uses its new
+		// 1.15 stack (identical to pre-Beta5 configs).
+		if normalizeTunStack(opts.TunStack) == "system" {
+			tunIn["stack"] = "system"
+		}
+		inbounds = append([]map[string]any{tunIn}, inbounds...)
 	}
 
 	// Route rules. Order: DNS hijack first (leak prevention), sniff,

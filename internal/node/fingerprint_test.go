@@ -65,3 +65,21 @@ func TestFingerprintMatchesRefAndDetail(t *testing.T) {
 		t.Fatalf("uTLS fp must stay separate, got %q", d.FP)
 	}
 }
+
+// Subscription changed=判定: fingerprint set comparison ignores
+// order, duplicates and renames; parameter changes flip it.
+func TestFingerprintSetChanged(t *testing.T) {
+	a := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@jp.example.com:443?security=reality&pbk=abc&sid=01#日本01")
+	b := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@hk.example.com:443?security=reality&pbk=abc&sid=01#香港01")
+	aRenamed := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@jp.example.com:443?security=reality&pbk=abc&sid=01#JP-renamed")
+	if FingerprintSetChanged([]*Node{a, b}, []*Node{b, aRenamed, a}) {
+		t.Fatal("reorder/duplicate/rename must be changed=false")
+	}
+	c := mustParse(t, "vless://11111111-2222-4333-8444-555555555555@sg.example.com:443?security=reality&pbk=abc&sid=01#新加坡01")
+	if !FingerprintSetChanged([]*Node{a, b}, []*Node{a, c}) {
+		t.Fatal("replaced node must be changed=true")
+	}
+	if !FingerprintSetChanged(nil, []*Node{a}) || FingerprintSetChanged(nil, nil) {
+		t.Fatal("empty-set edges wrong")
+	}
+}

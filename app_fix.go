@@ -54,6 +54,14 @@ type ManualNodeEdit struct {
 	Fields     node.EditFields       `json:"fields"`
 	FrontNames []string              `json:"frontNames"`
 	Candidates []ManualNodeCandidate `json:"candidates"`
+	// MissingFronts: this exit's unresolvable checked-front refs
+	// (Beta7 red placeholder rows atop the chain tab; they have
+	// no candidate row because the node is gone). Includes combo
+	// refs whose exit is this node.
+	MissingFronts []settings.MissingChainFrontRef `json:"missingFronts"`
+	// OtherMissingExits: other exits that also hold missing refs,
+	// so the chain tab can offer switching straight to them.
+	OtherMissingExits []string `json:"otherMissingExits"`
 }
 
 // isManualNode: built-in manual group, legacy empty group, or a
@@ -79,6 +87,7 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 	defer a.mu.Unlock()
 	edit := ManualNodeEdit{
 		ID: id, FrontNames: []string{}, Candidates: []ManualNodeCandidate{},
+		MissingFronts: []settings.MissingChainFrontRef{}, OtherMissingExits: []string{},
 	}
 	idx := a.indexByIDLocked(id)
 	if idx < 0 {
@@ -87,6 +96,18 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 	self := a.nodes[idx]
 	edit.Name = self.Name
 	edit.Fields = self.Fields()
+	// Missing refs are reported even for a non-manual exit: the
+	// red rows + clear path must work wherever the stale check
+	// lives, not only on editable manual exits.
+	seenOther := map[string]bool{}
+	for _, m := range a.settings.MissingChainFrontRefs(a.nodes) {
+		if m.Exit == self.Name {
+			edit.MissingFronts = append(edit.MissingFronts, m)
+		} else if m.Exit != "" && !seenOther[m.Exit] {
+			seenOther[m.Exit] = true
+			edit.OtherMissingExits = append(edit.OtherMissingExits, m.Exit)
+		}
+	}
 	if !a.isManualNode(self) {
 		return edit
 	}
@@ -151,6 +172,52 @@ func (a *App) GetManualNodeEdit(id string) ManualNodeEdit {
 		return a.DelayMs < b.DelayMs
 	})
 	return edit
+}
+
+// ClearMissingRefsResult reports a Beta7 missing-ref clear.
+type ClearMissingRefsResult struct {
+	OK      bool   `json:"ok"`
+	Cleared int    `json:"cleared"`
+	Message string `json:"message"`
+}
+
+// ClearMissingChainFrontRefs removes whitelisted missing
+// chain-front references (advisor red rows: one row or clear
+// all). The settings layer re-validates every target against
+// the current missing list — a resolvable checked front or an
+// unknown ref rejects the whole batch and changes nothing.
+// Only reference records are deleted; normal checks, nodes and
+// subscriptions are untouched. One credential-free log line per
+// exit: chain_missing_ref cleared exit=<exit> count=<n>.
+func (a *App) ClearMissingChainFrontRefs(targets []settings.MissingChainFrontRef) ClearMissingRefsResult {
+	a.mu.Lock()
+	cleared, err := a.settings.ClearMissingChainFrontRefs(a.nodes, targets)
+	if err != nil {
+		a.mu.Unlock()
+		return ClearMissingRefsResult{OK: false, Message: err.Error()}
+	}
+	a.saveSettingsLocked()
+	a.mu.Unlock()
+	perExit := map[string]int{}
+	var exits []string
+	seen := map[string]bool{}
+	for _, tgt := range targets {
+		key := tgt.Exit + "\x00" + tgt.Combo + "\x00" + tgt.Ref
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if perExit[tgt.Exit] == 0 {
+			exits = append(exits, tgt.Exit)
+		}
+		perExit[tgt.Exit]++
+	}
+	sort.Strings(exits)
+	for _, exit := range exits {
+		a.appendLogLine(fmt.Sprintf("chain_missing_ref cleared exit=%s count=%d", exit, perExit[exit]))
+	}
+	return ClearMissingRefsResult{OK: true, Cleared: cleared,
+		Message: fmt.Sprintf("已清除 %d 个失效前置引用，正常勾选不受影响。", cleared)}
 }
 
 // EditManualNode renames a manual node and saves its chain fronts.
@@ -363,6 +430,10 @@ func (a *App) PreviewClipboardImport() ImportPreview {
 		if len(res.Errors) > 0 {
 			msg += "：" + strings.Join(res.Errors, "；")
 		}
+		if line := node.SkippedSummaryLine(res.SkippedNodes); line != "" {
+			msg += "；" + line
+		}
+		a.logSkippedNodes("import", "", res.SkippedNodes)
 		return ImportPreview{Errors: []string{msg}}
 	}
 	a.mu.Lock()
@@ -379,8 +450,9 @@ func (a *App) PreviewClipboardImport() ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "text", Name: "自建节点",
 		NodeCount: len(res.Nodes), Skipped: res.Skipped,
-		Errors: res.Errors, DNSPreResolve: opts.preResolve,
-		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
+		Errors: res.Errors, SkippedLine: node.SkippedSummaryLine(res.SkippedNodes),
+		DNSPreResolve: opts.preResolve,
+		AutoUpdate:    opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
 }
 

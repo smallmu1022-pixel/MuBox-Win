@@ -3,12 +3,15 @@
 /* hidden 必须真隐藏：.fieldRow/.switchRow 的 display:flex 会覆盖浏览器默认 [hidden]，曾导致订阅导入弹窗露出未填充的空下拉 */
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 
 :root {
   --bg-1: #eef3f8;
   --bg-2: #dde7f1;
   --surface: rgba(255, 255, 255, 0.72);
   --surface-strong: rgba(255, 255, 255, 0.88);
+  --dialog-surface: rgba(248, 250, 253, 0.97);
   --surface-muted: rgba(226, 235, 245, 0.75);
   --border: rgba(70, 100, 140, 0.22);
   --text: #16283d;
@@ -22,6 +25,9 @@ html, body { margin: 0; height: 100%; }
   --amber-text: #8f5500;
   --amber-soft: rgba(217, 138, 22, 0.16);
   --danger: #b23a24;
+  --danger-solid: #b23a24;
+  --on-danger: #ffffff;
+  --overlay-bg: rgba(18, 32, 50, 0.48);
   --shadow: 0 12px 32px rgba(40, 70, 110, 0.16), 0 2px 8px rgba(40, 70, 110, 0.10);
   --accent-grad: linear-gradient(135deg, #1c66b4, #5b4bc4);
   --input-bg: rgba(255, 255, 255, 0.85);
@@ -33,7 +39,7 @@ html, body { margin: 0; height: 100%; }
     --bg-1: #0a1120;
     --bg-2: #101a2e;
     --surface: rgba(38, 49, 63, 0.78);
-    --surface-strong: rgba(44, 57, 72, 0.92);
+    --surface-strong: rgba(44, 57, 72, 0.92); --dialog-surface: rgba(38, 49, 63, 0.97);
     --surface-muted: rgba(30, 40, 52, 0.80);
     --border: rgba(160, 185, 215, 0.22);
     --text: #e8f0f8;
@@ -47,6 +53,9 @@ html, body { margin: 0; height: 100%; }
     --amber-text: #f2b95c;
     --amber-soft: rgba(237, 169, 62, 0.18);
     --danger: #f0937d;
+    --danger-solid: #c6452c;
+    --on-danger: #ffffff;
+    --overlay-bg: rgba(0, 0, 0, 0.65);
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
     --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
     --input-bg: rgba(24, 33, 44, 0.85);
@@ -529,11 +538,25 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .overlay {
   position: fixed; inset: 0; z-index: 60;
-  background: rgba(18, 32, 50, 0.38);
+  background: var(--overlay-bg);
+  /* Beta5 弹窗透字修复：遮罩压暗 + 背景模糊（不支持时纯压暗兜底），
+     弹窗底色改近不透明 --dialog-surface，背景文字不可透入叠字。 */
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .overlay[hidden] { display: none; }
-.socksDialog { width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; margin-bottom: 0; }
+.socksDialog {
+  width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; margin-bottom: 0;
+  background: var(--dialog-surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow);
+}
+.socksDialog h2 { color: var(--text); }
+.socksDialog input, .socksDialog select, .socksDialog textarea {
+  background: var(--input-bg); color: var(--text); border-color: var(--border);
+}
+.socksDialog button { color: var(--text); }
+.socksDialog .primaryBtn { color: #fff; }
 
 /* ---------- 国家小旗徽章（CSS 渐变简化旗面，无 emoji；未知代码显示两字母） ---------- */
 .flagIcon {
@@ -970,13 +993,16 @@ html.maximised .overlay { border-radius: 0; }
 /* 动态主题：JS 按系统深浅设置 data-theme（跟随系统时实时切换，250ms 过渡，不重启不重连） */
 html[data-theme="dark"] {
   --bg-1: #0a1120; --bg-2: #101a2e;
-  --surface: rgba(38, 49, 63, 0.78); --surface-strong: rgba(44, 57, 72, 0.92);
+  --surface: rgba(38, 49, 63, 0.78); --surface-strong: rgba(44, 57, 72, 0.92); --dialog-surface: rgba(38, 49, 63, 0.97);
   --surface-muted: rgba(30, 40, 52, 0.80); --border: rgba(160, 185, 215, 0.22);
   --text: #e8f0f8; --muted: #9db2c7; --accent: #5aa7e8;
   --accent-soft: rgba(90, 167, 232, 0.22); --accent-text: #8ec4f2;
   --green: #3ec47c; --green-soft: rgba(62, 196, 124, 0.18);
   --amber: #eda93e; --amber-text: #f2b95c; --amber-soft: rgba(237, 169, 62, 0.18);
   --danger: #f0937d;
+  --danger-solid: #c6452c;
+  --on-danger: #ffffff;
+  --overlay-bg: rgba(0, 0, 0, 0.65);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
   --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
   --input-bg: rgba(24, 33, 44, 0.85);
@@ -1878,11 +1904,11 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .flagIcon.flagSvg svg { display: block; width: 100%; height: 100%; border-radius: inherit; }
 
 /* 更新提示弹窗（安卓流程：有新版才弹） */
-.updatePopupOverlay{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
-.updatePopupCard{width:min(520px,92vw);max-height:82vh;overflow:auto;border-radius:16px;padding:20px;background:var(--surface-strong);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)}
-.updatePopupTitle{font-size:18px;font-weight:700}
-.updatePopupSub{margin-top:6px;opacity:.75;font-size:13px}
-.updatePopupNotes{margin-top:12px;white-space:pre-wrap;font-size:13px;line-height:1.55}
+.updatePopupOverlay{position:fixed;inset:0;z-index:90;background:var(--overlay-bg);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px}
+.updatePopupCard{width:min(520px,92vw);max-height:82vh;overflow:auto;border-radius:20px;padding:20px;background:var(--dialog-surface);color:var(--text);border:1px solid var(--border);box-shadow:var(--shadow);font-family:inherit}
+.updatePopupTitle{font-size:18px;font-weight:700;color:var(--text)}
+.updatePopupSub{margin-top:6px;color:var(--muted);font-size:13px}
+.updatePopupNotes{margin-top:12px;white-space:pre-wrap;font-size:13px;line-height:1.55;color:var(--text);overflow-wrap:anywhere}
 .updatePopupBtns{margin-top:16px;display:flex;gap:10px;justify-content:flex-end}
 
 /* 节点页两处间距（Liu 确认预览图：工具栏与分组分开，滚动条不要挨着分组，其他不动）。
@@ -2018,10 +2044,201 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
   #manualEditPanel .candidateList { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* 内存优化（Liu 220.9MB 截图）：合并机场 191 张卡片/链式候选 191 行
-   全量在 DOM 里（搜索/排序/测速/勾选都靠它，不能虚拟化丢节点），
-   但离屏卡片不做布局/绘制，Chromium 只渲染视口附近的，
-   滚动到哪渲染到哪。contain-intrinsic-size 给占位高度防滚动条跳。
-   节点卡约 44px（双排紧凑行），候选行 min-height 50px。 */
-.nodeRow { content-visibility: auto; contain-intrinsic-size: auto 44px; }
-#manualEditPanel .candidateRow { content-visibility: auto; contain-intrinsic-size: auto 50px; }
+
+/* 上轮 content-visibility 已移除：实测合并页停留 1 分钟仍
+   233.3MB/渲染 114.2MB，Chromium 不回收已渲染卡片；虚拟列表
+   后 DOM 只剩可视+缓冲约 40 张，再叠 contain-intrinsic-size
+   占位高度会污染行高实测校准、引起滚动跳动，无额外收益。 */
+/* 虚拟列表（内存优化第二步）：spacer 撑全量总高保滚动条长度，
+   window 绝对定位只装可视+缓冲卡片。卡片/行样式、列数、间距
+   与全量渲染时完全一致，只改容器结构，不改外观。 */
+.virtSpacer { position: relative; }
+.nodeList.virtSpacer { display: block; }
+.nodeListWindow {
+  position: absolute; left: 0; right: 0; top: 0;
+  align-content: start; will-change: transform;
+}
+#manualEditPanel .candidateList { display: block; }
+.candidateListWindow {
+  position: absolute; left: 0; right: 0; top: 0;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start; gap: 7px; will-change: transform;
+}
+@media (max-width: 620px) {
+  .candidateListWindow { grid-template-columns: minmax(0, 1fr); }
+}
+.virtSpacer, .nodeListWindow, .candidateListWindow { overflow-anchor: none; }
+
+/* ---------- 智能顾问：动态顾问猫 + 建议面板 ---------- */
+.catWrap { position: relative; }
+.advisorCat {
+  /* Beta3 (Liu preview-confirmed): 56px card at bottom-right,
+     ~85px lower than the old vertically-centred 84px card;
+     bottom aligns just below the big-cat circle, clear of the
+     chain line and traffic card. Whole card stays clickable. */
+  position: absolute; right: 6px; bottom: 22px;
+  width: 56px; padding: 4px 2px 3px; border-radius: 16px;
+  border: 2px solid var(--accent); background: var(--surface-strong);
+  box-shadow: var(--shadow); color: var(--accent-text);
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  cursor: pointer;
+}
+.advisorCat:hover { background: var(--accent-soft); }
+.advisorCatImg {
+  width: 32px; height: 32px; object-fit: contain; pointer-events: none;
+  animation: advisorCatFloat 3.2s ease-in-out infinite;
+  transform-origin: 50% 85%;
+}
+@keyframes advisorCatFloat {
+  0%, 100% { transform: translateY(0) rotate(-1.6deg); }
+  50% { transform: translateY(-4px) rotate(1.6deg); }
+}
+/* 托盘隐藏/document.hidden 时暂停动画，不唤醒渲染进程 */
+body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .advisorCatImg { animation: none; }
+}
+.advisorCatLabel { font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.advisorBadge {
+  position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px;
+  padding: 0 5px; border-radius: 999px; background: #d9442c; color: #fff;
+  font-size: 12px; font-weight: 700; line-height: 20px; text-align: center;
+  border: 2px solid var(--surface-strong);
+}
+.advisorBubble {
+  position: absolute; right: 0; bottom: calc(100% + 8px); white-space: nowrap;
+  background: var(--surface-strong); color: var(--text); border: 1px solid var(--border);
+  border-radius: 14px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+  box-shadow: var(--shadow); pointer-events: none;
+}
+.agentTitleRow { flex-wrap: wrap; }
+.agentSubtitle { color: var(--muted); font-size: 13px; margin-right: auto; }
+.agentStatusCard { padding: 14px 18px; margin-bottom: 14px; }
+.agentStatusGrid { display: grid; grid-template-columns: 1.3fr 1fr 1fr 0.8fr; gap: 14px; align-items: start; }
+.agentStatusKey { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: block; }
+.agentStatusVal { font-size: 16px; font-weight: 700; color: var(--text); word-break: break-all; }
+.agentSummaryWarn { color: var(--amber-text); }
+.agentSummaryGood { color: var(--green); }
+.agentCards { display: flex; flex-direction: column; gap: 12px; }
+.agentCard { padding: 16px 18px; margin-bottom: 0; }
+.agentCardHead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.agentTag {
+  flex: 0 0 auto; padding: 3px 12px; border-radius: 999px;
+  font-size: 13px; font-weight: 700;
+}
+.agentTag.critical { background: rgba(217, 68, 44, 0.16); color: var(--danger); }
+.agentTag.warning { background: var(--amber-soft); color: var(--amber-text); }
+.agentTag.info { background: var(--green-soft); color: var(--green); }
+.agentCardTitle { font-size: 17px; font-weight: 700; color: var(--text); }
+.agentEvidence { color: var(--muted); font-size: 14px; line-height: 1.65; margin: 4px 0; }
+.agentRecommend { color: var(--text); font-size: 14px; line-height: 1.65; margin: 4px 0 10px; }
+.agentCardBtns { display: flex; gap: 10px; }
+.agentEmpty { color: var(--muted); text-align: center; padding: 28px 0; font-size: 15px; }
+
+/* ---------- toast 提示条（Beta2 通道，Beta4 位置修正） ----------
+   刘截图判定 Beta3 窗口左上角贴顶压侧边栏为错位；按确认预览图
+   A 方案移内容区左上、配置/节点胶囊下方空白。坐标核对（800x600）：
+   侧栏 148 + 左边距 8 + 内容左内边距 14 = 内容左缘 170px；
+   状态行约 10–41px、胶囊行约 59–91px，top:118px 在胶囊下方
+   留 27px，不压侧边栏/状态行/胶囊文字，不贴顶。宽 340px
+   右缘 510px，只靠大猫圆圈左上空白。长消息已在 JS 改走主题
+   对话框；toast 本身限高滚动、任意断行，红色警告完整显示。 */
+.toastStack {
+  position: fixed; top: 118px; left: 170px;
+  z-index: 300; display: flex; flex-direction: column; gap: 8px;
+  align-items: flex-start; pointer-events: none;
+  width: min(340px, calc(100vw - 190px));
+  max-height: calc(100vh - 138px); overflow-y: auto;
+}
+.toast {
+  pointer-events: auto; max-width: 100%;
+  max-height: 180px; overflow-y: auto;
+  background: var(--surface-strong); color: var(--text);
+  border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 9px 14px;
+  font-size: 13px; line-height: 1.5; white-space: pre-line;
+  overflow-wrap: anywhere; word-break: break-word; text-align: left;
+  animation: toastIn 200ms ease-out;
+}
+.toast.success { border-color: var(--green); }
+.toast.error { border-color: var(--danger); color: var(--danger); }
+.toast.progress { border-color: var(--accent); }
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- 统一主题对话框（Beta4：结果/提示/确认共用） ----------
+   复用 .overlay + .card.socksDialog 组件；底色/文字/边框/阴影
+   全走主题变量，浅色 :root 与深色 html[data-theme="dark"] /
+   prefers-color-scheme 两套变量自动跟随。普通确定 .primaryBtn
+   主题蓝渐变，删除/覆盖确认 .dangerBtn 红色实底。 */
+.themedDialogOverlay { z-index: 320; }
+.resultDialog {
+  width: min(460px, 94vw); padding: 20px 22px 16px;
+  background: var(--dialog-surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 20px;
+  box-shadow: var(--shadow);
+  font-family: inherit;
+}
+.resultDialog h2 {
+  font-size: 17px; font-weight: 700; color: var(--text);
+  margin: 0 0 12px;
+}
+.resultDialog h2.dialogTitleError { color: var(--danger); }
+.resultDialog h2.dialogTitleWarn { color: var(--amber-text); }
+.resultBody {
+  font-size: 14px; line-height: 1.65; color: var(--text);
+  max-height: 62vh; overflow-y: auto;
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.resultBody .resultLine { margin: 0 0 8px; white-space: pre-line; }
+.resultBody .resultLine.warn { color: var(--amber-text); }
+.resultBody .resultLine.mutedLine { color: var(--muted); }
+.resultBody .resultLine.errorLine { color: var(--danger); }
+.resultActions { justify-content: flex-end; margin: 14px 0 0; }
+.resultActions button { min-width: 96px; border-radius: 12px; }
+.resultActions .dangerBtn {
+  background: var(--danger-solid); border-color: var(--danger-solid);
+  color: var(--on-danger); font-weight: 600;
+}
+.resultActions .dangerBtn:hover { background: var(--danger-solid); opacity: 0.88; }
+/* Beta4 浮层圆角统一预览图 20px（压过早先紧凑层 16px） */
+.socksDialog, .updatePopupCard { border-radius: 20px; }
+.resultActions button:focus-visible, .socksDialog button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+
+/* Beta7 失效前置引用区：链式 tab 顶部红标占位行，主题变量
+   驱动（--danger/--danger-solid/--on-danger 浅深两套齐备） */
+.missingFrontSection {
+  border: 1px solid var(--danger); border-radius: 14px;
+  background: var(--surface-strong); color: var(--text);
+  padding: 10px 12px; margin: 8px 0 10px;
+}
+.missingFrontSection[hidden] { display: none; }
+.missingFrontHead {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.missingFrontTitle { font-weight: 700; color: var(--danger); font-size: 13.5px; }
+.missingFrontClearAll {
+  background: var(--danger-solid); border-color: var(--danger-solid);
+  color: var(--on-danger); font-weight: 600; white-space: nowrap;
+}
+.missingFrontDesc { margin: 6px 0 8px; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+.missingFrontRow {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 2px; border-top: 1px solid var(--border);
+}
+.missingFrontBadge {
+  background: var(--danger-solid); color: var(--on-danger);
+  border-radius: 999px; padding: 2px 9px;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap;
+}
+.missingFrontRef { flex: 1 1 auto; min-width: 0; word-break: break-all; font-size: 13px; color: var(--text); }
+.missingFrontClearBtn { color: var(--danger); border-color: var(--danger); white-space: nowrap; }
+.missingFrontOther {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+  margin-top: 8px; font-size: 12.5px; color: var(--muted);
+}
+.missingFrontExitBtn { color: var(--danger); border-color: var(--danger); }

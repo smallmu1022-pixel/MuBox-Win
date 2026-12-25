@@ -33,9 +33,16 @@ const (
 	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
-	DNSStrategyAuto         = "auto"
-	DNSStrategyIPv4Only     = "ipv4_only"
-	DNSStrategyIPv6Only     = "ipv6_only"
+	// sing-box 1.15: sing-tun ships a new TCP/IP stack used when
+	// the deprecated "stack" option is absent; stack:"system"
+	// selects the old system stack. gvisor/mixed need the
+	// with_gvisor build tag (not in our build) and would only
+	// warn + fall back, so they are NOT offered as档位.
+	DefaultTunStack     = "default" // new sing-tun stack, no stack field written
+	DefaultTunMTU       = 1400      // current TUN MTU
+	DNSStrategyAuto     = "auto"
+	DNSStrategyIPv4Only = "ipv4_only"
+	DNSStrategyIPv6Only = "ipv6_only"
 )
 
 // ProcessExit pins one process to a named exit node (smart mode only).
@@ -125,6 +132,14 @@ type Settings struct {
 	// candidates gain the same merged view. Display only — nodes,
 	// groups and subscription updates stay per-group.
 	MergedSubscriptions bool `json:"mergedSubscriptions"`
+	// Throughput A/B knobs (Beta5, Liu speed-test round). Defaults
+	// equal the previous hard-coded behaviour exactly: default
+	// (new sing-tun) stack, MTU 1400, no injected front multiplex.
+	// Changing any
+	// of them needs a reconnect to take effect.
+	TunStack       string `json:"tunStack"`       // default (new sing-tun stack) | system (old stack)
+	TunMTU         int    `json:"tunMtu"`         // 1280|1400|1500
+	FrontMultiplex bool   `json:"frontMultiplex"` // inject smux on VLESS/Trojan chain fronts
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -175,6 +190,7 @@ func Default() Settings {
 		DNSStrategy:  DefaultDNSStrategy,
 		DelayTestURL: DefaultDelayTestURL,
 		TakeoverMode: "tun", DNSTimeoutSec: 10,
+		TunStack: DefaultTunStack, TunMTU: DefaultTunMTU,
 	}
 }
 
@@ -271,6 +287,23 @@ func (s *Settings) Normalize() {
 	case "tun", "proxy", "system":
 	default:
 		s.TakeoverMode = "tun"
+	}
+	// Throughput A/B knobs: old files lack the fields (zero
+	// values) and any illegal value falls back to the previous
+	// hard-coded behaviour, never to an untested档位.
+	s.TunStack = strings.ToLower(strings.TrimSpace(s.TunStack))
+	switch s.TunStack {
+	case "default", "system":
+	default:
+		// Includes stale gvisor/mixed values: without with_gvisor
+		// they would silently fall back in the kernel, so the
+		// setting itself falls back to default explicitly.
+		s.TunStack = DefaultTunStack
+	}
+	switch s.TunMTU {
+	case 1280, 1400, 1500:
+	default:
+		s.TunMTU = DefaultTunMTU
 	}
 	switch s.DNSTimeoutSec {
 	case 3, 5, 10, 20:
@@ -392,6 +425,25 @@ func (s *Settings) Normalize() {
 		if _, ok := s.ChainFrontsByExit[s.ChainExit]; !ok {
 			s.ChainFrontsByExit[s.ChainExit] = append([]string(nil), s.ChainFronts...)
 		}
+	}
+}
+
+// EffectiveTunStack returns the whitelisted TUN stack even when
+// Normalize has not run (connect log / configgen input).
+func (s Settings) EffectiveTunStack() string {
+	if strings.EqualFold(strings.TrimSpace(s.TunStack), "system") {
+		return "system"
+	}
+	return DefaultTunStack
+}
+
+// EffectiveTunMTU returns the whitelisted TUN MTU.
+func (s Settings) EffectiveTunMTU() int {
+	switch s.TunMTU {
+	case 1280, 1500:
+		return s.TunMTU
+	default:
+		return DefaultTunMTU
 	}
 }
 
@@ -589,6 +641,127 @@ func (s *Settings) MigrateChainFrontRefs(nodes []*node.Node) (rewritten, kept, t
 		s.Combos[i].Fronts = migrate(append([]string(nil), s.Combos[i].Fronts...))
 	}
 	return rewritten, kept, total
+}
+
+// MissingChainFrontRef is one checked front reference that no
+// longer resolves to any node, with the exit it belongs to.
+// Ref is a fingerprint ID or legacy name — never credentials.
+type MissingChainFrontRef struct {
+	Exit  string `json:"exit"`            // exit node name the fronts belong to
+	Combo string `json:"combo,omitempty"` // combo name when the ref lives in a combo, else ""
+	Ref   string `json:"ref"`
+}
+
+// MissingChainFrontRefs scans every stored chain-front reference
+// (per-exit map, legacy mirror, combos) and returns the ones that
+// no longer resolve, deduped by exit+combo+ref. Beta3: the
+// advisor previously only saw the selected exit's fronts, so a
+// front invalidated on another exit (Liu log: kept 40/41 after a
+// subscription update) was invisible until that exit was used.
+// References are reported, never dropped.
+func (s Settings) MissingChainFrontRefs(nodes []*node.Node) []MissingChainFrontRef {
+	var out []MissingChainFrontRef
+	seen := map[string]bool{}
+	scan := func(exit, combo string, refs []string) {
+		for _, ref := range refs {
+			ref = strings.TrimSpace(ref)
+			if ref == "" {
+				continue
+			}
+			if _, err := FindNodeRef(nodes, ref); err == nil {
+				continue
+			}
+			key := exit + "\x00" + combo + "\x00" + ref
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, MissingChainFrontRef{Exit: exit, Combo: combo, Ref: ref})
+		}
+	}
+	exits := make([]string, 0, len(s.ChainFrontsByExit))
+	for exit := range s.ChainFrontsByExit {
+		exits = append(exits, exit)
+	}
+	sort.Strings(exits)
+	for _, exit := range exits {
+		scan(exit, "", s.ChainFrontsByExit[exit])
+	}
+	// Legacy mirror duplicates the last-edited exit; dedupe by
+	// exit+ref above keeps it from double-reporting.
+	scan(s.ChainExit, "", s.ChainFronts)
+	for _, c := range s.Combos {
+		scan(c.ExitNode, c.Name, c.Fronts)
+	}
+	return out
+}
+
+// ClearMissingChainFrontRefs removes exactly the requested
+// references, whitelist-validated against the current missing
+// list: every target (exit+combo+ref) must really be a missing
+// reference right now, otherwise nothing is removed and an error
+// is returned — a resolvable (normal checked) front can never be
+// cleared through this path. Beta7: the advisor card / chain
+// picker red rows clear one ref or all of them; normal checks,
+// nodes and subscriptions are untouched. A per-exit ref is
+// removed from the per-exit map and, when it is the legacy
+// mirror's exit, from the mirror too; a combo ref is removed
+// only from that combo. Returns how many references were cleared.
+func (s *Settings) ClearMissingChainFrontRefs(nodes []*node.Node, targets []MissingChainFrontRef) (int, error) {
+	if len(targets) == 0 {
+		return 0, fmt.Errorf("没有要清除的失效引用")
+	}
+	missing := map[string]bool{}
+	for _, m := range s.MissingChainFrontRefs(nodes) {
+		missing[m.Exit+"\x00"+m.Combo+"\x00"+m.Ref] = true
+	}
+	seen := map[string]bool{}
+	var clean []MissingChainFrontRef
+	for _, tgt := range targets {
+		tgt.Exit = strings.TrimSpace(tgt.Exit)
+		tgt.Combo = strings.TrimSpace(tgt.Combo)
+		tgt.Ref = strings.TrimSpace(tgt.Ref)
+		key := tgt.Exit + "\x00" + tgt.Combo + "\x00" + tgt.Ref
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !missing[key] {
+			return 0, fmt.Errorf("引用不是当前失效引用，已拒绝清除: %s → %s", tgt.Exit, tgt.Ref)
+		}
+		clean = append(clean, tgt)
+	}
+	drop := func(refs []string, ref string) []string {
+		out := refs[:0]
+		for _, r := range refs {
+			if strings.TrimSpace(r) != ref {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	for _, tgt := range clean {
+		if tgt.Combo != "" {
+			for i := range s.Combos {
+				if s.Combos[i].Name == tgt.Combo && s.Combos[i].ExitNode == tgt.Exit {
+					s.Combos[i].Fronts = drop(append([]string(nil), s.Combos[i].Fronts...), tgt.Ref)
+				}
+			}
+			continue
+		}
+		if fronts, ok := s.ChainFrontsByExit[tgt.Exit]; ok {
+			fronts = drop(append([]string(nil), fronts...), tgt.Ref)
+			if len(fronts) == 0 {
+				delete(s.ChainFrontsByExit, tgt.Exit)
+			} else {
+				s.ChainFrontsByExit[tgt.Exit] = fronts
+			}
+		}
+		if s.ChainExit == tgt.Exit {
+			s.ChainFronts = drop(append([]string(nil), s.ChainFronts...), tgt.Ref)
+		}
+	}
+	return len(clean), nil
 }
 
 // ResolveFronts resolves chain front references (fingerprint IDs;

@@ -75,7 +75,7 @@ func Download(rawURL, destPath string, opts Options) error {
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("规则集下载超时（%g 秒）: %w", timeout.Seconds(), err)
+			return fmt.Errorf("规则集下载超时（约%.1f秒）: %w", timeout.Seconds(), err)
 		}
 		return fmt.Errorf("规则集下载失败: %w", err)
 	}
@@ -86,7 +86,7 @@ func Download(rawURL, destPath string, opts Options) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("规则集下载超时（%g 秒）: %w", timeout.Seconds(), err)
+			return fmt.Errorf("规则集下载超时（约%.1f秒）: %w", timeout.Seconds(), err)
 		}
 		return fmt.Errorf("规则集读取失败: %w", err)
 	}

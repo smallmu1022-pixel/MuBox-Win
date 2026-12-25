@@ -49,10 +49,13 @@ func selectDetourMember(member string) error {
 	return nil
 }
 
-func (a *App) chainStillActive(frontNames []string) bool {
+// chainStillActive reports whether the connection that launched
+// this probe is still the running one: same connect generation
+// (user disconnect/switch/reconnect all bump it) and same fronts.
+func (a *App) chainStillActive(gen uint64, frontNames []string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.engine.Running() || len(a.activeChain) != len(frontNames) {
+	if gen != a.connectGen || !a.engine.Running() || len(a.activeChain) != len(frontNames) {
 		return false
 	}
 	for i := range frontNames {
@@ -107,7 +110,14 @@ func currentChainFront(frontNames []string) (name, mode string) {
 
 // chainProbeAsync runs the post-connect discriminating probe and,
 // for multi-front chains, the front failover described above.
-func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, frontLabels []string) {
+// pinnedHosts non-empty means this connection pinned pre-resolved
+// IPs (DNS 覆写): a final probe failure then triggers the one-shot
+// domain-dialing fallback (app_dns_pin.go). pinFallback marks the
+// probe of that fallback rebuild itself: success logs recovered,
+// failure logs still_failed and never loops. With no fronts this
+// is the single-node pinned probe (only launched when pinned or
+// fallback, so 覆写-off single nodes keep zero extra probes).
+func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, frontLabels []string, gen uint64, pinnedHosts []string, pinFallback bool) {
 	// label renders a front for logs: name（source·fp8） when the
 	// parallel labels slice is present, plain name otherwise.
 	label := func(name string) string {
@@ -120,22 +130,48 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 	}
 	start := time.Now()
 	err := probeViaProxyErr(port, testURL)
+	if len(frontNames) == 0 {
+		// Single node, probed only because IPs were pinned (or
+		// this is the fallback rebuild verifying recovery).
+		if err == nil {
+			a.chainLog("node probe ok exit=%s ms=%d", exitName, time.Since(start).Milliseconds())
+			if pinFallback {
+				a.chainLog("dns_pin_fallback recovered exit=%s (domain dialing works)", exitName)
+			}
+			return
+		}
+		a.chainLog("node probe FAILED exit=%s err=%v", exitName, err)
+		if pinFallback {
+			a.chainLog("dns_pin_fallback still_failed exit=%s err=%v (pinned IP and domain both failed)", exitName, err)
+		} else {
+			a.maybePinFallback(gen, pinnedHosts, exitName)
+		}
+		return
+	}
 	frontName, frontMode := currentChainFront(frontNames)
 	if err == nil {
 		a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
 			exitName, label(frontName), frontMode, time.Since(start).Milliseconds())
+		if pinFallback {
+			a.chainLog("dns_pin_fallback recovered exit=%s (domain dialing works)", exitName)
+		}
 		return
 	}
 	if len(frontNames) < 2 {
 		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v",
 			exitName, label(frontName), frontMode, err)
+		if pinFallback {
+			a.chainLog("dns_pin_fallback still_failed exit=%s err=%v (pinned IP and domain both failed)", exitName, err)
+		} else {
+			a.maybePinFallback(gen, pinnedHosts, exitName)
+		}
 		return
 	}
 	a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v (trying %d fronts)",
 		exitName, label(frontName), frontMode, err, len(frontNames))
 	lastErr := err
 	for i, name := range frontNames {
-		if !a.chainStillActive(frontNames) {
+		if !a.chainStillActive(gen, frontNames) {
 			return
 		}
 		member := fmt.Sprintf("front-%d", i)
@@ -147,10 +183,13 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		if perr := probeViaProxyErrTimeout(port, testURL, 5*time.Second); perr == nil {
 			a.chainLog("chain front switched exit=%s front=%s ms=%d (pinned %s, then auto)",
 				exitName, label(name), time.Since(probeStart).Milliseconds(), chainFrontPinWindow)
+			if pinFallback {
+				a.chainLog("dns_pin_fallback recovered exit=%s (domain dialing works)", exitName)
+			}
 			// Return to urltest auto after the pin window, unless
 			// the user disconnected or reconnected another chain.
 			time.AfterFunc(chainFrontPinWindow, func() {
-				if a.chainStillActive(frontNames) {
+				if a.chainStillActive(gen, frontNames) {
 					if serr := selectDetourMember("front"); serr == nil {
 						name, mode := currentChainFront(frontNames)
 						a.chainLog("chain front returned to auto exit=%s front=%s front_mode=%s",
@@ -164,11 +203,19 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 			a.chainLog("chain front failed exit=%s front=%s err=%v", exitName, label(name), perr)
 		}
 	}
-	if a.chainStillActive(frontNames) {
+	if a.chainStillActive(gen, frontNames) {
 		_ = selectDetourMember("front")
 	}
 	a.chainLog("chain probe FAILED exit=%s all %d fronts failed err=%v",
 		exitName, len(frontNames), lastErr)
+	// Front failover exhausted: only now may a pinned-IP failure
+	// fall back to domain dialing (once, generation-checked), so
+	// front switching never storms into rebuilds.
+	if pinFallback {
+		a.chainLog("dns_pin_fallback still_failed exit=%s err=%v (pinned IP and domain both failed)", exitName, lastErr)
+	} else {
+		a.maybePinFallback(gen, pinnedHosts, exitName)
+	}
 }
 
 // clashNow returns the "now" member of a clash_api proxy group.

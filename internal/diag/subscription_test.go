@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -129,5 +130,26 @@ func TestFetchSubscriptionRotatedStopsAndExhausts(t *testing.T) {
 		func(b []byte) bool { return strings.Contains(string(b), "vless://") })
 	if err != nil || string(body) != "vless://node" || calls != 2 {
 		t.Fatalf("no-nodes rotation: %q err=%v calls=%d", body, err, calls)
+	}
+}
+
+// Beta3: route budgets must render with one decimal in user-facing
+// timeout text (Liu log showed "路线预算 9.579642728 秒").
+func TestFormatApproxSecondsOneDecimal(t *testing.T) {
+	if got := formatApproxSeconds(9579642728 * time.Nanosecond); got != "约9.6秒" {
+		t.Fatalf("formatApproxSeconds = %q, want 约9.6秒", got)
+	}
+	if got := formatApproxSeconds(30 * time.Second); got != "约30.0秒" {
+		t.Fatalf("formatApproxSeconds = %q, want 约30.0秒", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-ctx.Done()
+	err := classifyFetchErr(ctx, context.DeadlineExceeded, "https://example.com/sub?token=SECRET", 8571428572*time.Nanosecond)
+	if !strings.Contains(err.Error(), "路线预算约8.6秒") {
+		t.Fatalf("timeout message = %q, want 路线预算约8.6秒", err.Error())
+	}
+	if strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "8571428572") {
+		t.Fatalf("timeout message leaks token/raw budget: %q", err.Error())
 	}
 }
