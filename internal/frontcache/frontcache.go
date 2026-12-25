@@ -428,6 +428,23 @@ func (c *Cache) Warmup(hosts []string) int {
 	return done
 }
 
+// Invalidate drops cached answers for hosts (pin-fallback: the
+// pinned IP proved blocked/wrong, so the next pre-resolution must
+// re-query instead of re-pinning the same answer). Returns how
+// many entries were dropped.
+func (c *Cache) Invalidate(hosts []string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dropped := 0
+	for _, h := range hosts {
+		if _, ok := c.entries[h]; ok {
+			delete(c.entries, h)
+			dropped++
+		}
+	}
+	return dropped
+}
+
 // Cached reports whether host has a fresh (inside its DNS TTL) cached IP —
 // the discriminating signal that pre-resolution actually hit.
 func (c *Cache) Cached(host string) bool {

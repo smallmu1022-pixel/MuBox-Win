@@ -107,6 +107,11 @@ type Snapshot struct {
 	ChainProbeFailed bool `json:"chainProbeFailed"`
 	ChainProbeMs     int  `json:"chainProbeMs"`
 	FrontFailCount   int  `json:"frontFailCount"` // "chain front failed" lines in log tail
+	// DNSPinFallback is the latest pin-fallback verdict parsed
+	// from the log: "recovered" (pinned IP probe failed, domain
+	// rebuild works), "failed" (pinned and domain both failed),
+	// "" none/superseded by a newer connect or disconnect.
+	DNSPinFallback string `json:"dnsPinFallback"`
 
 	FailoverEnabled    bool            `json:"failoverEnabled"`
 	FailoverCandidates []CandidateInfo // configured candidates; empty = same-group fallback

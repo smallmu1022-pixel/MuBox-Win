@@ -122,6 +122,16 @@ type App struct {
 	saveWritten       uint64
 	frontNameCache    string // clash_api current-front cache (status poll)
 	frontNameAt       time.Time
+	// DNS pin fallback (Beta3): connectGen increments on every
+	// start/disconnect so a post-connect probe from a superseded
+	// connection can never trigger a fallback rebuild against the
+	// user's newer connection. pinnedHosts are the server domains
+	// whose pre-resolved IP was pinned into the running config
+	// (DNS 覆写 on); empty when 覆写 off. pinFallbackUsed caps the
+	// automatic domain rebuild at once per user-initiated connect.
+	connectGen      uint64
+	pinnedHosts     []string
+	pinFallbackUsed bool
 }
 
 func NewApp() *App {
@@ -513,24 +523,36 @@ func (a *App) ListProcesses() []string {
 
 // ---------- connect ----------
 
-func (a *App) buildConfigLocked() ([]byte, []string, error) {
+// buildConfigLocked builds the config for the current selection,
+// pinning pre-resolved IPs where DNS 覆写 is on. The third return
+// lists the server domains actually pinned (empty when 覆写 off or
+// resolution missed) so the post-connect probe can fall back to
+// domain dialing if a pinned IP turns out blocked/wrong.
+func (a *App) buildConfigLocked() ([]byte, []string, []string, error) {
+	return a.buildConfigLockedOpts(false)
+}
+
+// buildConfigLockedOpts with noPin=true never pins: every outbound
+// keeps its domain and the kernel bootstrap resolver dials fresh.
+// Used only by the pin-fallback rebuild (app_dns_pin.go).
+func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, error) {
 	if a.selected < 0 || a.selected >= len(a.nodes) {
-		return nil, nil, fmt.Errorf("请先导入并选择节点")
+		return nil, nil, nil, fmt.Errorf("请先导入并选择节点")
 	}
 	exit := a.nodes[a.selected]
 	if a.nodeDisabledLocked(exit) {
-		return nil, nil, fmt.Errorf("当前节点所属分组已禁用，请先启用分组或改选节点")
+		return nil, nil, nil, fmt.Errorf("当前节点所属分组已禁用，请先启用分组或改选节点")
 	}
 	fronts, err := a.settings.ResolveFronts(a.nodes, exit)
 	if err == nil {
 		for _, f := range fronts {
 			if a.nodeDisabledLocked(f) {
-				return nil, nil, fmt.Errorf("链式前置 %s 所属分组已禁用（不会静默直连）", f.Name)
+				return nil, nil, nil, fmt.Errorf("链式前置 %s 所属分组已禁用（不会静默直连）", f.Name)
 			}
 		}
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	smart := a.settings.Mode == settings.ModeSmart
 	var direct []string
@@ -539,11 +561,11 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		direct = a.settings.DirectProcesses
 		resolved, err := a.settings.ResolveProcessExits(a.nodes)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for _, r := range resolved {
 			if a.nodeDisabledLocked(r.Node) {
-				return nil, nil, fmt.Errorf("进程 %s 的指定出口 %s 所属分组已禁用（不会静默直连）", r.Process, r.Node.Name)
+				return nil, nil, nil, fmt.Errorf("进程 %s 的指定出口 %s 所属分组已禁用（不会静默直连）", r.Process, r.Node.Name)
 			}
 			exits = append(exits, configgen.ProcessExit{Process: r.Process, Node: r.Node})
 		}
@@ -609,7 +631,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		// whose pre-resolution missed dialed by domain and
 		// worked. Airport IPs rotate and the cache outlived
 		// the DNS TTL, so a pinned IP is a stale-IP bet.
-		if pin {
+		if pin && !noPin {
 			jobs = append(jobs, resolveJob{n, serverIPAddr})
 		} else if preResolve {
 			warm[serverIPAddr] = append(warm[serverIPAddr], n.Server)
@@ -716,7 +738,15 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 	dnsRes := <-dnsCh
 	effectiveRemoteDNS := dnsRes.dns
 	if dnsRes.err != nil {
-		return nil, nil, dnsRes.err
+		return nil, nil, nil, dnsRes.err
+	}
+	var pinnedHosts []string
+	pinnedSeen := map[string]bool{}
+	for _, job := range jobs {
+		if serverIP[job.n.Name] != "" && !pinnedSeen[job.n.Server] {
+			pinnedSeen[job.n.Server] = true
+			pinnedHosts = append(pinnedHosts, job.n.Server)
+		}
 	}
 	cfg, err := configgen.Generate(exit, configgen.Options{
 		MixedPort:       a.settings.ProxyPort,
@@ -754,7 +784,7 @@ func (a *App) buildConfigLocked() ([]byte, []string, error) {
 		CustomRules:        customRulesForConfig(a.settings.CustomRules),
 		DNSTimeoutSec:      a.settings.DNSTimeoutSec,
 	})
-	return cfg, frontNames, err
+	return cfg, frontNames, pinnedHosts, err
 }
 
 // Connect starts the embedded kernel with the current settings. Any
@@ -771,14 +801,14 @@ func (a *App) connectLocked() Status {
 		return a.statusLocked("已连接")
 	}
 	connectStart := time.Now()
-	cfg, frontNames, err := a.buildConfigLocked()
+	cfg, frontNames, pinnedHosts, err := a.buildConfigLocked()
 	a.logLocked(fmt.Sprintf("connect timing config_ms=%d", time.Since(connectStart).Milliseconds()))
 	if err != nil {
 		tray.SetConnected(false)
 		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
-	return a.startLocked(cfg, frontNames, connectStart)
+	return a.startLocked(cfg, frontNames, pinnedHosts, false, connectStart)
 }
 
 // restartLocked switches the running core to the current selection:
@@ -789,17 +819,21 @@ func (a *App) connectLocked() Status {
 // leaves the old connection alive instead of disconnect-then-fail.
 func (a *App) restartLocked() Status {
 	connectStart := time.Now()
-	cfg, frontNames, err := a.buildConfigLocked()
+	cfg, frontNames, pinnedHosts, err := a.buildConfigLocked()
 	a.logLocked(fmt.Sprintf("connect timing config_ms=%d", time.Since(connectStart).Milliseconds()))
 	if err != nil {
 		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
 	_ = a.disconnectLocked()
-	return a.startLocked(cfg, frontNames, connectStart)
+	return a.startLocked(cfg, frontNames, pinnedHosts, false, connectStart)
 }
 
-func (a *App) startLocked(cfg []byte, frontNames []string, connectStart time.Time) Status {
+// startLocked starts the core. pinnedHosts records which server
+// domains the running config pinned to a pre-resolved IP;
+// pinFallback marks the automatic domain rebuild after a pinned
+// probe failure, which must not reset the once-per-connect cap.
+func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallback bool, connectStart time.Time) Status {
 	if err := a.engine.Start(cfg); err != nil {
 		tray.SetConnected(false)
 		a.logErrorLocked("connect error: " + err.Error())
@@ -827,6 +861,12 @@ func (a *App) startLocked(cfg []byte, frontNames []string, connectStart time.Tim
 		winreg.FlushDNSCache()
 	}
 	tray.SetConnected(true)
+	a.connectGen++
+	gen := a.connectGen
+	a.pinnedHosts = pinnedHosts
+	if !pinFallback {
+		a.pinFallbackUsed = false
+	}
 	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
@@ -853,13 +893,19 @@ func (a *App) startLocked(cfg []byte, frontNames []string, connectStart time.Tim
 	// failure switches fronts via the nested selector
 	// (app_chain.go). Smart with default direct/reject would not
 	// traverse the chain, so it is not probed.
-	if len(frontNames) > 0 &&
-		(a.activeMode != settings.ModeSmart || a.settings.DefaultRule == "proxy") {
+	// Pinned-IP connections always probe (even single-node and
+	// smart-default-direct, where the mixed-inbound probe still
+	// traverses the node): a blocked/wrong pinned IP must be
+	// caught here so it can fall back to domain dialing once.
+	// pinned=0 single-node keeps the old no-probe behaviour.
+	if (len(frontNames) > 0 &&
+		(a.activeMode != settings.ModeSmart || a.settings.DefaultRule == "proxy")) ||
+		len(pinnedHosts) > 0 || pinFallback {
 		port, testURL, exitName := a.settings.ProxyPort, a.settings.DelayTestURL, ""
 		if a.selected >= 0 && a.selected < len(a.nodes) {
 			exitName = a.nodes[a.selected].Name
 		}
-		go a.chainProbeAsync(port, testURL, exitName, frontNames, a.activeChainLabels)
+		go a.chainProbeAsync(port, testURL, exitName, frontNames, a.activeChainLabels, gen, pinnedHosts, pinFallback)
 	}
 	takeover := "TUN"
 	if a.settings.TakeoverMode == "proxy" {
@@ -901,6 +947,8 @@ func (a *App) disconnectLocked() Status {
 		return a.statusLocked("断开时出错: " + err.Error())
 	}
 	tray.SetConnected(false)
+	a.connectGen++ // cancel any pending pin-fallback from the old connection
+	a.pinnedHosts = nil
 	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = ""
 	a.activeChain = nil

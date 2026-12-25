@@ -421,3 +421,24 @@ func TestPreResolveFallbackAliFirstCloudflareBackup(t *testing.T) {
 		t.Fatalf("all-ali ok=%d total=%d attempts=%+v", ok, total, attempts)
 	}
 }
+
+// Pin fallback invalidates suspect pinned answers so the next
+// pre-resolution re-queries instead of re-pinning a bad IP.
+func TestInvalidateDropsOnlyNamedHosts(t *testing.T) {
+	c := New()
+	now := time.Now()
+	c.entries["bad.example.com"] = entry{ips: []net.IP{net.ParseIP("203.0.113.9")}, at: now}
+	c.entries["good.example.com"] = entry{ips: []net.IP{net.ParseIP("203.0.113.10")}, at: now}
+	if dropped := c.Invalidate([]string{"bad.example.com", "missing.example.com"}); dropped != 1 {
+		t.Fatalf("dropped=%d want 1", dropped)
+	}
+	if c.Cached("bad.example.com") {
+		t.Fatal("invalidated host must not be cached")
+	}
+	if !c.Cached("good.example.com") {
+		t.Fatal("unrelated host must stay cached")
+	}
+	if dropped := c.Invalidate(nil); dropped != 0 {
+		t.Fatalf("empty invalidate dropped=%d want 0", dropped)
+	}
+}

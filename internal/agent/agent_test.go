@@ -617,3 +617,53 @@ func TestChainMissingRefOtherExit(t *testing.T) {
 		t.Fatalf("severity = %q, want critical (counts toward badge)", a.Severity)
 	}
 }
+
+func TestParseDNSPinFallback(t *testing.T) {
+	seq := []string{
+		"2026-12-25 03:50:00 dns_pin_fallback reason=probe_failed pinned=2 exit=UK",
+		"2026-12-25 03:50:01 disconnected",
+		"2026-12-25 03:50:02 connected mode=global takeover=tun total_ms=900",
+		"2026-12-25 03:50:04 chain probe ok exit=UK front=JP ms=300",
+		"2026-12-25 03:50:04 dns_pin_fallback recovered exit=UK (domain dialing works)",
+	}
+	if got := ParseDNSPinFallback(seq); got != "recovered" {
+		t.Fatalf("fallback own disconnect/connect must not clear recovered: %q", got)
+	}
+	if got := ParseDNSPinFallback(append(seq,
+		"2026-12-25 04:00:00 connected mode=global takeover=tun total_ms=800")); got != "" {
+		t.Fatalf("newer user connect supersedes: %q", got)
+	}
+	if got := ParseDNSPinFallback([]string{
+		"dns_pin_fallback still_failed exit=UK err=timeout (pinned IP and domain both failed)",
+	}); got != "failed" {
+		t.Fatalf("still_failed: %q", got)
+	}
+	if got := ParseDNSPinFallback([]string{"unrelated"}); got != "" {
+		t.Fatalf("none: %q", got)
+	}
+}
+
+func TestDNSPinFallbackCards(t *testing.T) {
+	s := baseSnapshot()
+	s.DNSPinFallback = "recovered"
+	r := Evaluate(s)
+	a := findAdvice(r, "dns_pin_fallback_recovered")
+	if a == nil || a.Severity != SeverityInfo {
+		t.Fatalf("recovered must be info card: %+v", a)
+	}
+	if findAdvice(r, "dns_pin_fallback_failed") != nil {
+		t.Fatal("recovered must not raise failed card")
+	}
+	s.DNSPinFallback = "failed"
+	s.Fronts = []FrontInfo{{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速01", Country: "JP", DelayMs: 60, DelayKnown: true}}
+	s.ChainProbeKnown, s.ChainProbeFailed = true, true
+	r = Evaluate(s)
+	a = findAdvice(r, "dns_pin_fallback_failed")
+	if a == nil || a.Severity != SeverityWarning {
+		t.Fatalf("failed must be warning card: %+v", a)
+	}
+	broken := findAdvice(r, "chain_broken")
+	if broken == nil || !strings.Contains(broken.Evidence, "钉 IP 与域名两种方式均不通") {
+		t.Fatalf("chain_broken evidence must note both failed: %+v", broken)
+	}
+}

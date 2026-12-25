@@ -118,7 +118,7 @@ var secretJSONRe = regexp.MustCompile(`(?i)("(?:uuid|password|username|public_ke
 func (a *App) ExportRunningConfig() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	cfg, _, err := a.buildConfigLocked()
+	cfg, _, _, err := a.buildConfigLocked()
 	if err != nil {
 		return "无法生成配置: " + err.Error()
 	}

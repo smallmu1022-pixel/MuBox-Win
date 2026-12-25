@@ -179,6 +179,9 @@ func Evaluate(s Snapshot) Report {
 	// 6 链路断层定位 / 9 前置探测变慢
 	if len(s.Fronts) > 0 && s.ChainProbeKnown && s.ChainProbeFailed {
 		layer, ev := chainLayer(s)
+		if s.DNSPinFallback == "failed" {
+			ev += "已自动回退域名拨号仍失败：钉 IP 与域名两种方式均不通，故障不在预解析 IP。"
+		}
 		add(Advice{ID: "chain_broken", Rule: "CHAIN_BROKEN_FRONT", Severity: SeverityCritical,
 			Title:           "链式代理探测失败",
 			Evidence:        ev,
@@ -204,6 +207,21 @@ func Evaluate(s Snapshot) Report {
 			SecondaryAction: chainTestActionIfEligible(s)})
 	}
 
+	// 钉 IP 回退结果：recovered 是 info（已自愈，不计角标），
+	// failed 是 warning（钉 IP 与域名均失败）。
+	if s.DNSPinFallback == "recovered" {
+		add(Advice{ID: "dns_pin_fallback_recovered", Rule: "DNS_PIN_FALLBACK", Severity: SeverityInfo,
+			Title:          "已自动回退域名拨号",
+			Evidence:       "本次连接钉入的预解析 IP 探测失败（可能被墙或已失效），已自动改用域名拨号重连并探测成功；相关预解析缓存已失效，下次连接重新解析。节点与前置选择未改动。",
+			Recommendation: "无需处理。DNS 覆写可保持开启；若频繁回退，说明预解析 IP 经常不可用，可考虑关闭覆写。",
+			Action:         gotoAction("dns", "打开 DNS 设置", "打开 DNS 设置页查看覆写与预解析设置，不会自动修改。")})
+	} else if s.DNSPinFallback == "failed" {
+		add(Advice{ID: "dns_pin_fallback_failed", Rule: "DNS_PIN_FALLBACK", Severity: SeverityWarning,
+			Title:          "钉 IP 与域名拨号均失败",
+			Evidence:       "本次连接先钉预解析 IP 探测失败，已自动回退域名拨号重连，探测仍失败。故障不在预解析 IP 本身，更像节点/前置/出口或本地网络问题。",
+			Recommendation: "先测速换可用前置或直连出口验证；不要反复开关 DNS 覆写，两种拨号方式都已试过。",
+			Action:         testAction(s, "立即测速")})
+	}
 	// --- DNS 与分流类 ---
 	// 10 远程 DNS 探测失败 / 备用接管
 	if s.DNSProbeKnown && s.DNSProbeSwitched {
@@ -644,6 +662,26 @@ func ParseChainProbe(lines []string) (known, failed bool, ms, frontFails int) {
 		}
 	}
 	return known, failed, ms, frontFails
+}
+
+// ParseDNSPinFallback extracts the latest pin-fallback verdict
+// from log lines: "recovered" / "failed" / "". A later user
+// connect ("connected mode=") or disconnect supersedes an older
+// verdict; the fallback's own disconnect/connect pair precedes its
+// recovered/still_failed line, so it never clears itself.
+func ParseDNSPinFallback(lines []string) string {
+	verdict := ""
+	for _, line := range lines {
+		switch {
+		case strings.Contains(line, "dns_pin_fallback recovered"):
+			verdict = "recovered"
+		case strings.Contains(line, "dns_pin_fallback still_failed"):
+			verdict = "failed"
+		case strings.Contains(line, "connected mode=") || strings.HasSuffix(strings.TrimSpace(line), "disconnected"):
+			verdict = ""
+		}
+	}
+	return verdict
 }
 
 func nodeNames(nodes []NodeInfo) []string {

@@ -143,6 +143,7 @@ func (a *App) agentSnapshot() agent.Snapshot {
 	}
 	snap.ChainProbeKnown, snap.ChainProbeFailed, snap.ChainProbeMs, snap.FrontFailCount =
 		agent.ParseChainProbe(lines)
+	snap.DNSPinFallback = agent.ParseDNSPinFallback(lines)
 
 	snap.IPFamilyKnown, snap.HasIPv4, snap.HasIPv6 = localIPFamilies()
 	return snap
