@@ -17,7 +17,7 @@ const detachedProcess = 0x00000008
 
 func launchInstaller(path string) error {
 	cmd := exec.Command(path)
-	cmd.SysprocAttr = &syscall.SysprocAttr{
+	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: createBreakawayFromJob | detachedProcess,
 	}
 	return cmd.Start()
