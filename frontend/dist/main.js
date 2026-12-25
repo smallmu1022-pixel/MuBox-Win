@@ -135,7 +135,7 @@ const I18N = {
     autoStartNoConnect: "开机自启不连接", autoStartNoConnectSub: "登录后以管理员权限静默驻托盘、不自动连接，打开不再弹授权",
     closeToTray: "关闭窗口最小化到托盘", closeToTraySub: "连接中点关闭隐藏到托盘保连接；未连接点关闭直接退出",
     proxyPort: "代理端口", proxyPortSub: "本地 Mixed 代理端口，改动需重连",
-    allowLan: "允许来自局域网的连接", allowLanSub: "代理端口监听局域网地址",
+    allowLan: "允许来自局域网的连接", allowLanSub: "独立局域网端口（代理端口+1），扫码给同网设备用",
     latencyConcurrency: "延迟测试并发数", latencyConcurrencySub: "一键测速时同时测试的节点数",
     latencyTimeout: "延迟超时时间 (ms)", latencyTimeoutSub: "单个节点测速超时",
     routeMode: "路由模式", routeModeSub: "切换后需重连生效",
@@ -325,7 +325,7 @@ const I18N = {
     autoStartNoConnect: "Start at Logon Without Connecting", autoStartNoConnectSub: "Starts elevated in the tray at logon without connecting; no UAC prompt when opening",
     closeToTray: "Close to Tray", closeToTraySub: "Connected: close hides to tray, connection stays up. Disconnected: close quits",
     proxyPort: "Proxy Port", proxyPortSub: "Local mixed proxy port; reconnect to apply",
-    allowLan: "Allow LAN Connections", allowLanSub: "Listen on LAN addresses for the proxy port",
+    allowLan: "Allow LAN Connections", allowLanSub: "Separate LAN port (proxy port + 1); scan QR on other devices",
     latencyConcurrency: "Delay Test Concurrency", latencyConcurrencySub: "Nodes tested at once in Test All",
     latencyTimeout: "Delay Timeout (ms)", latencyTimeoutSub: "Per-node delay test timeout",
     routeMode: "Routing Mode", routeModeSub: "Reconnect to apply after switching",
@@ -655,6 +655,10 @@ function normalizeSettings(s) {
   s.closeToTray = bool(s.closeToTray, true);
   s.proxyPort = num(s.proxyPort, 2080);
   s.allowLan = bool(s.allowLan, false);
+  s.lanAuthMode = s.lanAuthMode === "password" ? "password" : "none";
+  s.lanUsername = typeof s.lanUsername === "string" ? s.lanUsername : "";
+  s.lanPassword = typeof s.lanPassword === "string" ? s.lanPassword : "";
+  s.lanPort = (typeof s.lanPort === "number" && s.lanPort > 0) ? s.lanPort : 0;
   s.latencyConcurrency = num(s.latencyConcurrency, 5);
   s.latencyTimeout = num(s.latencyTimeout, 5000);
   s.defaultRule = ["direct", "proxy", "block"].includes(s.defaultRule) ? s.defaultRule : "proxy";
@@ -2758,7 +2762,105 @@ function bindText(id, key) {
 bindSwitch("autoConnect", "autoConnect");
 bindSwitch("closeToTray", "closeToTray");
 bindNumber("proxyPort", "proxyPort", 1, 65535);
-bindSwitch("allowLan", "allowLan");
+/* Beta5 局域网共享扫码卡：协议/登录方式两种，认证只作用于
+   独立 LAN 入站（代理端口+1），本机混合端口恒免密。 */
+let lanProtocol = "socks5";
+let lanShareInfo = null;
+function lanManualHTML(info) {
+  if (!info || info.protocol !== "http") {
+    return "系统 WiFi 代理只支持 HTTP：请切到上方 HTTP 协议再按手动步骤填，或在手机装代理 APP 扫 SOCKS5 码。";
+  }
+  const auth = info.authMode === "password"
+    ? "<br>账号密码模式：系统弹出认证时填卡片上的账号/密码（部分机型系统代理不支持认证，连不上就改免密或装 APP）。"
+    : "";
+  return "安卓：长按当前 WiFi → 修改网络 → 高级选项 → 代理选「手动」→ 主机名填 " + info.ip + "，端口填 " + info.port + "。"
+    + "<br>iOS：WiFi 详情 → 配置代理 → 手动 → 服务器填 " + info.ip + "，端口填 " + info.port + "。"
+    + auth
+    + "<br>仅当前 WiFi 生效；部分 APP 不走系统代理；UDP/游戏不支持。电脑需保持连接，换 WiFi 后记得改回无代理。";
+}
+async function refreshLANShare() {
+  const card = $("lanShareCard");
+  if (!card) return;
+  const on = !!(settings && settings.allowLan);
+  card.hidden = !on;
+  if (!on) return;
+  if (!hasMethod("GetLANShareInfo")) {
+    $("lanShareError").hidden = false;
+    $("lanShareError").textContent = "此构建不支持局域网扫码。";
+    return;
+  }
+  const info = await App().GetLANShareInfo(lanProtocol, "");
+  lanShareInfo = info;
+  $("lanProtoSocks").classList.toggle("active", lanProtocol === "socks5");
+  $("lanProtoHttp").classList.toggle("active", lanProtocol === "http");
+  $("lanAuthNone").classList.toggle("active", info.authMode !== "password");
+  $("lanAuthPassword").classList.toggle("active", info.authMode === "password");
+  $("lanResetBtn").hidden = info.authMode !== "password";
+  const err = $("lanShareError");
+  err.hidden = !info.error;
+  err.textContent = info.error || "";
+  const img = $("lanQrImg");
+  img.hidden = !info.qrDataUrl;
+  if (info.qrDataUrl) img.src = info.qrDataUrl;
+  let meta = "";
+  if (info.ip) {
+    meta = "地址 " + info.ip + " · 端口 " + info.port + " · 协议 " + (info.protocol === "http" ? "HTTP" : "SOCKS5")
+      + " · " + (info.authMode === "password" ? "账号密码" : "免密");
+    if (info.authMode === "password" && info.username) {
+      meta += "<br>账号 " + info.username + " · 密码 " + info.password;
+    }
+    if (info.ips && info.ips.length > 1) meta += "<br>本机多个局域网地址：" + info.ips.join(" / ") + "（二维码用第一个）";
+  }
+  $("lanShareMeta").innerHTML = meta;
+  $("lanShareLink").textContent = info.link || "";
+  $("lanShareHint").textContent = (info.connected ? "" : "当前未连接：二维码可先扫码导入，电脑连接后才能上网。")
+    + (info.authMode === "password"
+      ? "二维码含账号密码，别发给外人；重置密码后旧码失效（需重连生效）。仅自家网络开启。"
+      : "免密模式：同网谁扫到谁能用你的出口。仅自家网络开启，公共 Wi-Fi 别开。")
+    + "改动需重连生效。";
+  $("lanManualBody").innerHTML = lanManualHTML(info);
+}
+$("allowLan").onchange = () => run(async () => {
+  if (!settings) return;
+  settings.allowLan = $("allowLan").checked;
+  await saveSettings();
+  await refreshLANShare();
+});
+$("lanProtoSocks").onclick = () => run(async () => { lanProtocol = "socks5"; await refreshLANShare(); });
+$("lanProtoHttp").onclick = () => run(async () => { lanProtocol = "http"; await refreshLANShare(); });
+$("lanAuthNone").onclick = () => run(async () => {
+  if (!hasMethod("SetLANAuthMode")) return;
+  const info = await App().SetLANAuthMode("none");
+  if (settings) settings.lanAuthMode = "none";
+  await refreshLANShare();
+  if (info && info.needsReconnect) setMessage("已切免密，重连后生效");
+});
+$("lanAuthPassword").onclick = () => run(async () => {
+  if (!hasMethod("SetLANAuthMode")) return;
+  const info = await App().SetLANAuthMode("password");
+  if (settings) { settings.lanAuthMode = "password"; settings.lanUsername = info.username || settings.lanUsername; settings.lanPassword = info.password || settings.lanPassword; }
+  await refreshLANShare();
+  if (info && info.needsReconnect) setMessage("已切账号密码，重连后生效");
+});
+$("lanResetBtn").onclick = () => run(async () => {
+  if (!hasMethod("ResetLANPassword")) return;
+  const info = await App().ResetLANPassword();
+  if (settings) { settings.lanUsername = info.username || settings.lanUsername; settings.lanPassword = info.password || settings.lanPassword; }
+  await refreshLANShare();
+  setMessage(info && info.needsReconnect ? "密码已重置，旧码失效；重连后新密码生效" : "密码已重置，旧码失效");
+});
+$("lanRefreshBtn").onclick = () => run(async () => { await refreshLANShare(); });
+$("lanCopyBtn").onclick = () => run(async () => {
+  const link = lanShareInfo && lanShareInfo.link;
+  if (!link) { setMessage("暂无可复制的链接"); return; }
+  try { await navigator.clipboard.writeText(link); setMessage("链接已复制"); }
+  catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = link; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); ta.remove();
+    setMessage("链接已复制");
+  }
+});
 bindNumber("latencyConcurrency", "latencyConcurrency", 1, 100);
 bindNumber("latencyTimeout", "latencyTimeout", 100);
 bindSwitch("blockQuic", "blockQuic");
@@ -2865,6 +2967,7 @@ function syncSettingsUI() {
   $("closeToTray").checked = settings.closeToTray;
   $("proxyPort").value = settings.proxyPort;
   $("allowLan").checked = settings.allowLan;
+  refreshLANShare();
   $("latencyConcurrency").value = settings.latencyConcurrency;
   $("latencyTimeout").value = settings.latencyTimeout;
   $("blockQuic").checked = settings.blockQuic;

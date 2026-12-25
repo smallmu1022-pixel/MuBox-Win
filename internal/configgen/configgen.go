@@ -140,8 +140,16 @@ type Options struct {
 	ServerIP map[string]string
 	// ClashAPI enables the local clash_api controller used for traffic
 	// counters and current-front display. Loopback only.
-	ClashAPI        bool
-	MixedListen     string // default 127.0.0.1; 0.0.0.0 when LAN allowed
+	ClashAPI    bool
+	MixedListen string // main mixed inbound, always loopback in app use
+	// LAN share inbound (Beta5): separate mixed inbound on
+	// 0.0.0.0:LANPort so auth never applies to local apps using
+	// the main loopback mixed port. LANUsername/LANPassword both
+	// set = auth required on lan-in only; empty = 免密.
+	LANEnabled      bool
+	LANPort         int // 0 = MixedPort+1
+	LANUsername     string
+	LANPassword     string
 	DefaultRule     string // smart-mode final: direct|proxy|reject
 	BypassLAN       *bool  // nil = true (private IPs direct)
 	LocalDNS        string // DoH URL for direct/bootstrap
@@ -355,6 +363,25 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"type": "mixed", "tag": "mixed-in",
 		"listen": mixedListen(opts), "listen_port": opts.MixedPort, "reuse_addr": true,
 	}}
+	if opts.LANEnabled {
+		lanPort := opts.LANPort
+		if lanPort == 0 {
+			lanPort = opts.MixedPort + 1
+		}
+		if lanPort < 1 || lanPort > 65535 || lanPort == opts.MixedPort {
+			return nil, fmt.Errorf("局域网共享端口无效: %d（不能与代理端口 %d 相同）", lanPort, opts.MixedPort)
+		}
+		lanIn := map[string]any{
+			"type": "mixed", "tag": "lan-in",
+			"listen": "0.0.0.0", "listen_port": lanPort, "reuse_addr": true,
+		}
+		if opts.LANUsername != "" && opts.LANPassword != "" {
+			lanIn["users"] = []map[string]any{{
+				"username": opts.LANUsername, "password": opts.LANPassword,
+			}}
+		}
+		inbounds = append(inbounds, lanIn)
+	}
 	if opts.TUNEnabled {
 		tunIn := map[string]any{
 			"type": "tun", "tag": "tun-in",
@@ -396,7 +423,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// process/rule-set rules, private direct, final proxy.
 	rules := []map[string]any{
 		{"inbound": []string{"tun-in"}, "port": 53, "action": "hijack-dns"},
-		{"inbound": []string{"tun-in", "mixed-in"}, "action": "sniff", "timeout": "35ms", "sniffer": []string{"tls", "http", "quic"}},
+		{"inbound": []string{"tun-in", "mixed-in", "lan-in"}, "action": "sniff", "timeout": "35ms", "sniffer": []string{"tls", "http", "quic"}},
 		{"protocol": "dns", "action": "hijack-dns"},
 	}
 	if opts.ICMPEcho {

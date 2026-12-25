@@ -360,9 +360,44 @@
           <input id="proxyPort" class="numInput" type="number" min="1" max="65535" step="1" value="2080" />
         </div>
         <label class="switchRow">
-          <span class="rowText"><span data-i18n="allowLan">允许来自局域网的连接</span><span class="rowSub" data-i18n="allowLanSub">代理端口监听局域网地址</span></span>
+          <span class="rowText"><span data-i18n="allowLan">允许来自局域网的连接</span><span class="rowSub" data-i18n="allowLanSub">独立局域网端口（代理端口+1），扫码给同网设备用</span></span>
           <span class="switch"><input type="checkbox" id="allowLan" /><span class="track"></span></span>
         </label>
+        <div id="lanShareCard" class="lanShareCard" hidden>
+          <div class="lanSegRow">
+            <span class="lanSegLabel">协议</span>
+            <span class="lanSeg" role="group" aria-label="局域网协议">
+              <button type="button" id="lanProtoSocks" class="lanSegBtn active">SOCKS5</button>
+              <button type="button" id="lanProtoHttp" class="lanSegBtn">HTTP</button>
+            </span>
+            <span class="lanSegLabel">登录方式</span>
+            <span class="lanSeg" role="group" aria-label="局域网登录方式">
+              <button type="button" id="lanAuthNone" class="lanSegBtn active">免密</button>
+              <button type="button" id="lanAuthPassword" class="lanSegBtn">账号密码</button>
+            </span>
+          </div>
+          <div class="lanShareBody">
+            <img id="lanQrImg" class="lanQrImg" alt="局域网共享二维码" hidden />
+            <div class="lanShareInfo">
+              <div id="lanShareError" class="lanShareError" hidden></div>
+              <div id="lanShareMeta" class="lanShareMeta"></div>
+              <div id="lanShareLink" class="lanShareLink"></div>
+              <div class="lanShareBtns">
+                <button type="button" id="lanCopyBtn" class="lanBtn">复制链接</button>
+                <button type="button" id="lanResetBtn" class="lanBtn" hidden>重置密码</button>
+                <button type="button" id="lanRefreshBtn" class="lanBtn">刷新</button>
+              </div>
+              <div id="lanShareHint" class="lanShareHint"></div>
+              <div class="lanPrivacy">隐私：局域网内能看到手机连到电脑、以及目标域名/IP（代理协议本身明文寻址），网页内容仍由 TLS 加密。
+              <br>域名由电脑经链式出口远程解析（DoH），不落本地运营商 DNS；智能分流下国内域名走国内 DoH 直连解析。手机 APP 请开远程 DNS/全局模式，避免手机本地先解析。
+              <br>账号密码只防蹭用，不防局域网嗅探；公共 Wi-Fi 别开。</div>
+            </div>
+          </div>
+          <details class="lanManual">
+            <summary>没装代理 APP？手动填写（系统 WiFi 代理）</summary>
+            <div id="lanManualBody" class="lanManualBody"></div>
+          </details>
+        </div>
         <div class="editRow">
           <span class="rowText"><span>接管模式</span><span class="rowSub">TUN 全局接管 / 纯代理（仅本地端口）/ 系统代理（写 Windows 系统代理），改动需重连</span></span>
           <select id="takeoverMode"><option value="tun">TUN</option><option value="proxy">纯代理</option><option value="system">系统代理</option></select>
