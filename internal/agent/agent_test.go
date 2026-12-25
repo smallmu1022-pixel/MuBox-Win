@@ -104,13 +104,67 @@ func TestHighLatencyNeedsMaterialAlternative(t *testing.T) {
 
 func TestDelayMissingNeverClaimsStale(t *testing.T) {
 	s := baseSnapshot()
+	s.MergedSubscriptions = true
 	s.Nodes[0].DelayMs, s.Nodes[0].DelayKnown = 0, false
-	a := findAdvice(Evaluate(s), "delay_unknown")
-	if a == nil || a.Severity != SeverityInfo {
-		t.Fatalf("delay_unknown missing: %+v", a)
+	// One OTHER untested node: evidence must say 另有 1 个, not
+	// count the selected node itself (Liu 2026-12-25).
+	s.Nodes[1].DelayMs, s.Nodes[1].DelayKnown = 0, false
+	r := Evaluate(s)
+	a := findAdvice(r, "delay_unknown")
+	if a == nil || a.Severity != SeverityWarning {
+		t.Fatalf("delay_unknown must be warning: %+v", a)
 	}
-	if !strings.Contains(a.Evidence, "无法判断") || strings.Contains(a.Title, "过期") {
-		t.Fatalf("must not fabricate staleness: %+v", a)
+	if r.WarningCount == 0 {
+		t.Fatalf("delay_unknown must count toward badge: %+v", r)
+	}
+	if !strings.Contains(a.Evidence, "另有 1 个") || !strings.Contains(a.Evidence, "旧记录无测速时间戳") || strings.Contains(a.Title, "过期") {
+		t.Fatalf("count/timestamp wording wrong: %+v", a)
+	}
+	// Manual exit tests the manual group even with merged
+	// subscriptions on — never hijacked to __merged__.
+	if a.Action == nil || a.Action.GroupID != "manual" {
+		t.Fatalf("delay test must target manual group: %+v", a.Action)
+	}
+	// With DelayAt the evidence cites the time instead, and a
+	// recent ok chain probe is noted as link-healthy.
+	s.Nodes[0].DelayAt = 1798200000
+	s.ChainProbeKnown, s.ChainProbeFailed, s.ChainProbeMs = true, false, 280
+	a = findAdvice(Evaluate(s), "delay_unknown")
+	if a == nil || !strings.Contains(a.Evidence, "上次测速时间为") ||
+		strings.Contains(a.Evidence, "旧记录无测速时间戳") ||
+		!strings.Contains(a.Evidence, "整链探测正常（280 ms）") {
+		t.Fatalf("DelayAt/chain-ok wording wrong: %+v", a)
+	}
+}
+
+func TestSelectedCardsTestOwnGroupNotMerged(t *testing.T) {
+	// Unreachable card (no faster alternative to switch to).
+	s := baseSnapshot()
+	s.MergedSubscriptions = true
+	s.Nodes[0].DelayMs, s.Nodes[0].DelayKnown = -1, true
+	for i := 1; i < len(s.Nodes); i++ {
+		s.Nodes[i].DelayMs, s.Nodes[i].DelayKnown = 0, false
+	}
+	a := findAdvice(Evaluate(s), "selected_unreachable")
+	if a == nil || a.Action == nil || a.Action.GroupID != "manual" {
+		t.Fatalf("unreachable test must target manual group: %+v", a)
+	}
+	// High-latency card without a material alternative.
+	s = baseSnapshot()
+	s.MergedSubscriptions = true
+	s.Nodes[0].DelayMs = 600
+	for i := 1; i < len(s.Nodes); i++ {
+		s.Nodes[i].DelayMs = 560
+	}
+	a = findAdvice(Evaluate(s), "selected_high_latency")
+	if a == nil || a.Action == nil || a.Action.GroupID != "manual" {
+		t.Fatalf("high-latency test must target manual group: %+v", a)
+	}
+	// Selected airport node tests its airport group, not merged.
+	s.Nodes[0].GroupID, s.Nodes[0].GroupName = "airport", "良心云"
+	a = findAdvice(Evaluate(s), "selected_high_latency")
+	if a == nil || a.Action == nil || a.Action.GroupID != "airport" {
+		t.Fatalf("high-latency test must target selected group: %+v", a)
 	}
 }
 

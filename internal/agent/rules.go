@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Thresholds (named so tests and the UI copy stay honest):
@@ -57,7 +58,7 @@ func Evaluate(s Snapshot) Report {
 		// 1 当前节点不可达（测速失败，或连接后内存探测失败：
 		// 旧延迟为正但节点已失效时只有后者能证明）
 		if ((sel.DelayKnown && sel.DelayMs < 0) || s.SelectedProbeFailed) && !sel.Disabled {
-			act := testAction(s, "立即测速")
+			act := selectedTestAction(s, "立即测速")
 			if alt := fastestEnabled(s, sel.ID); alt != nil {
 				act = selectAction(alt, fmt.Sprintf("切换到 %s（%d ms）？当前节点测速失败，切换后出口变为该节点%s。", alt.Name, alt.DelayMs, reconnectNote(s)))
 			}
@@ -76,7 +77,7 @@ func Evaluate(s Snapshot) Report {
 			alt := bestAlternative(s, sel)
 			ev := fmt.Sprintf("已选节点「%s」延迟 %d ms（超过 %d ms 已属红色区间）。", sel.Name, sel.DelayMs, highLatencyMs)
 			rec := "同组暂无明显更快的已测节点，建议先测速再决定。"
-			act := testAction(s, "立即测速")
+			act := selectedTestAction(s, "立即测速")
 			if alt != nil {
 				ev += fmt.Sprintf("同组「%s」延迟 %d ms，快 %d ms。", alt.Name, alt.DelayMs, sel.DelayMs-alt.DelayMs)
 				rec = fmt.Sprintf("可切换到同组更快的「%s」。这是推荐，尚未切换。", alt.Name)
@@ -86,19 +87,34 @@ func Evaluate(s Snapshot) Report {
 				Title:    "当前节点延迟偏高",
 				Evidence: ev, Recommendation: rec, Action: act})
 		}
-		// 3 延迟缺失（无时间戳，不编造过期）
+		// 3 延迟缺失：黄色需注意并计入角标（刘 2026-12-25）。
+		// 有 DelayAt 按时间说；无时间戳只说旧记录无时间戳，
+		// 不编造过期。计数排除当前节点，「另有 N」才准确。
 		if !sel.DelayKnown || sel.DelayMs == 0 {
 			untested := 0
 			for _, n := range s.Nodes {
-				if !n.Disabled && (!n.DelayKnown || n.DelayMs == 0) {
+				if n.ID != sel.ID && !n.Disabled && (!n.DelayKnown || n.DelayMs == 0) {
 					untested++
 				}
 			}
-			add(Advice{ID: "delay_unknown", Rule: "DELAY_STALE", Severity: SeverityInfo,
+			ev := fmt.Sprintf("已选节点「%s」没有可用测速记录（全表另有 %d 个启用节点未测）。", sel.Name, untested)
+			if sel.DelayAt > 0 {
+				ev += fmt.Sprintf("上次测速时间为 %s，但当前无有效延迟值。", time.Unix(sel.DelayAt, 0).Format("2006-01-02 15:04"))
+			} else {
+				ev += "旧记录无测速时间戳，无法判断新旧，这里只报缺失、不猜过期。"
+			}
+			if s.Connected && s.ChainProbeKnown && !s.ChainProbeFailed {
+				if s.ChainProbeMs > 0 {
+					ev += fmt.Sprintf("最近一次整链探测正常（%d ms），链路本身是通的，仅缺单节点延迟。", s.ChainProbeMs)
+				} else {
+					ev += "最近一次整链探测正常，链路本身是通的，仅缺单节点延迟。"
+				}
+			}
+			add(Advice{ID: "delay_unknown", Rule: "DELAY_STALE", Severity: SeverityWarning,
 				Title:          "当前节点延迟未知",
-				Evidence:       fmt.Sprintf("已选节点「%s」没有测速记录（全表另有 %d 个启用节点未测）。延迟存储不带时间戳，无法判断已有数据是否过期，所以这里只报缺失、不猜新旧。", sel.Name, untested),
+				Evidence:       ev,
 				Recommendation: "测速一次后再选节点，推荐才有依据。",
-				Action:         testAction(s, "立即测速")})
+				Action:         selectedTestAction(s, "立即测速")})
 		}
 	}
 
@@ -496,6 +512,20 @@ func testAction(s Snapshot, label string) *Action {
 		scope = "当前分组「" + sel.GroupName + "」"
 	}
 	return &Action{Kind: ActionTestDelays, Label: label, GroupID: groupID,
+		ConfirmText: fmt.Sprintf("立即对%s测速？测速只更新延迟数据，不切换节点、不改勾选。", scope)}
+}
+
+// selectedTestAction tests the SELECTED node's own group (a
+// manual exit tests the manual group). Merged-subscriptions mode
+// must not hijack a current-node card into testing every airport
+// node instead of the exit the card is about (Liu 2026-12-25).
+func selectedTestAction(s Snapshot, label string) *Action {
+	sel := selectedNode(s)
+	if sel == nil || sel.GroupID == "" {
+		return testAction(s, label)
+	}
+	scope := "当前节点所在分组「" + sel.GroupName + "」"
+	return &Action{Kind: ActionTestDelays, Label: label, GroupID: sel.GroupID,
 		ConfirmText: fmt.Sprintf("立即对%s测速？测速只更新延迟数据，不切换节点、不改勾选。", scope)}
 }
 
