@@ -13,19 +13,40 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # wails.json info.productVersion is the single version source.
-      # Read it once here; the Go binary (-ldflags appinfo.Version),
-      # the Windows manifest and the NSIS installer all derive their
-      # version from MUBOX_VERSION below.
-      - name: Read product version from wails.json (single source)
+      # Version single source: wails.json info.productVersion is the
+      # current formal base (pure x.y.z). Preview builds do not
+      # consume a formal number (Liu 2026-12-25): if the repo-root
+      # version-preview.txt marker exists ("Beta1", "Beta2", ...),
+      # the display version is base+marker (1.0.2 -> 1.0.2Beta1 ->
+      # verified formal 1.0.3). Read both once here and derive:
+      #   MUBOX_BASE_VERSION  x.y.z base formal
+      #   MUBOX_VERSION       display version (base + optional BetaN),
+      #                       injected into appinfo.Version and used
+      #                       as the NSIS display version
+      #   MUBOX_VERSION4      numeric x.y.z.0 for the Windows
+      #                       manifest and NSIS VIProductVersion
+      #                       (Windows numeric versions reject Beta)
+      # Formal release = delete version-preview.txt and bump
+      # wails.json productVersion to the next formal; nothing else.
+      - name: Read product version from wails.json plus optional preview marker (single source)
         shell: pwsh
         run: |
-          $version = (Get-Content wails.json -Raw | ConvertFrom-Json).info.productVersion
-          if (-not $version -or $version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "info.productVersion missing or not x.y.z in wails.json: '$version'"
+          $base = (Get-Content wails.json -Raw | ConvertFrom-Json).info.productVersion
+          if (-not $base -or $base -notmatch '^\d+\.\d+\.\d+$') {
+            throw "info.productVersion missing or not x.y.z in wails.json: '$base'"
           }
-          "MUBOX_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "MUBOX_VERSION=$version (from wails.json info.productVersion)"
+          $display = $base
+          if (Test-Path version-preview.txt) {
+            $preview = (Get-Content version-preview.txt -Raw).Trim()
+            if ($preview -cnotmatch '^Beta[1-9]\d*$') {
+              throw "version-preview.txt must contain exactly BetaN (e.g. Beta1), got: '$preview'"
+            }
+            $display = "$base$preview"
+          }
+          "MUBOX_BASE_VERSION=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MUBOX_VERSION=$display" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "MUBOX_VERSION4=$base.0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "MUBOX_BASE_VERSION=$base MUBOX_VERSION=$display MUBOX_VERSION4=$base.0"
       - uses: actions/setup-go@v5
         with:
           # sing-box v1.15.0-beta.4 requires Go 1.26.11 (same as Android CI).
@@ -57,24 +78,27 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.1
       # The committed manifest carries a 0.0.0.0 placeholder; stamp the
-      # real assemblyIdentity version from MUBOX_VERSION. Fail loudly
+      # numeric assemblyIdentity version from MUBOX_VERSION4 (pure x.y.z.0 even for Beta previews). Fail loudly
       # if the placeholder is gone (someone hardcoded a version).
-      - name: Sync manifest version from MUBOX_VERSION
+      - name: Sync manifest version from MUBOX_VERSION4
         shell: pwsh
         run: |
+          if ($env:MUBOX_VERSION4 -notmatch '^\d+\.\d+\.\d+\.0$') {
+            throw "MUBOX_VERSION4 missing or not numeric x.y.z.0: '$env:MUBOX_VERSION4'"
+          }
           $path = "build\windows\wails.exe.manifest"
           $content = Get-Content $path -Raw
           $pattern = '(<assemblyIdentity type="win32" name="com\.mubox\.MuBox" version=")0\.0\.0\.0(")'
           if ($content -notmatch $pattern) {
             throw "manifest 0.0.0.0 placeholder not found in $path - refusing to build with a hardcoded assembly version"
           }
-          $content = $content -replace $pattern, "${1}$env:MUBOX_VERSION.0${2}"
+          $content = $content -replace $pattern, "`${1}$env:MUBOX_VERSION4`${2}"
           Set-Content $path $content -NoNewline -Encoding utf8
-          Write-Host "manifest assemblyIdentity version set to $env:MUBOX_VERSION.0"
+          Write-Host "manifest assemblyIdentity version set to $env:MUBOX_VERSION4"
       - name: Build MuBox.exe with embedded slim kernel
         shell: bash
         run: |
-          echo "Injecting appinfo.Version=${MUBOX_VERSION} via -ldflags"
+          echo "Injecting appinfo.Version=${MUBOX_VERSION} (display version) via -ldflags"
           wails build -platform windows/amd64 -tags "mubox_core with_quic with_utls with_clash_api with_low_memory" -ldflags "-X mubox-win/internal/appinfo.Version=${MUBOX_VERSION}"
       - name: Verify requireAdministrator manifest is embedded
         shell: pwsh
@@ -133,9 +157,10 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:MUBOX_VERSION
+          $version4 = $env:MUBOX_VERSION4
           if (-not $version) { throw "MUBOX_VERSION missing - the Read product version step must run first" }
-          $version4 = "$version.0"
-          Write-Host "Building MuBox-Slim-Setup.exe version $version ($version4)"
+          if ($version4 -notmatch '^\d+\.\d+\.\d+\.0$') { throw "MUBOX_VERSION4 missing or not numeric x.y.z.0: '$version4'" }
+          Write-Host "Building MuBox-Slim-Setup.exe display version $version (numeric $version4)"
           makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
           Get-Item build\bin\MuBox.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
