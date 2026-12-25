@@ -24,6 +24,9 @@ func TestIPFamilyEvidence(t *testing.T) {
 		{"以太网", "172.19.0.1", false, false},   // TUN addr, renamed iface
 		{"以太网", "240e:1234::1", false, true},  // global v6 counts
 		{"WLAN", "2001:db8::1", false, false}, // documentation prefix
+		{"以太网", "2001:0000:4136:e378:8000:63bf:3fff:fdd2", false, false}, // Teredo 2001:0000::/32
+		{"以太网", "2002:c0a8:0114::1", false, false},                      // 6to4 2002::/16
+		{"以太网", "2001:4860:4860::8888", false, true},                    // real global v6 still counts
 		{"WLAN", "127.0.0.1", false, false},
 		{"WLAN", "::1", false, false},
 	}

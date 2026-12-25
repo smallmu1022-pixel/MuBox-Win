@@ -224,8 +224,11 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		_ = selectDetourMember("front")
 	}
 	a.recordChainProbeResult(exitName, true, 0)
-	if a.frontsAllMeasuredOK(frontNames) {
-		a.chainLog("chain probe FAILED exit=%s all %d fronts failed, fronts measure OK: exit layer suspect, front failure history not recorded err=%v",
+	if a.frontBlameSuppressed(frontNames) {
+		// DNS mismatch / parse-failure majority / unknown or
+		// all-OK evidence: the fault is not proven to be the
+		// fronts, so they collect no failure history.
+		a.chainLog("chain probe FAILED exit=%s all %d fronts failed, front blame suppressed (dns/exit/unknown evidence): front failure history not recorded err=%v",
 			exitName, len(frontNames), lastErr)
 	} else {
 		for _, name := range failedFronts {

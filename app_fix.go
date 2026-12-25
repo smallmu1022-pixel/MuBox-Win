@@ -329,7 +329,22 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 		if delay, ok := a.delays[oldID]; ok {
 			delete(a.delays, oldID)
 			a.delays[self.ID()] = delay
+			if a.advisorHist.DelayAt == nil {
+				a.advisorHist.DelayAt = map[string]int64{}
+			}
+			if a.advisorHist.DelayErrKind == nil {
+				a.advisorHist.DelayErrKind = map[string]string{}
+			}
+			if at, hasAt := a.advisorHist.DelayAt[oldID]; hasAt {
+				delete(a.advisorHist.DelayAt, oldID)
+				a.advisorHist.DelayAt[self.ID()] = at
+			}
+			if kind, hasKind := a.advisorHist.DelayErrKind[oldID]; hasKind {
+				delete(a.advisorHist.DelayErrKind, oldID)
+				a.advisorHist.DelayErrKind[self.ID()] = kind
+			}
 			a.saveDelaysLocked()
+			a.saveAdvisorHistoryLocked()
 		}
 	}
 	a.settings.SetChainFronts(name, fronts)
