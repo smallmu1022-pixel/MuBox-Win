@@ -670,14 +670,46 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 			}
 			line := fmt.Sprintf("订阅「%s」已更新：%d 个节点（%s拉取，%s）",
 				a.groups[i].Name, len(fetched.nodes), fetched.route.Label(), changeText)
+			details := []string{line}
 			m := line
 			if msg != "" {
 				m += "；" + msg
 			}
+			// Beta3: checked fronts invalidated by this update
+			// (kept<total, Liu log 40/41) must be visible in the
+			// summary dialog and log with their exit — never
+			// silently dropped. Refs are fingerprint IDs/names,
+			// no credentials.
+			if missing := a.settings.MissingChainFrontRefs(a.nodes); len(missing) > 0 {
+				exits := []string{}
+				seenExit := map[string]bool{}
+				parts := []string{}
+				for _, mf := range missing {
+					if mf.Exit != "" && !seenExit[mf.Exit] {
+						seenExit[mf.Exit] = true
+						exits = append(exits, mf.Exit)
+					}
+					part := mf.Ref
+					if mf.Exit != "" {
+						part = mf.Exit + " → " + mf.Ref
+					}
+					if mf.Combo != "" {
+						part += "（组合「" + mf.Combo + "」）"
+					}
+					parts = append(parts, part)
+				}
+				warn := fmt.Sprintf("⚠ %d 个已勾选前置已失效（出口：%s），请在出口的链式前置中重新选择；失效引用不会被自动删除",
+					len(missing), strings.Join(exits, "、"))
+				details = append(details, warn)
+				m += "；" + warn
+				a.appendLogLine(fmt.Sprintf(
+					"subscription chain fronts missing group=%s count=%d refs=%s",
+					a.groups[i].Name, len(missing), strings.Join(parts, ",")))
+			}
 			return ImportSummary{
 				Added: len(fetched.nodes), Skipped: fetched.skipped,
 				Errors: fetched.errors, Total: len(a.nodes), Message: m,
-				Details: []string{line},
+				Details: details,
 			}
 		}
 	}

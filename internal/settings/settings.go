@@ -591,6 +591,59 @@ func (s *Settings) MigrateChainFrontRefs(nodes []*node.Node) (rewritten, kept, t
 	return rewritten, kept, total
 }
 
+// MissingChainFrontRef is one checked front reference that no
+// longer resolves to any node, with the exit it belongs to.
+// Ref is a fingerprint ID or legacy name — never credentials.
+type MissingChainFrontRef struct {
+	Exit  string // exit node name the fronts belong to
+	Combo string // combo name when the ref lives in a combo, else ""
+	Ref   string
+}
+
+// MissingChainFrontRefs scans every stored chain-front reference
+// (per-exit map, legacy mirror, combos) and returns the ones that
+// no longer resolve, deduped by exit+combo+ref. Beta3: the
+// advisor previously only saw the selected exit's fronts, so a
+// front invalidated on another exit (Liu log: kept 40/41 after a
+// subscription update) was invisible until that exit was used.
+// References are reported, never dropped.
+func (s Settings) MissingChainFrontRefs(nodes []*node.Node) []MissingChainFrontRef {
+	var out []MissingChainFrontRef
+	seen := map[string]bool{}
+	scan := func(exit, combo string, refs []string) {
+		for _, ref := range refs {
+			ref = strings.TrimSpace(ref)
+			if ref == "" {
+				continue
+			}
+			if _, err := FindNodeRef(nodes, ref); err == nil {
+				continue
+			}
+			key := exit + "\x00" + combo + "\x00" + ref
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, MissingChainFrontRef{Exit: exit, Combo: combo, Ref: ref})
+		}
+	}
+	exits := make([]string, 0, len(s.ChainFrontsByExit))
+	for exit := range s.ChainFrontsByExit {
+		exits = append(exits, exit)
+	}
+	sort.Strings(exits)
+	for _, exit := range exits {
+		scan(exit, "", s.ChainFrontsByExit[exit])
+	}
+	// Legacy mirror duplicates the last-edited exit; dedupe by
+	// exit+ref above keeps it from double-reporting.
+	scan(s.ChainExit, "", s.ChainFronts)
+	for _, c := range s.Combos {
+		scan(c.ExitNode, c.Name, c.Fronts)
+	}
+	return out
+}
+
 // ResolveFronts resolves chain front references (fingerprint IDs;
 // legacy names/IDs still accepted) to nodes, in saved order.
 func (s Settings) ResolveFronts(nodes []*node.Node, exit *node.Node) ([]*node.Node, error) {

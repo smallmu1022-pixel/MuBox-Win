@@ -93,6 +93,10 @@ func (a *App) agentSnapshot() agent.Snapshot {
 			snap.Fronts = append(snap.Fronts, front)
 		}
 	}
+	for _, m := range a.settings.MissingChainFrontRefs(a.nodes) {
+		snap.MissingFrontRefs = append(snap.MissingFrontRefs,
+			agent.MissingFrontRef{Exit: m.Exit, Combo: m.Combo, Ref: m.Ref})
+	}
 	for _, ref := range a.settings.FailoverCandidates {
 		cand := agent.CandidateInfo{Ref: ref}
 		if cn, err := settings.FindNodeRef(a.nodes, ref); err == nil {

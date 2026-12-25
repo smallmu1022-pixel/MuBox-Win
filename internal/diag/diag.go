@@ -994,7 +994,7 @@ func ProbeWhoami(ctx context.Context, services []WhoamiService,
 				}
 			case <-sctx.Done():
 				check.LatencyMs = time.Since(start).Milliseconds()
-				check.Error = fmt.Sprintf("查询超时（%g 秒）", timeout.Seconds())
+				check.Error = fmt.Sprintf("查询超时（%s）", formatApproxSeconds(timeout))
 			}
 			checks[i] = check
 			done <- i

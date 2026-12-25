@@ -123,12 +123,35 @@ func Evaluate(s Snapshot) Report {
 			frontCountries[f.Country]++
 		}
 	}
-	// 7 前置引用失效
-	if len(missingRefs) > 0 {
+	// 7 前置引用失效 (selected exit + every other exit/combo;
+	// Beta3: a ref invalidated on a non-selected exit must still
+	// surface here, deduped against the selected-exit list)
+	missingAll := []string{}
+	seenMissing := map[string]bool{}
+	for _, m := range s.MissingFrontRefs {
+		label := m.Ref
+		if m.Exit != "" {
+			label = m.Exit + " → " + m.Ref
+		}
+		if m.Combo != "" {
+			label += "（组合「" + m.Combo + "」）"
+		}
+		if seenMissing[label] {
+			continue
+		}
+		seenMissing[label] = true
+		missingAll = append(missingAll, label)
+	}
+	if len(missingAll) == 0 {
+		// Older snapshots without the all-exit scan: fall back to
+		// the selected exit's unresolved refs.
+		missingAll = missingRefs
+	}
+	if len(missingAll) > 0 {
 		add(Advice{ID: "chain_missing_ref", Rule: "CHAIN_MISSING_REF", Severity: SeverityCritical,
 			Title:          "链式前置引用失效",
-			Evidence:       fmt.Sprintf("已勾选前置中有 %d 个引用找不到对应节点（订阅改名/删除后常见），连接时会明确报错、不会静默直连。失效引用：%s。", len(missingRefs), strings.Join(missingRefs, "、")),
-			Recommendation: "到节点列表打开出口节点的链式前置，重新勾选现存节点；或采纳下面的异地推荐组合（如有）。",
+			Evidence:       fmt.Sprintf("已勾选前置中有 %d 个引用找不到对应节点（订阅更新改名/删除后常见），连接时会明确报错、不会静默直连、也不会被自动删除。失效引用（出口 → 引用）：%s。", len(missingAll), strings.Join(missingAll, "、")),
+			Recommendation: "到节点列表打开对应出口节点的链式前置，重新勾选现存节点；或采纳下面的异地推荐组合（如有）。",
 			Action:         gotoAction("nodes", "打开节点列表", "打开节点列表页重新勾选前置，不会自动改动勾选。")})
 	}
 	// 8 前置全同地区 + 异地推荐

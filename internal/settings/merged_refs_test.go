@@ -80,3 +80,42 @@ func TestResolveFrontsSameNameDifferentAirports(t *testing.T) {
 		t.Fatalf("legacy ID must resolve: %v err=%v", fronts, err)
 	}
 }
+
+// Beta3: missing refs on non-selected exits and in combos are
+// reported deduped (legacy mirror must not double-report), with
+// their exit named; resolvable refs never appear.
+func TestMissingChainFrontRefsAllExits(t *testing.T) {
+	exit := mustNode(t, "socks://u:p@203.0.113.1:1080#英国出口")
+	jp := mustNode(t, "vless://11111111-2222-4333-8444-555555555555@jp.example.com:443?security=tls#日本高速05")
+	nodes := []*node.Node{exit, jp}
+	s := Settings{
+		ChainExit:   "英国出口",
+		ChainFronts: []string{jp.ID(), "deadbeefdeadbeef"},
+		ChainFrontsByExit: map[string][]string{
+			"英国出口":     {jp.ID(), "deadbeefdeadbeef"},
+			"英国Vision": {"cafebabecafebabe"},
+		},
+		Combos: []Combo{{Name: "组合A", ExitNode: "英国Vision", Fronts: []string{"cafebabecafebabe", jp.ID()}}},
+	}
+	missing := s.MissingChainFrontRefs(nodes)
+	if len(missing) != 3 {
+		t.Fatalf("missing = %+v, want 3 deduped entries", missing)
+	}
+	byRef := map[string]MissingChainFrontRef{}
+	for _, m := range missing {
+		byRef[m.Ref+m.Combo] = m
+	}
+	if m := byRef["deadbeefdeadbeef"]; m.Exit != "英国出口" {
+		t.Fatalf("legacy/map missing = %+v", m)
+	}
+	if m := byRef["cafebabecafebabe"]; m.Exit != "英国Vision" || m.Combo != "" {
+		t.Fatalf("other-exit missing = %+v", m)
+	}
+	if m := byRef["cafebabecafebabe组合A"]; m.Combo != "组合A" {
+		t.Fatalf("combo missing = %+v", m)
+	}
+	// References are reported, never dropped.
+	if len(s.ChainFrontsByExit["英国Vision"]) != 1 {
+		t.Fatal("missing ref must stay stored")
+	}
+}

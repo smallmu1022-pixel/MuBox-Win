@@ -375,3 +375,49 @@ func TestRaceCloudflareLegCircuitBreaker(t *testing.T) {
 		t.Fatalf("breaker open but CF still dialed: %d -> %d", before, cfCalls.Load())
 	}
 }
+
+// Beta3: Ali first, Cloudflare only retries what Ali missed;
+// attempts report each server's actual ok/total for the log line.
+func TestPreResolveFallbackAliFirstCloudflareBackup(t *testing.T) {
+	var mu sync.Mutex
+	called := map[string][]string{}
+	mk := func(server string, fail map[string]bool) LookupFunc {
+		return func(ctx context.Context, host string) ([]net.IP, time.Duration, error) {
+			mu.Lock()
+			called[server] = append(called[server], host)
+			mu.Unlock()
+			if fail[host] {
+				return nil, 0, context.DeadlineExceeded
+			}
+			return []net.IP{net.ParseIP("203.0.113.9")}, 0, nil
+		}
+	}
+	c := NewWithServerLookups(time.Now, map[string]LookupFunc{
+		"223.5.5.5": mk("223.5.5.5", map[string]bool{"b.example.com": true}),
+		"1.1.1.1":   mk("1.1.1.1", nil),
+	})
+	ok, total, attempts := c.PreResolveFallback(
+		[]string{"223.5.5.5", "1.1.1.1"},
+		[]string{"a.example.com", "b.example.com", "a.example.com", "203.0.113.1"})
+	if ok != 2 || total != 2 {
+		t.Fatalf("ok=%d total=%d, want 2/2", ok, total)
+	}
+	if len(attempts) != 2 ||
+		attempts[0] != (PreResolveAttempt{ServerIP: "223.5.5.5", OK: 1, Total: 2}) ||
+		attempts[1] != (PreResolveAttempt{ServerIP: "1.1.1.1", OK: 1, Total: 1}) {
+		t.Fatalf("attempts = %+v", attempts)
+	}
+	if len(called["1.1.1.1"]) != 1 || called["1.1.1.1"][0] != "b.example.com" {
+		t.Fatalf("cloudflare must only retry ali misses: %v", called)
+	}
+	// First server resolves everything: backup never queried.
+	c2 := NewWithServerLookups(time.Now, map[string]LookupFunc{
+		"223.5.5.5": mk("223.5.5.5", nil),
+		"1.1.1.1":   mk("1.1.1.1", nil),
+	})
+	ok, total, attempts = c2.PreResolveFallback(
+		[]string{"223.5.5.5", "1.1.1.1"}, []string{"a.example.com"})
+	if ok != 1 || total != 1 || len(attempts) != 1 {
+		t.Fatalf("all-ali ok=%d total=%d attempts=%+v", ok, total, attempts)
+	}
+}

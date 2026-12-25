@@ -592,3 +592,28 @@ func TestChainTestMessageAndClassify(t *testing.T) {
 		}
 	}
 }
+
+// Beta3: a front invalidated on a NON-selected exit (selected
+// exit's fronts all resolve) must still raise the missing-ref
+// card, naming the exit it belongs to.
+func TestChainMissingRefOtherExit(t *testing.T) {
+	s := baseSnapshot()
+	s.Fronts = []FrontInfo{
+		{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速01", Country: "JP", DelayMs: 60, DelayKnown: true},
+	}
+	s.MissingFrontRefs = []MissingFrontRef{
+		{Exit: "英国Vision", Ref: "cafebabecafebabe"},
+		{Exit: "英国Vision", Combo: "组合A", Ref: "cafebabecafebabe"},
+	}
+	a := findAdvice(Evaluate(s), "chain_missing_ref")
+	if a == nil {
+		t.Fatal("other-exit missing ref must raise chain_missing_ref")
+	}
+	if !strings.Contains(a.Evidence, "英国Vision → cafebabecafebabe") ||
+		!strings.Contains(a.Evidence, "组合「组合A」") {
+		t.Fatalf("evidence must name exit/combo: %q", a.Evidence)
+	}
+	if a.Severity != SeverityCritical {
+		t.Fatalf("severity = %q, want critical (counts toward badge)", a.Severity)
+	}
+}

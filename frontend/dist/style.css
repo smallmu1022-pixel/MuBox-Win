@@ -2046,8 +2046,12 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
 /* ---------- 智能顾问：动态顾问猫 + 建议面板 ---------- */
 .catWrap { position: relative; }
 .advisorCat {
-  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
-  width: 84px; padding: 6px 2px 4px; border-radius: 20px;
+  /* Beta3 (Liu preview-confirmed): 56px card at bottom-right,
+     ~85px lower than the old vertically-centred 84px card;
+     bottom aligns just below the big-cat circle, clear of the
+     chain line and traffic card. Whole card stays clickable. */
+  position: absolute; right: 6px; bottom: 22px;
+  width: 56px; padding: 4px 2px 3px; border-radius: 16px;
   border: 2px solid var(--accent); background: var(--surface-strong);
   box-shadow: var(--shadow); color: var(--accent-text);
   display: flex; flex-direction: column; align-items: center; gap: 1px;
@@ -2055,7 +2059,7 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
 }
 .advisorCat:hover { background: var(--accent-soft); }
 .advisorCatImg {
-  width: 52px; height: 52px; object-fit: contain; pointer-events: none;
+  width: 32px; height: 32px; object-fit: contain; pointer-events: none;
   animation: advisorCatFloat 3.2s ease-in-out infinite;
   transform-origin: 50% 85%;
 }
@@ -2068,17 +2072,17 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .advisorCatImg { animation: none; }
 }
-.advisorCatLabel { font-size: 12px; font-weight: 700; line-height: 1.2; }
+.advisorCatLabel { font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .advisorBadge {
-  position: absolute; top: -8px; right: -8px; min-width: 22px; height: 22px;
-  padding: 0 6px; border-radius: 999px; background: #d9442c; color: #fff;
-  font-size: 13px; font-weight: 700; line-height: 22px; text-align: center;
+  position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px;
+  padding: 0 5px; border-radius: 999px; background: #d9442c; color: #fff;
+  font-size: 12px; font-weight: 700; line-height: 20px; text-align: center;
   border: 2px solid var(--surface-strong);
 }
 .advisorBubble {
-  position: absolute; right: 0; bottom: calc(100% + 10px); white-space: nowrap;
+  position: absolute; right: 0; bottom: calc(100% + 8px); white-space: nowrap;
   background: var(--surface-strong); color: var(--text); border: 1px solid var(--border);
-  border-radius: 14px; padding: 6px 12px; font-size: 13px; font-weight: 600;
+  border-radius: 14px; padding: 6px 12px; font-size: 12px; font-weight: 600;
   box-shadow: var(--shadow); pointer-events: none;
 }
 .agentTitleRow { flex-wrap: wrap; }

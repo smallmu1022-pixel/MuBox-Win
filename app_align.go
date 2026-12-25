@@ -285,18 +285,45 @@ func onOff(v bool) string {
 	return "关"
 }
 
+// preResolveServerOrder is the Beta3 fallback order for group
+// pre-resolution: Ali 223.5.5.5 first, Cloudflare 1.1.1.1 backup
+// for whatever Ali missed (direct 1.1.1.1 is unreachable on Liu's
+// network — Beta2 log pre-resolve ok=0/28 via Cloudflare). An
+// explicit Google choice still leads, then Ali/Cloudflare back it
+// up. The per-server circuit breaker in frontcache gates dead
+// legs. This changes pre-resolution only — subscription fetch
+// routes and kernel DNS config are untouched.
+func preResolveServerOrder(choice string) []string {
+	if choice == group.PreResolveGoogle {
+		return []string{"8.8.8.8", "223.5.5.5", "1.1.1.1"}
+	}
+	return []string{"223.5.5.5", "1.1.1.1"}
+}
+
+func preResolveServerLabel(ip string) string {
+	switch ip {
+	case "223.5.5.5":
+		return "阿里 DNS (223.5.5.5)"
+	case "8.8.8.8":
+		return "Google (8.8.8.8)"
+	default:
+		return "Cloudflare (1.1.1.1)"
+	}
+}
+
 // preResolveGroup pre-resolves every node domain in one group into
 // the frontcache (best-effort background, never blocks import), and
-// logs the hit count so the running log can prove it ran.
+// logs the hit count per actual server so the running log can
+// prove which resolver worked.
 func (a *App) preResolveGroup(id string) {
 	a.mu.Lock()
 	var hosts []string
-	name, serverIP, serverLabel := "", "1.1.1.1", "Cloudflare (1.1.1.1)"
+	name, choice := "", group.PreResolveCloudflare
 	enabled := false
 	for _, g := range a.groups {
 		if g.ID == id {
 			name, enabled = g.Name, g.PreResolveEnabled()
-			serverIP, serverLabel = g.PreResolveServerIP(), g.PreResolveServerLabel()
+			choice = g.PreResolveServerChoice()
 		}
 	}
 	if enabled {
@@ -310,8 +337,13 @@ func (a *App) preResolveGroup(id string) {
 	if !enabled || len(hosts) == 0 {
 		return
 	}
-	ok, total := a.fronts.PreResolveVia(serverIP, hosts)
+	ok, total, attempts := a.fronts.PreResolveFallback(preResolveServerOrder(choice), hosts)
+	parts := make([]string, 0, len(attempts))
+	for _, at := range attempts {
+		parts = append(parts, fmt.Sprintf("%s:%d/%d", preResolveServerLabel(at.ServerIP), at.OK, at.Total))
+	}
 	a.mu.Lock()
-	a.logLocked(fmt.Sprintf("dns_preresolve group=%s server=%s ok=%d/%d", name, serverLabel, ok, total))
+	a.logLocked(fmt.Sprintf("dns_preresolve group=%s server=%s ok=%d/%d",
+		name, strings.Join(parts, "+"), ok, total))
 	a.mu.Unlock()
 }

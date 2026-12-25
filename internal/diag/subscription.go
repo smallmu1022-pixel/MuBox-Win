@@ -197,11 +197,18 @@ func fetchBodyWithClient(ctx context.Context, client *http.Client,
 	return body, resp.Header.Clone(), nil
 }
 
+// formatApproxSeconds renders a duration for user-facing timeout
+// text with one decimal (Beta3: route budgets like 9.579642728s
+// read as noise in logs/dialogs — "约9.6秒" is the honest form).
+func formatApproxSeconds(d time.Duration) string {
+	return fmt.Sprintf("约%.1f秒", d.Seconds())
+}
+
 func classifyFetchErr(ctx context.Context, err error, rawURL string, budget time.Duration) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) ||
 		errors.Is(err, context.DeadlineExceeded) {
 		return &subscriptionFetchError{category: "timeout",
-			msg: fmt.Sprintf("订阅下载超时（路线预算 %g 秒），可在设置里调大订阅更新超时", budget.Seconds())}
+			msg: fmt.Sprintf("订阅下载超时（路线预算%s），可在设置里调大订阅更新超时", formatApproxSeconds(budget))}
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -211,7 +218,7 @@ func classifyFetchErr(ctx context.Context, err error, rawURL string, budget time
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return &subscriptionFetchError{category: "timeout",
-			msg: fmt.Sprintf("订阅下载超时（路线预算 %g 秒），可在设置里调大订阅更新超时", budget.Seconds())}
+			msg: fmt.Sprintf("订阅下载超时（路线预算%s），可在设置里调大订阅更新超时", formatApproxSeconds(budget))}
 	}
 	// Unwrap *url.Error so the full URL (with token) never leaks.
 	inner := err

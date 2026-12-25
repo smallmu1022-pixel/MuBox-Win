@@ -165,7 +165,7 @@ func TestFetchSubscriptionTimeout(t *testing.T) {
 	defer srv.Close()
 	_, _, err := FetchSubscriptionBody(srv.URL, 200*time.Millisecond, "MuBox-Win/0.2")
 	if err == nil || !strings.Contains(err.Error(), "超时") ||
-		!strings.Contains(err.Error(), "0.2 秒") {
+		!strings.Contains(err.Error(), "约0.2秒") {
 		t.Fatalf("timeout err = %v", err)
 	}
 	// Fast server succeeds and header passes through.

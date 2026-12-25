@@ -60,6 +60,16 @@ type FrontInfo struct {
 	DelayKnown bool   `json:"delayKnown,omitempty"`
 }
 
+// MissingFrontRef is one checked front reference on ANY exit
+// (or combo) that no longer resolves. Beta3: Fronts only covers
+// the selected exit, so invalidated refs on other exits were
+// invisible to the advisor until that exit was selected.
+type MissingFrontRef struct {
+	Exit  string `json:"exit"`
+	Combo string `json:"combo,omitempty"`
+	Ref   string `json:"ref"`
+}
+
 // CandidateInfo is one configured failover candidate reference.
 type CandidateInfo struct {
 	Ref        string `json:"ref"`
@@ -73,14 +83,17 @@ type CandidateInfo struct {
 // under its state lock from existing state (no side-effecting
 // exported calls) and masks log lines before they land here.
 type Snapshot struct {
-	Connected    bool   `json:"connected"`
-	Mode         string `json:"mode"`       // configured: smart|global
-	ActiveMode   string `json:"activeMode"` // running core mode, "" when stopped
-	Takeover     string `json:"takeover"`   // tun|proxy|system
-	SelectedID   string `json:"selectedId"`
-	Nodes        []NodeInfo
-	Fronts       []FrontInfo // checked fronts for the selected exit
-	CurrentFront string      `json:"currentFront"` // front actually carrying the chain, "" unknown
+	Connected  bool   `json:"connected"`
+	Mode       string `json:"mode"`       // configured: smart|global
+	ActiveMode string `json:"activeMode"` // running core mode, "" when stopped
+	Takeover   string `json:"takeover"`   // tun|proxy|system
+	SelectedID string `json:"selectedId"`
+	Nodes      []NodeInfo
+	Fronts     []FrontInfo // checked fronts for the selected exit
+	// MissingFrontRefs lists unresolvable checked fronts across
+	// ALL exits/combos (deduped by the app layer).
+	MissingFrontRefs []MissingFrontRef
+	CurrentFront     string `json:"currentFront"` // front actually carrying the chain, "" unknown
 	// ActiveFrontCount is the number of fronts in the RUNNING
 	// chain (app activeChain), not merely checked in settings:
 	// checked-but-not-reconnected fronts cannot be probed.
