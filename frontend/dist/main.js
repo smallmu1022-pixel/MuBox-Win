@@ -143,6 +143,7 @@ const I18N = {
     ruleDirect: "直连", ruleProxy: "代理", ruleBlock: "拦截",
     delayTestUrl: "延迟测试地址", delayTestUrlSub: "测速时请求的地址，返回 204 视为可达",
     tunStack: "TUN 协议栈", tunStackSub: "吞吐对比档位，修改后断开重连生效",
+    tunStackDefault: "默认新栈（推荐）", tunStackSystem: "system 旧栈",
     tunMtu: "TUN MTU", tunMtuSub: "吞吐对比档位，修改后断开重连生效",
     frontMultiplex: "前置复用（multiplex）", frontMultiplexSub: "链式前置 VLESS/Trojan 启用 smux 复用，修改后断开重连生效",
     blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
@@ -326,6 +327,7 @@ const I18N = {
     ruleDirect: "Direct", ruleProxy: "Proxy", ruleBlock: "Block",
     delayTestUrl: "Delay Test URL", delayTestUrlSub: "URL requested by delay tests; 204 means reachable",
     tunStack: "TUN Stack", tunStackSub: "Throughput A/B option; disconnect and reconnect to apply",
+    tunStackDefault: "Default new stack (recommended)", tunStackSystem: "system (old stack)",
     tunMtu: "TUN MTU", tunMtuSub: "Throughput A/B option; disconnect and reconnect to apply",
     frontMultiplex: "Front Multiplex", frontMultiplexSub: "Enable smux on VLESS/Trojan chain fronts; disconnect and reconnect to apply",
     blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
@@ -662,7 +664,7 @@ function normalizeSettings(s) {
   delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
-  s.tunStack = ["system","gvisor","mixed"].includes(s.tunStack) ? s.tunStack : "system";
+  s.tunStack = ["default","system"].includes(s.tunStack) ? s.tunStack : "default";
   s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
   s.frontMultiplex = bool(s.frontMultiplex, false);
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];

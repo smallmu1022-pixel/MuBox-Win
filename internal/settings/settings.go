@@ -33,11 +33,16 @@ const (
 	DefaultDelayTestURL     = "https://www.gstatic.com/generate_204"
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
-	DefaultTunStack         = "system" // sing-box TUN default stack
-	DefaultTunMTU           = 1400     // current TUN MTU
-	DNSStrategyAuto         = "auto"
-	DNSStrategyIPv4Only     = "ipv4_only"
-	DNSStrategyIPv6Only     = "ipv6_only"
+	// sing-box 1.15: sing-tun ships a new TCP/IP stack used when
+	// the deprecated "stack" option is absent; stack:"system"
+	// selects the old system stack. gvisor/mixed need the
+	// with_gvisor build tag (not in our build) and would only
+	// warn + fall back, so they are NOT offered as档位.
+	DefaultTunStack     = "default" // new sing-tun stack, no stack field written
+	DefaultTunMTU       = 1400      // current TUN MTU
+	DNSStrategyAuto     = "auto"
+	DNSStrategyIPv4Only = "ipv4_only"
+	DNSStrategyIPv6Only = "ipv6_only"
 )
 
 // ProcessExit pins one process to a named exit node (smart mode only).
@@ -128,10 +133,11 @@ type Settings struct {
 	// groups and subscription updates stay per-group.
 	MergedSubscriptions bool `json:"mergedSubscriptions"`
 	// Throughput A/B knobs (Beta5, Liu speed-test round). Defaults
-	// equal the previous hard-coded behaviour exactly: system
-	// stack, MTU 1400, no injected front multiplex. Changing any
+	// equal the previous hard-coded behaviour exactly: default
+	// (new sing-tun) stack, MTU 1400, no injected front multiplex.
+	// Changing any
 	// of them needs a reconnect to take effect.
-	TunStack       string `json:"tunStack"`       // system|gvisor|mixed
+	TunStack       string `json:"tunStack"`       // default (new sing-tun stack) | system (old stack)
 	TunMTU         int    `json:"tunMtu"`         // 1280|1400|1500
 	FrontMultiplex bool   `json:"frontMultiplex"` // inject smux on VLESS/Trojan chain fronts
 }
@@ -287,8 +293,11 @@ func (s *Settings) Normalize() {
 	// hard-coded behaviour, never to an untested档位.
 	s.TunStack = strings.ToLower(strings.TrimSpace(s.TunStack))
 	switch s.TunStack {
-	case "system", "gvisor", "mixed":
+	case "default", "system":
 	default:
+		// Includes stale gvisor/mixed values: without with_gvisor
+		// they would silently fall back in the kernel, so the
+		// setting itself falls back to default explicitly.
 		s.TunStack = DefaultTunStack
 	}
 	switch s.TunMTU {
@@ -422,12 +431,10 @@ func (s *Settings) Normalize() {
 // EffectiveTunStack returns the whitelisted TUN stack even when
 // Normalize has not run (connect log / configgen input).
 func (s Settings) EffectiveTunStack() string {
-	switch strings.ToLower(strings.TrimSpace(s.TunStack)) {
-	case "gvisor", "mixed":
-		return strings.ToLower(strings.TrimSpace(s.TunStack))
-	default:
-		return DefaultTunStack
+	if strings.EqualFold(strings.TrimSpace(s.TunStack), "system") {
+		return "system"
 	}
+	return DefaultTunStack
 }
 
 // EffectiveTunMTU returns the whitelisted TUN MTU.

@@ -8,7 +8,7 @@ import (
 
 // Beta5 throughput A/B knobs: TUN stack/MTU档位 and front multiplex
 // injection. Defaults must equal the previous hard-coded behaviour
-// (system stack, MTU 1400, no injected multiplex).
+// (no stack field = new sing-tun stack, MTU 1400, no multiplex).
 
 func tunInbound(t *testing.T, opts Options) map[string]any {
 	t.Helper()
@@ -26,9 +26,17 @@ func tunInbound(t *testing.T, opts Options) map[string]any {
 }
 
 func TestTunStackAndMTUMatrix(t *testing.T) {
-	for _, stack := range []string{"system", "gvisor", "mixed"} {
-		if got := tunInbound(t, Options{TunStack: stack})["stack"]; got != stack {
-			t.Fatalf("stack %q: got %v", stack, got)
+	// system档位 writes stack:"system" (old system stack).
+	if got := tunInbound(t, Options{TunStack: "system"})["stack"]; got != "system" {
+		t.Fatalf("system档位 must write stack=system, got %v", got)
+	}
+	// default / empty / illegal / stale gvisor+mixed write NO
+	// stack field: sing-tun new stack, identical to pre-Beta5.
+	// (gvisor/mixed without with_gvisor would only warn + fall
+	// back in the kernel — never emit them.)
+	for _, stack := range []string{"default", "", "bogus", "gvisor", "mixed"} {
+		if got, has := tunInbound(t, Options{TunStack: stack})["stack"]; has {
+			t.Fatalf("stack %q must omit the field, got %v", stack, got)
 		}
 	}
 	for _, mtu := range []int{1280, 1400, 1500} {
@@ -36,14 +44,12 @@ func TestTunStackAndMTUMatrix(t *testing.T) {
 			t.Fatalf("mtu %d: got %v", mtu, got)
 		}
 	}
-	// Empty/illegal falls back to the previous behaviour.
-	tun := tunInbound(t, Options{TunStack: "bogus", TunMTU: 9000})
-	if tun["stack"] != "system" || tun["mtu"] != float64(1400) {
-		t.Fatalf("illegal档位 must fall back system/1400: %v", tun)
+	// Illegal MTU falls back to 1400.
+	if tun := tunInbound(t, Options{TunMTU: 9000}); tun["mtu"] != float64(1400) {
+		t.Fatalf("illegal MTU must fall back 1400: %v", tun)
 	}
-	tun = tunInbound(t, Options{})
-	if tun["stack"] != "system" || tun["mtu"] != float64(1400) {
-		t.Fatalf("zero options must be system/1400: %v", tun)
+	if tun := tunInbound(t, Options{}); tun["mtu"] != float64(1400) {
+		t.Fatalf("zero options must be MTU 1400: %v", tun)
 	}
 }
 

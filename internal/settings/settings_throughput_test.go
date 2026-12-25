@@ -7,7 +7,7 @@ import (
 
 // Beta5 throughput A/B settings: old files without the fields and
 // illegal values must land on the previous behaviour
-// (system/1400/mux off); legal values survive a save/load round trip.
+// (default/1400/mux off); legal values survive a save/load round trip.
 func TestThroughputSettingsCompat(t *testing.T) {
 	// Old settings file: fields absent.
 	var old Settings
@@ -15,22 +15,25 @@ func TestThroughputSettingsCompat(t *testing.T) {
 		t.Fatal(err)
 	}
 	old.Normalize()
-	if old.TunStack != "system" || old.TunMTU != 1400 || old.FrontMultiplex {
-		t.Fatalf("old file must default system/1400/off: %+v", old)
+	if old.TunStack != "default" || old.TunMTU != 1400 || old.FrontMultiplex {
+		t.Fatalf("old file must default default/1400/off: %+v", old)
 	}
 
-	// Illegal values fall back.
-	bad := Settings{TunStack: "bogus", TunMTU: 9000}
-	bad.Normalize()
-	if bad.TunStack != "system" || bad.TunMTU != 1400 {
-		t.Fatalf("illegal档位 must fall back: %+v", bad)
-	}
-	if bad.EffectiveTunStack() != "system" || bad.EffectiveTunMTU() != 1400 {
-		t.Fatalf("effective helpers must fall back: %+v", bad)
+	// Illegal and stale gvisor/mixed values fall back to default
+	// (no with_gvisor in our build: they would be a fake A/B).
+	for _, stale := range []string{"bogus", "gvisor", "mixed", ""} {
+		bad := Settings{TunStack: stale, TunMTU: 9000}
+		bad.Normalize()
+		if bad.TunStack != "default" || bad.TunMTU != 1400 {
+			t.Fatalf("stale/illegal %q must fall back default/1400: %+v", stale, bad)
+		}
+		if bad.EffectiveTunStack() != "default" || bad.EffectiveTunMTU() != 1400 {
+			t.Fatalf("effective helpers must fall back for %q: %+v", stale, bad)
+		}
 	}
 
 	// Legal values round-trip through JSON + Normalize.
-	for _, stack := range []string{"system", "gvisor", "mixed"} {
+	for _, stack := range []string{"default", "system"} {
 		for _, mtu := range []int{1280, 1400, 1500} {
 			s := Settings{TunStack: stack, TunMTU: mtu, FrontMultiplex: true}
 			raw, err := json.Marshal(s)
@@ -53,7 +56,7 @@ func TestThroughputSettingsCompat(t *testing.T) {
 
 	// Fresh-install defaults equal the previous behaviour.
 	d := Default()
-	if d.TunStack != "system" || d.TunMTU != 1400 || d.FrontMultiplex {
-		t.Fatalf("Default() must be system/1400/off: %+v", d)
+	if d.TunStack != "default" || d.TunMTU != 1400 || d.FrontMultiplex {
+		t.Fatalf("Default() must be default/1400/off: %+v", d)
 	}
 }
