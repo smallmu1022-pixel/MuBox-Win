@@ -2,13 +2,14 @@ package main
 
 // Subscription group management and delay testing.
 //
-// Delay caliber (Liu, 2026-12-23: 所有节点 TCP 测速): every
-// node measures a plain TCP connect to its own server:port —
-// airport, HY2 and chain-exit nodes alike. No throwaway core
-// URL test: the serial TCP/core/retry phases were why group
-// tests crawled. Caveat: a UDP-only HY2 port may not answer
-// TCP, and a chain exit's number is its direct connect, not
-// the whole chained path.
+// Delay caliber (Liu, 2026-12-23: 所有节点 TCP 测速; Beta3
+// 2026-12-25 两段式): pass 1 every node measures a plain TCP
+// connect to its own server:port — airport, HY2 and chain-exit
+// nodes alike, fast sweep. Pass 2 rescues only pass-1 failures:
+// non-HY2 one low-concurrency TCP retry (longer timeout, host
+// form swapped IP<->domain), HY2 failures one throwaway-core
+// urltest (UDP port may never answer TCP). A chain exit's number
+// is still its direct connect, not the whole chained path.
 
 import (
 	"context"
@@ -1115,14 +1116,15 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	a.mu.Lock()
 	timeoutMs := a.settings.LatencyTimeout
 	concurrency := a.settings.LatencyConcurrency
+	delayTestURL := a.settings.DelayTestURL
 	a.mu.Unlock()
-	// Liu 2026-12-23: 所有节点 TCP 测速 — every node (airport,
-	// HY2, chain exit alike) measures a plain TCP connect to its
-	// own server:port. No throwaway core, no URL test, no serial
-	// phases/retries: that stack was why group tests crawled.
-	// TCP connects are cheap, so concurrency floors at 50 and the
-	// per-node timeout caps at 3s (a >3s connect is unusable
-	// anyway); user settings above the floor still win.
+	// Liu 2026-12-23: 所有节点 TCP 测速 — pass 1 every node
+	// (airport, HY2, chain exit alike) measures a plain TCP
+	// connect to its own server:port. TCP connects are cheap, so
+	// concurrency floors at 50 and the per-node timeout caps at
+	// 3s; user settings above the floor still win. Beta3 pass 2
+	// (below) only rescues pass-1 failures, so the sweep stays
+	// fast and zero failures means zero extra time.
 	if concurrency < 50 {
 		concurrency = 50
 	}
@@ -1155,36 +1157,103 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		return results
 	}
 	targets := make([]delay.TcpTarget, len(nodes))
+	usedPreIP := make([]bool, len(nodes))
 	for i, n := range nodes {
 		host := n.Server
 		if ip := serverIP[n.Name]; ip != "" {
 			host = ip
+			usedPreIP[i] = true
 		}
 		targets[i] = delay.TcpTarget{ID: n.ID(), Name: n.Name, Host: host, Port: n.Port}
 	}
+	// emitResult mirrors one finished node into memory + UI.
+	// Memory only per node; one disk save at the end (per-node
+	// delays.json writes slowed big groups).
+	emitResult := func(done, total int, r delay.Result) {
+		a.mu.Lock()
+		if a.delays == nil {
+			a.delays = map[string]int{}
+		}
+		a.delays[r.ID] = r.DelayMs
+		a.mu.Unlock()
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
+				"done": done, "total": total,
+				"id": r.ID, "delayMs": r.DelayMs,
+			})
+		}
+	}
 	results := delay.TestTcpAll(ctx, targets, concurrency, timeoutMs,
 		func(done, _ int, r delay.Result) {
-			// Memory only per node; one disk save at the end
-			// (per-node delays.json writes slowed big groups).
-			a.mu.Lock()
-			if a.delays == nil {
-				a.delays = map[string]int{}
-			}
-			a.delays[r.ID] = r.DelayMs
-			a.mu.Unlock()
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
-					"done": done, "total": len(nodes),
-					"id": r.ID, "delayMs": r.DelayMs,
-				})
-			}
+			emitResult(done, len(nodes), r)
 		})
+
+	// Pass 2 (Beta3): rescue pass-1 failures only. Non-HY2 get
+	// one TCP retry at concurrency 10 / 3000ms with the host form
+	// swapped (pre-resolved IP <-> domain); HY2 failures get one
+	// throwaway-core urltest at concurrency 5 / 5000ms (real QUIC
+	// path — a UDP port may never answer TCP). Worst-case extra
+	// wall time is delay.RetryWorstCaseSeconds; zero failures
+	// skip both batches entirely. Cancel (ctx) covers both
+	// batches and never overwrites a success (MergeRetryResults).
+	protocols := make([]string, len(nodes))
+	for i, n := range nodes {
+		protocols[i] = n.Protocol
+	}
+	plan := delay.PlanRetry(protocols, results)
+	rescued := 0
+	retryTotal := len(plan.TCPIndexes) + len(plan.CoreIndexes)
+	if retryTotal > 0 && ctx.Err() == nil {
+		retryDone := 0
+		emitRetry := func(r delay.Result) {
+			retryDone++
+			emitResult(len(nodes)+retryDone, len(nodes)+retryTotal, r)
+		}
+		if len(plan.TCPIndexes) > 0 {
+			retryTargets := make([]delay.TcpTarget, len(plan.TCPIndexes))
+			for k, idx := range plan.TCPIndexes {
+				n := nodes[idx]
+				retryTargets[k] = delay.TcpTarget{
+					ID: n.ID(), Name: n.Name, Port: n.Port,
+					Host: delay.RetryHost(n.Server, serverIP[n.Name], usedPreIP[idx]),
+				}
+			}
+			retryResults := delay.TestTcpAll(ctx, retryTargets, 10, 3000,
+				func(_, _ int, r delay.Result) { emitRetry(r) })
+			var n int
+			results, n = delay.MergeRetryResults(results, plan.TCPIndexes, retryResults)
+			rescued += n
+		}
+		if len(plan.CoreIndexes) > 0 && ctx.Err() == nil {
+			hy2Nodes := make([]*node.Node, len(plan.CoreIndexes))
+			for k, idx := range plan.CoreIndexes {
+				hy2Nodes[k] = nodes[idx]
+			}
+			coreResults, coreErr := a.runDelayCore(ctx, hy2Nodes, nil, serverIP,
+				delayTestURL, 5000, 5, emitRetry)
+			if coreErr != "" {
+				// Core could not run: keep pass-1 failures as-is,
+				// log why instead of silently calling HY2 dead.
+				a.mu.Lock()
+				a.logLocked("delay test HY2 core retry unavailable: " + coreErr)
+				a.mu.Unlock()
+				for range plan.CoreIndexes {
+					retryDone++
+				}
+			} else {
+				var n int
+				results, n = delay.MergeRetryResults(results, plan.CoreIndexes, coreResults)
+				rescued += n
+			}
+		}
+	}
 	a.mu.Lock()
 	a.logLocked(fmt.Sprintf(
-		"delay test method: tcp-ping=%d core-url=0 (all nodes TCP, concurrency=%d timeout=%dms)",
-		len(nodes), concurrency, timeoutMs))
+		"delay test method: tcp-ping=%d (concurrency=%d timeout=%dms) retry=%d (concurrency=10 timeout=3000ms) core-url=%d (HY2 concurrency=5 timeout=5000ms) rescued=%d",
+		len(nodes), concurrency, timeoutMs,
+		len(plan.TCPIndexes), len(plan.CoreIndexes), rescued))
 	a.mu.Unlock()
-	a.logDelaySummary(nodes, results)
+	a.logDelaySummary(nodes, results, rescued)
 	a.recordDelays(results)
 	return results
 }
@@ -1306,7 +1375,7 @@ func (a *App) logDelayCoreErrors(path string, results []delay.Result) {
 // sample error per failing protocol in the running log, so a
 // "VLESS all timeout" report carries its cause instead of only
 // the timeout label. Node names only, never credentials.
-func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result) {
+func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result, rescued int) {
 	type stat struct{ ok, fail int }
 	stats := map[string]*stat{}
 	var order []string
@@ -1345,7 +1414,8 @@ func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result) {
 		parts = append(parts, part)
 	}
 	a.mu.Lock()
-	a.logLocked("delay test summary: " + strings.Join(parts, "; "))
+	a.logLocked(fmt.Sprintf("delay test summary: rescued=%d; %s",
+		rescued, strings.Join(parts, "; ")))
 	a.mu.Unlock()
 }
 
