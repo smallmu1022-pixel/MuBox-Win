@@ -26,6 +26,7 @@ func baseSnapshot() Snapshot {
 		DNSBackupEnabled: true, DNSProbeKnown: true,
 		DNSStrategy: "ipv4_only", IPFamilyKnown: true, HasIPv4: true,
 		LogEnabled: true, LogHasData: true,
+		NowUnix: 1798200000,
 	}
 }
 
@@ -241,26 +242,88 @@ func TestChainMissingRefAndSameRegion(t *testing.T) {
 }
 
 func TestChainBrokenLayering(t *testing.T) {
+	const now = 1798200000
+	front := func(id string, ms int, kind string, at int64) FrontInfo {
+		return FrontInfo{Ref: id, Resolved: true, ID: id, Country: "HK",
+			DelayMs: ms, DelayKnown: ms != 0, DelayAt: at, DelayErrKind: kind}
+	}
 	mk := func(fronts []FrontInfo) Snapshot {
 		s := baseSnapshot()
 		s.Fronts = fronts
 		s.ChainProbeKnown, s.ChainProbeFailed = true, true
 		return s
 	}
-	// All fronts dead -> front layer.
+	// All fronts fresh-failed, non-DNS -> front layer.
 	a := findAdvice(Evaluate(mk([]FrontInfo{
-		{Ref: "hk1", Resolved: true, ID: "hk1", Country: "HK", DelayMs: -1, DelayKnown: true},
-		{Ref: "jp1", Resolved: true, ID: "jp1", Country: "JP", DelayMs: -1, DelayKnown: true},
+		front("hk1", -1, DelayErrTimeout, now), front("jp1", -1, DelayErrRefused, now),
 	})), "chain_broken")
-	if a == nil || !strings.Contains(a.Evidence, "前置层") {
+	if a == nil || !strings.Contains(a.Evidence, "前置层") || a.Rule != "CHAIN_BROKEN_FRONT" {
 		t.Fatalf("front-layer localisation wrong: %+v", a)
 	}
-	// Fronts fine -> exit layer.
-	a = findAdvice(Evaluate(mk([]FrontInfo{
-		{Ref: "hk1", Resolved: true, ID: "hk1", Country: "HK", DelayMs: 40, DelayKnown: true},
-	})), "chain_broken")
+	// All fronts fresh-OK -> exit layer.
+	a = findAdvice(Evaluate(mk([]FrontInfo{front("hk1", 40, "", now)})), "chain_broken")
 	if a == nil || !strings.Contains(a.Evidence, "出口层") {
 		t.Fatalf("exit-layer localisation wrong: %+v", a)
+	}
+	// Liu ipv6_only case: 7 fronts -1, all parse failures -> DNS
+	// layer first, title/recommendation must not say swap fronts.
+	var dnsFronts []FrontInfo
+	for i := 0; i < 7; i++ {
+		dnsFronts = append(dnsFronts, front("f"+string(rune('a'+i)), -1, DelayErrDNS, now))
+	}
+	s := mk(dnsFronts)
+	s.DNSStrategy, s.HasIPv6 = "ipv6_only", true // address exists, parse still fails
+	a = findAdvice(Evaluate(s), "chain_broken")
+	if a == nil || a.Rule != "CHAIN_BROKEN_DNS" ||
+		!strings.Contains(a.Title, "DNS") ||
+		!strings.Contains(a.Evidence, "7/7") ||
+		!strings.Contains(a.Recommendation, "仅 IPv4") ||
+		!strings.Contains(a.Recommendation, "不要换前置") ||
+		a.Action == nil || a.Action.Page != "dns" {
+		t.Fatalf("dns-majority must localise to DNS layer: %+v", a)
+	}
+	// Strategy/address mismatch alone also wins over front blame,
+	// even with non-DNS failures.
+	s = mk([]FrontInfo{front("hk1", -1, DelayErrTimeout, now)})
+	s.DNSStrategy, s.HasIPv6 = "ipv6_only", false
+	a = findAdvice(Evaluate(s), "chain_broken")
+	if a == nil || a.Rule != "CHAIN_BROKEN_DNS" {
+		t.Fatalf("strategy mismatch must localise to DNS layer: %+v", a)
+	}
+	// DNS minority (1/3) with all failed -> still front layer.
+	a = findAdvice(Evaluate(mk([]FrontInfo{
+		front("a", -1, DelayErrDNS, now), front("b", -1, DelayErrTimeout, now),
+		front("c", -1, DelayErrTimeout, now),
+	})), "chain_broken")
+	if a == nil || a.Rule != "CHAIN_BROKEN_FRONT" {
+		t.Fatalf("dns minority must stay front layer: %+v", a)
+	}
+	// Mixed OK/bad -> uncertain with explicit counts.
+	a = findAdvice(Evaluate(mk([]FrontInfo{
+		front("a", 40, "", now), front("b", -1, DelayErrTimeout, now),
+		front("c", 0, "", 0),
+	})), "chain_broken")
+	if a == nil || !strings.Contains(a.Evidence, "不确定") ||
+		!strings.Contains(a.Evidence, "正常 1、失败 1、未测/过期 1") {
+		t.Fatalf("mixed evidence must be uncertain with counts: %+v", a)
+	}
+	// Stale (>24h) and pre-Beta4 (no DelayAt) records are untested,
+	// never proof: all-stale-failed must not blame fronts.
+	a = findAdvice(Evaluate(mk([]FrontInfo{
+		front("a", -1, DelayErrTimeout, now-25*3600), front("b", -1, "", 0),
+	})), "chain_broken")
+	if a == nil || !strings.Contains(a.Evidence, "不确定") ||
+		!strings.Contains(a.Evidence, "未测/过期 2") {
+		t.Fatalf("stale/no-timestamp must be uncertain: %+v", a)
+	}
+	// Disabled fronts leave the denominator: 1 enabled OK + 1
+	// disabled failed -> exit layer, total counts enabled only.
+	dis := front("b", -1, DelayErrTimeout, now)
+	dis.Disabled = true
+	a = findAdvice(Evaluate(mk([]FrontInfo{front("a", 40, "", now), dis})), "chain_broken")
+	if a == nil || !strings.Contains(a.Evidence, "出口层") ||
+		!strings.Contains(a.Evidence, "启用前置 1 个") {
+		t.Fatalf("disabled front must not enter denominator: %+v", a)
 	}
 	// No delay evidence -> uncertain, never guessed.
 	a = findAdvice(Evaluate(mk([]FrontInfo{
@@ -268,6 +331,87 @@ func TestChainBrokenLayering(t *testing.T) {
 	})), "chain_broken")
 	if a == nil || !strings.Contains(a.Evidence, "不确定") {
 		t.Fatalf("insufficient evidence must say uncertain: %+v", a)
+	}
+}
+
+func TestFrontBlameSuppressedGate(t *testing.T) {
+	const now = 1798200000
+	front := func(ms int, kind string, at int64) FrontInfo {
+		return FrontInfo{Ref: "x", Resolved: true, ID: "x",
+			DelayMs: ms, DelayKnown: ms != 0, DelayAt: at, DelayErrKind: kind}
+	}
+	cases := []struct {
+		name   string
+		mutate func(*Snapshot)
+		want   bool // suppressed
+	}{
+		{"all fresh non-dns failed: blame", func(s *Snapshot) {
+			s.Fronts = []FrontInfo{front(-1, DelayErrTimeout, now), front(-1, DelayErrRefused, now)}
+		}, false},
+		{"dns majority: suppress", func(s *Snapshot) {
+			s.Fronts = []FrontInfo{front(-1, DelayErrDNS, now), front(-1, DelayErrDNS, now), front(-1, DelayErrTimeout, now)}
+		}, true},
+		{"strategy mismatch: suppress", func(s *Snapshot) {
+			s.DNSStrategy, s.HasIPv6 = "ipv6_only", false
+			s.Fronts = []FrontInfo{front(-1, DelayErrTimeout, now)}
+		}, true},
+		{"all ok exit suspect: suppress", func(s *Snapshot) {
+			s.Fronts = []FrontInfo{front(40, "", now)}
+		}, true},
+		{"mixed: suppress", func(s *Snapshot) {
+			s.Fronts = []FrontInfo{front(40, "", now), front(-1, DelayErrTimeout, now)}
+		}, true},
+		{"unknown: suppress", func(s *Snapshot) {
+			s.Fronts = []FrontInfo{front(0, "", 0)}
+		}, true},
+		{"stale: suppress", func(s *Snapshot) {
+			s.Fronts = []FrontInfo{front(-1, DelayErrTimeout, now-25*3600)}
+		}, true},
+		{"no fronts: suppress", func(s *Snapshot) { s.Fronts = nil }, true},
+	}
+	for _, c := range cases {
+		s := baseSnapshot()
+		c.mutate(&s)
+		if got := FrontBlameSuppressed(s); got != c.want {
+			t.Errorf("%s: FrontBlameSuppressed=%v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestDNSFunctionalTrigger(t *testing.T) {
+	const now = 1798200000
+	// Has a global IPv6 address but fresh parse failures exist:
+	// functional evidence must still fire the card.
+	s := baseSnapshot()
+	s.DNSStrategy, s.HasIPv6 = "ipv6_only", true
+	s.Nodes[1].DelayMs, s.Nodes[1].DelayKnown = -1, true
+	s.Nodes[1].DelayAt, s.Nodes[1].DelayErrKind = now, DelayErrDNS
+	s.Nodes[2].DelayMs, s.Nodes[2].DelayKnown = -1, true
+	s.Nodes[2].DelayAt, s.Nodes[2].DelayErrKind = now, DelayErrDNS
+	a := findAdvice(Evaluate(s), "dns_strategy_mismatch")
+	if a == nil || !strings.Contains(a.Evidence, "2 个启用节点解析失败") ||
+		!strings.Contains(a.Evidence, "有地址不等于有 IPv6 连通") ||
+		!strings.Contains(a.Recommendation, "不要先换前置") {
+		t.Fatalf("functional dns trigger wrong: %+v", a)
+	}
+	// No global address + parse failures: both evidences cited.
+	s.HasIPv6 = false
+	a = findAdvice(Evaluate(s), "dns_strategy_mismatch")
+	if a == nil || !strings.Contains(a.Evidence, "没有全局 IPv6 地址") ||
+		!strings.Contains(a.Evidence, "互相印证") {
+		t.Fatalf("no-address + parse failure wording wrong: %+v", a)
+	}
+	// Stale parse failures do not trigger when address exists.
+	s.HasIPv6 = true
+	s.Nodes[1].DelayAt, s.Nodes[2].DelayAt = now-25*3600, now-25*3600
+	if findAdvice(Evaluate(s), "dns_strategy_mismatch") != nil {
+		t.Fatal("stale parse failures must not trigger functional card")
+	}
+	// Timeout failures are not parse evidence.
+	s.Nodes[1].DelayAt, s.Nodes[1].DelayErrKind = now, DelayErrTimeout
+	s.Nodes[2].DelayAt, s.Nodes[2].DelayErrKind = now, DelayErrTimeout
+	if findAdvice(Evaluate(s), "dns_strategy_mismatch") != nil {
+		t.Fatal("timeout failures must not trigger dns card")
 	}
 }
 
@@ -810,5 +954,19 @@ func TestFailoverDelayAware(t *testing.T) {
 	}
 	if findAdvice(Evaluate(s), "failover_candidates_untested") == nil {
 		t.Fatal("configured untested candidates must be unconfirmed")
+	}
+}
+
+func TestHistoryTrimDelayErrKind(t *testing.T) {
+	h := History{
+		DelayAt:      map[string]int64{"a": 100, "b": 200},
+		DelayErrKind: map[string]string{"a": DelayErrDNS, "orphan": DelayErrTimeout},
+	}
+	h.Trim()
+	if h.DelayErrKind["a"] != DelayErrDNS {
+		t.Fatalf("timestamped errkind must survive trim: %+v", h.DelayErrKind)
+	}
+	if _, ok := h.DelayErrKind["orphan"]; ok {
+		t.Fatalf("orphan errkind without DelayAt must be dropped: %+v", h.DelayErrKind)
 	}
 }
