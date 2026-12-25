@@ -2109,11 +2109,17 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .agentCardBtns { display: flex; gap: 10px; }
 .agentEmpty { color: var(--muted); text-align: center; padding: 28px 0; font-size: 15px; }
 
-/* ---------- toast 提示条（Beta2：替代被删的底部绿字，结果不再隐形） ---------- */
+/* ---------- toast 提示条（Beta2：替代被删的底部绿字，结果不再隐形） ----------
+   Beta3 位置修复（刘截图：顶部居中压住「已连接/智能分流」行，要求移左）：
+   改内容区左上、状态行与配置/节点胶囊下方。left = 侧栏 148 + 侧栏左边距 8
+   + 内容左内边距 14 = 170px，与主内容左边缘对齐；top = 标题栏 30 + 内容上
+   内边距 10 + 状态/模式行约 37 + 胶囊行上边距 18 + 胶囊行约 35 + 间隙 8
+   = 138px，不压胶囊文字。宽 min(420px, 60vw)，800 窗内右缘 590px 不溢出，
+   多行汇总仍可读。 */
 .toastStack {
-  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  position: fixed; top: 138px; left: calc(148px + 8px + 14px);
   z-index: 300; display: flex; flex-direction: column; gap: 8px;
-  align-items: center; pointer-events: none; width: min(560px, 94vw);
+  align-items: flex-start; pointer-events: none; width: min(420px, 60vw);
 }
 .toast {
   pointer-events: auto; max-width: 100%;
