@@ -79,7 +79,7 @@ const I18N = {
   "zh-CN": {
     mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
-    navPerApp: "分应用代理", navGroupTools: "工具", navDiagnose: "网络诊断", navLog: "运行日志",
+    navPerApp: "分应用代理", navDiagnose: "网络诊断", navLog: "运行日志", agentTabAdvice: "诊断建议",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
     appLanguage: "应用语言", navBackup: "备份与恢复",     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
     agentTitle: "猫猫顾问", agentCatTitle: "猫猫顾问：本地诊断与建议",
@@ -262,7 +262,7 @@ const I18N = {
   "en-US": {
     mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
-    navPerApp: "Per-App Proxy", navGroupTools: "Tools", navDiagnose: "Diagnostics", navLog: "Log",
+    navPerApp: "Per-App Proxy", navDiagnose: "Diagnostics", navLog: "Log", agentTabAdvice: "Advice",
     navGroupSettings: "Settings", followSystem: "Follow System",
     followSystemTitle: "Follow system light/dark; off means fixed light",
     appLanguage: "Language", navBackup: "Backup & Restore",     appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
@@ -737,8 +737,24 @@ function resetDiagnosePage() {
   const content = document.querySelector(".content");
   if (content) content.scrollTop = 0;
 }
+let agentTab = "advice";
+function switchAgentTab(tab) {
+  agentTab = tab;
+  document.querySelectorAll(".agentTab").forEach((b) =>
+    b.classList.toggle("active", b.dataset.agentTab === tab));
+  ["advice", "diagnose", "log"].forEach((name) => {
+    const panel = $("agentPanel-" + name);
+    if (panel) panel.hidden = name !== tab;
+  });
+  if (tab === "log") loadLog(); // 进日志页签自动读取，不用再点查看
+}
+document.querySelectorAll(".agentTab").forEach((btn) => {
+  btn.onclick = () => switchAgentTab(btn.dataset.agentTab);
+});
 function gotoPage(page, isBack) {
-  if (currentPage === "diagnose" && page !== "diagnose") resetDiagnosePage();
+  // 网络诊断已并入顾问页签：离开顾问页整体重置诊断结果，
+  // 页签内切换保留（日志搜索词/诊断结果不丢）。
+  if (currentPage === "agent" && page !== "agent") resetDiagnosePage();
   if (!isBack && page !== currentPage) pageHistory.push(currentPage);
   currentPage = page;
   document.querySelectorAll(".navItem").forEach((b) =>
@@ -747,7 +763,6 @@ function gotoPage(page, isBack) {
     p.classList.toggle("active", p.id === "page-" + page));
   if (page === "dashboard" && typeof refreshAdvisor === "function") refreshAdvisor();
   if (page === "nodes") scheduleVirtualUpdate();
-  if (page === "log") loadLog(); // 进日志页自动读取，不用再点查看（Liu: 日志读取不了）
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
     const mep = $("manualEditPanel");
@@ -1270,7 +1285,12 @@ async function adoptAdvice(advice, btn) {
       renderStatus(res.status);
     }
     if (res && res.ok && action.kind === "goto_page" && action.page) {
-      gotoPage(action.page);
+      if (action.page === "agent-diagnose" || action.page === "agent-log") {
+        gotoPage("agent");
+        switchAgentTab(action.page === "agent-log" ? "log" : "diagnose");
+      } else {
+        gotoPage(action.page);
+      }
       if (advice.id === "chain_missing_ref" && action.exitName) {
         // Beta7 直达对应出口链式前置 tab 看红标行；出口节点
         // 本身已不存在时无页可开，直接给一键清除确认兜底。
@@ -1282,8 +1302,8 @@ async function adoptAdvice(advice, btn) {
         }
         return;
       }
-      if (action.page === "log" && action.search) {
-        // 预填搜索词：gotoPage 已触发 loadLog，渲染时读输入框过滤
+      if (action.page === "agent-log" && action.search) {
+        // 预填搜索词：switchAgentTab 已触发 loadLog，渲染时读输入框过滤
         $("logSearch").value = action.search;
         if (fullLog) renderLog();
       }
@@ -1312,6 +1332,7 @@ async function adoptAdvice(advice, btn) {
 if ($("advisorCatBtn")) {
   $("advisorCatBtn").onclick = () => {
     gotoPage("agent");
+    switchAgentTab("advice");
     renderAgentPanel();
     refreshAdvisor();
   };
@@ -2314,7 +2335,7 @@ try {
     // Backend tray hide/show: stop/start polling deterministically
     // instead of trusting document.hidden in WebView2.
     window.runtime.EventsOn("open-advisor", () => {
-      gotoPage("agent"); renderAgentPanel(); refreshAdvisor();
+      gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });
     window.runtime.EventsOn("window-visibility", (hidden) => {
       trayHidden = !!hidden;

@@ -345,7 +345,7 @@ func Evaluate(s Snapshot) Report {
 		add(Advice{ID: "log_insufficient", Rule: "KERNEL_ERROR_IN_LOG", Severity: SeverityInfo,
 			Title: "日志证据不足", Evidence: ev,
 			Recommendation: "到运行日志页开启记录开关，重新连接后再看顾问，日志类诊断才有依据。",
-			Action:         gotoAction("log", "打开运行日志", "打开运行日志页开启记录开关，不会自动开启。")})
+			Action:         gotoAction("agent-log", "打开运行日志", "打开猫猫顾问运行日志页签开启记录开关，不会自动开启。")})
 	} else if advice, ok := logErrorAdvice(s.LogLines); ok {
 		add(advice)
 	}
@@ -695,7 +695,7 @@ func logErrorAdvice(lines []string) (Advice, bool) {
 		Title:          "日志反复出现同类错误",
 		Evidence:       "日志尾部统计：" + strings.Join(parts, "；") + "。单次超时不报警，重复出现才报。脱敏示例：" + sample,
 		Recommendation: "点「查看日志」跳运行日志页并预填搜索词定位原文；端口占用先关掉占用程序，内核启动失败看配置报错行。",
-		Action: &Action{Kind: ActionGotoPage, Label: "查看日志", Page: "log", Search: search,
+		Action: &Action{Kind: ActionGotoPage, Label: "查看日志", Page: "agent-log", Search: search,
 			ConfirmText: "打开运行日志页并预填搜索词「" + search + "」查看原文，不会自动修改。"}}, true
 }
 
