@@ -10,6 +10,7 @@
 ; Run from the repository root, e.g.:
 ;   makensis /DPRODUCT_VERSION=<display> /DPRODUCT_VERSION4=<x.y.z.0> ^
 ;     "/DSOURCE_EXE=$PWD\build\bin\MuBox.exe" ^
+;     "/DSOURCE_LAUNCHER=$PWD\build\bin\MuBoxLauncher.exe" ^
 ;     "/DOUTPUT_FILE=$PWD\build\bin\MuBox-Slim-Setup.exe" ^
 ;     "/DLICENSE_FILE=$PWD\LICENSE" ^
 ; NOTE: makensis resolves relative File/OutFile paths against the
@@ -45,6 +46,9 @@ SetCompressor /SOLID lzma
 !ifndef SOURCE_EXE
   !define SOURCE_EXE "..\..\bin\MuBox.exe"
 !endif
+!ifndef SOURCE_LAUNCHER
+  !define SOURCE_LAUNCHER "..\..\bin\MuBoxLauncher.exe"
+!endif
 !ifndef OUTPUT_FILE
   !define OUTPUT_FILE "..\..\bin\MuBox-Slim-Setup.exe"
 !endif
@@ -55,6 +59,7 @@ SetCompressor /SOLID lzma
 !define PRODUCT_NAME "MuBox"
 !define PRODUCT_PUBLISHER "MuBox"
 !define PRODUCT_EXE "MuBox.exe"
+!define PRODUCT_LAUNCHER "MuBoxLauncher.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MuBox"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
@@ -95,7 +100,10 @@ VIAddVersionKey "Comments" "MuBox for Windows - sing-box proxy client (six proto
   !define MUI_UNICON "..\icon.ico"
 !endif
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
+; Finish-page "run now" goes through the launcher like the shortcuts:
+; MuBox.exe itself is requireAdministrator, the launcher (asInvoker)
+; starts it via runas so the UAC prompt still appears.
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_LAUNCHER}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即运行 MuBox"
 
 ; Directory page: the user may freely choose any drive/folder
@@ -146,16 +154,25 @@ Section "MuBox" SecMain
   ; unable to open (Liu 2026-12-23). User data in %AppData%\MuBox
   ; is untouched.
   nsExec::Exec 'taskkill /IM ${PRODUCT_EXE} /F'
+  nsExec::Exec 'taskkill /IM ${PRODUCT_LAUNCHER} /F'
   Sleep 800
   File "/oname=${PRODUCT_EXE}" "${SOURCE_EXE}"
+  ; No-shield launcher (asInvoker): shortcuts point here so Windows
+  ; does not overlay the UAC shield it puts on requireAdministrator
+  ; targets; the launcher starts MuBox.exe via runas (UAC prompt
+  ; unchanged, TUN still always runs elevated).
+  File "/oname=${PRODUCT_LAUNCHER}" "${SOURCE_LAUNCHER}"
   File "/oname=LICENSE.txt" "${LICENSE_FILE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  ; Shortcuts for all users (desktop + start menu).
+  ; Shortcuts for all users (desktop + start menu). Target is the
+  ; no-shield launcher; the icon still comes from MuBox.exe (cat).
+  ; CreateShortcut overwrites an existing .lnk, so an upgrade replaces
+  ; the old shielded MuBox.exe target in place.
   CreateDirectory "$SMPROGRAMS\MuBox"
-  CreateShortcut "$SMPROGRAMS\MuBox\MuBox.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0
+  CreateShortcut "$SMPROGRAMS\MuBox\MuBox.lnk" "$INSTDIR\${PRODUCT_LAUNCHER}" "" "$INSTDIR\${PRODUCT_EXE}" 0
   CreateShortcut "$SMPROGRAMS\MuBox\卸载 MuBox.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
-  CreateShortcut "$DESKTOP\MuBox.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0
+  CreateShortcut "$DESKTOP\MuBox.lnk" "$INSTDIR\${PRODUCT_LAUNCHER}" "" "$INSTDIR\${PRODUCT_EXE}" 0
 
   ; Remember the install directory so an upgrade installs over the same
   ; location, and register the uninstall entry (设置 / 控制面板).
@@ -187,6 +204,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\MuBox\卸载 MuBox.lnk"
   RMDir "$SMPROGRAMS\MuBox"
   Delete "$INSTDIR\${PRODUCT_EXE}"
+  Delete "$INSTDIR\${PRODUCT_LAUNCHER}"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   ; Non-recursive: only removed when empty, so anything the user placed
