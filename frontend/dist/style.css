@@ -2110,16 +2110,17 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .agentEmpty { color: var(--muted); text-align: center; padding: 28px 0; font-size: 15px; }
 
 /* ---------- toast 提示条（Beta2：替代被删的底部绿字，结果不再隐形） ----------
-   Beta3 位置修复（刘截图：顶部居中压住「已连接/智能分流」行，要求移左）：
-   改内容区左上、状态行与配置/节点胶囊下方。left = 侧栏 148 + 侧栏左边距 8
-   + 内容左内边距 14 = 170px，与主内容左边缘对齐；top = 标题栏 30 + 内容上
-   内边距 10 + 状态/模式行约 37 + 胶囊行上边距 18 + 胶囊行约 35 + 间隙 8
-   = 138px，不压胶囊文字。宽 min(420px, 60vw)，800 窗内右缘 590px 不溢出，
-   多行汇总仍可读。 */
+   Beta3 位置修复（刘截图：顶部居中压住「已连接/智能分流」行，指出提示条
+   左边有大片空白）：改窗口左上角空白处 top:14px left:16px。宽度核对：
+   内容区 170–786 居中（中心 478），状态胶囊约 95 + 间距 12 + 模式胶囊
+   约 188，状态行左边缘约 331px；toast 高约 38px（底 52）与状态行
+   （40–77）纵向重叠，宽 420/360 右缘 436/376 都会压状态行，故收至
+   min(300px, 40vw)，右缘 316px，距状态行左边缘留约 15px 不压字；
+   多行汇总在 300px 内换行展开仍可读。 */
 .toastStack {
-  position: fixed; top: 138px; left: calc(148px + 8px + 14px);
+  position: fixed; top: 14px; left: 16px;
   z-index: 300; display: flex; flex-direction: column; gap: 8px;
-  align-items: flex-start; pointer-events: none; width: min(420px, 60vw);
+  align-items: flex-start; pointer-events: none; width: min(300px, 40vw);
 }
 .toast {
   pointer-events: auto; max-width: 100%;
