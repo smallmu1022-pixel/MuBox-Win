@@ -178,6 +178,13 @@
           <span class="hint agentToolHint">默认关；连接时测整链，连续 2 次失败托盘通知，只通知不自动切换</span>
         </div>
         <div class="agentToolRow">
+          <button id="agentFluencyBtn" class="primaryBtn" type="button">测流畅度并推荐</button>
+          <button id="agentFluencyCancelBtn" class="smallBtn" type="button" hidden>取消测速</button>
+          <span class="hint agentToolHint">测全部机场节点延迟取前 12，逐个走当前出口整链实测吞吐/抖动/热延迟，推荐最优 6 个前置，你点确定才替换勾选。流量约 ≤12MB、约 1–2 分钟；独立测速核心实测，不影响当前连接与勾选</span>
+        </div>
+        <div id="agentFluencyProgress" class="agentExplainResult" hidden></div>
+        <div id="agentFluencyResult" hidden></div>
+        <div class="agentToolRow">
           <input type="text" id="agentExplainInput" class="agentToolInput" placeholder="路由解释：输入域名或进程名，如 youtube.com / chrome.exe">
           <button id="agentExplainBtn" class="smallBtn" type="button">查走哪条路</button>
           <button id="agentUndoBtn" class="smallBtn" type="button" hidden>撤销上次采纳</button>

@@ -135,11 +135,16 @@ type App struct {
 	pinFallbackUsed bool
 	// Advisor three-tier state (app_advisor.go): capped local
 	// history, patrol streak, current connection session.
-	advisorHist  agent.History
-	patrolState  agent.PatrolState
-	patrolStop   chan struct{}
-	curSession   *agent.Session
-	sessionClose string // reason for next disconnectLocked: manual|restart
+	advisorHist agent.History
+	patrolState agent.PatrolState
+	patrolStop  chan struct{}
+	// Fluency recommendation run (app_recommend.go): one at a
+	// time, cancellable; the throwaway test core never touches
+	// the live connection or the checked front set.
+	fluencyRunning bool
+	fluencyCancel  context.CancelFunc
+	curSession     *agent.Session
+	sessionClose   string // reason for next disconnectLocked: manual|restart
 }
 
 func NewApp() *App {

@@ -1200,6 +1200,7 @@ function renderAdvisorBadge() {
 function syncAdvisorAnim() {
   document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
 }
+syncAdvisorAnim(); // 启动归一化：trayHidden 初始 false、窗口可见时确保不误暂停
 async function refreshAdvisor() {
   if (agentBusy || document.hidden || trayHidden) return;
   if (!hasMethod("GetAdvisorSuggestions")) return;
@@ -1398,6 +1399,11 @@ async function refreshAdvisorTools() {
     const ex = await App().GetAdvisorExtras();
     if ($("agentPatrolToggle")) $("agentPatrolToggle").checked = !!ex.patrolEnabled;
     if ($("agentPatrolInterval")) $("agentPatrolInterval").value = String(ex.patrolIntervalMin || 10);
+    const fluBtn = $("agentFluencyBtn");
+    if (fluBtn && !fluencyRunning) {
+      fluBtn.disabled = !ex.fluencyAvailable;
+      fluBtn.title = ex.fluencyAvailable ? "测全部机场，推荐最优 6 个前置" : (ex.fluencyReason || "");
+    }
     const undo = $("agentUndoBtn");
     if (undo) {
       undo.hidden = !ex.canUndo;
@@ -1461,6 +1467,124 @@ if ($("agentReportBtn")) $("agentReportBtn").onclick = () => run(async () => {
   if (!hasMethod("ExportAdvisorReport")) return;
   const msg = await App().ExportAdvisorReport();
   if (msg) showToast(msg, String(msg).includes("失败") ? "error" : "success");
+});
+
+/* ---------- 全机场流畅度推荐（Beta5） ----------
+   后端测全部机场->前12整链实测->综合分推荐6；前端只展示
+   进度与推荐卡，用户点确定才调 ApplyAdvisorFluency 替换勾选。 */
+let fluencyRunning = false;
+let fluencyRecommended = [];
+function renderFluencyResult(res) {
+  const box = $("agentFluencyResult");
+  if (!box) return;
+  box.textContent = "";
+  fluencyRecommended = (res && Array.isArray(res.recommended)) ? res.recommended : [];
+  if (!res || !res.ok) {
+    box.hidden = false;
+    const div = document.createElement("div");
+    div.className = "agentExplainResult";
+    div.textContent = (res && res.message) || "流畅度测速失败";
+    box.appendChild(div);
+    return;
+  }
+  box.hidden = false;
+  const card = document.createElement("div");
+  card.className = "card agentCard agentFluencyCard";
+  const head = document.createElement("div"); head.className = "agentCardHead";
+  const tag = document.createElement("span"); tag.className = "agentTag info"; tag.textContent = "推荐";
+  const title = document.createElement("span"); title.className = "agentCardTitle";
+  title.textContent = "流畅度最优 " + fluencyRecommended.length + " 个前置（出口 " + (res.exitName || "") + "）";
+  head.append(tag, title);
+  const ev = document.createElement("p"); ev.className = "agentEvidence";
+  ev.textContent = "综合分 = 吞吐 60% + 抖动 25% + 热延迟 15%（整链实测：电脑→前置→出口→测试服务器下行）；同机场最多 2 个、尽量不同地区。" +
+    (res.currentAvg >= 0
+      ? "当前勾选组合在实测候选中的平均分 " + res.currentAvg.toFixed(1) + "，推荐组合平均分 " + res.recommendAvg.toFixed(1) + "。"
+      : "当前勾选前置不在实测前 12 里，无对比分。") +
+    (res.shortfall ? res.shortfall + "。" : "");
+  card.append(head, ev);
+  const table = document.createElement("table"); table.className = "agentFluencyTable";
+  const thead = document.createElement("tr");
+  ["前置", "机场", "吞吐", "抖动", "热延迟", "综合分"].forEach((h) => {
+    const th = document.createElement("th"); th.textContent = h; thead.appendChild(th);
+  });
+  table.appendChild(thead);
+  const recIDs = new Set(fluencyRecommended.map((c) => c.id));
+  (res.candidates || []).forEach((c) => {
+    const tr = document.createElement("tr");
+    if (recIDs.has(c.id)) tr.className = "agentFluencyPicked";
+    const cells = [
+      (recIDs.has(c.id) ? "✓ " : "") + c.name + (c.checked ? "（当前勾选）" : ""),
+      c.group || "",
+      c.ok ? c.throughputMbps.toFixed(1) + " Mbps" : ("失败：" + (c.errKind || "")),
+      c.ok ? c.jitterMs + " ms" : "—",
+      c.ok ? c.hotMs + " ms" : "—",
+      c.ok ? c.score.toFixed(1) : "—",
+    ];
+    cells.forEach((v) => {
+      const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
+    });
+    table.appendChild(tr);
+  });
+  card.appendChild(table);
+  const btns = document.createElement("div"); btns.className = "agentCardBtns";
+  const apply = document.createElement("button");
+  apply.type = "button"; apply.className = "primaryBtn";
+  apply.textContent = "确定使用这 " + fluencyRecommended.length + " 个";
+  apply.onclick = () => run(async () => {
+    const names = fluencyRecommended.map((c) => c.name).join("、");
+    if (!await showConfirmDialog("猫猫顾问",
+      "把出口「" + (res.exitName || "") + "」的链式前置勾选替换为推荐的 " +
+      fluencyRecommended.length + " 个？\n" + names +
+      "\n已连接时会重连整链（短暂断流），之后内核在这 " + fluencyRecommended.length +
+      " 个里自动选优。采纳后可在顾问页撤销。")) return;
+    apply.disabled = true;
+    try {
+      const r = await App().ApplyAdvisorFluency(fluencyRecommended.map((c) => c.id));
+      if (r && r.status && typeof r.status === "object" && "connected" in r.status) renderStatus(r.status);
+      if (r && r.ok) advisorNod(apply);
+      await showMessageDialog("猫猫顾问", [(r && r.message) || ""],
+        { kind: r && r.ok ? "success" : "error" });
+      if (r && r.ok) {
+        box.hidden = true; box.textContent = ""; fluencyRecommended = [];
+        await refresh(); await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
+      }
+    } finally { apply.disabled = false; }
+  });
+  const dismiss = document.createElement("button");
+  dismiss.type = "button"; dismiss.className = "smallBtn"; dismiss.textContent = "不用，保留当前勾选";
+  dismiss.onclick = () => { box.hidden = true; box.textContent = ""; fluencyRecommended = []; };
+  btns.append(apply, dismiss);
+  card.appendChild(btns);
+  box.appendChild(card);
+}
+if ($("agentFluencyBtn")) $("agentFluencyBtn").onclick = () => run(async () => {
+  if (fluencyRunning || !hasMethod("RunAdvisorFluency")) return;
+  if (!await showConfirmDialog("测流畅度并推荐",
+    "测全部机场节点延迟取前 12，逐个走当前出口整链实测下行吞吐/抖动/热延迟，推荐最优 6 个前置。\n" +
+    "流量约 ≤12MB，约 1–2 分钟；独立测速核心实测，不影响当前连接与勾选，测完你点确定才替换。\n" +
+    "建议不在下载大文件时测（共用带宽会拉低吞吐数值）。开始？")) return;
+  fluencyRunning = true;
+  setAdvisorThinking(1);
+  const btn = $("agentFluencyBtn"), cancelBtn = $("agentFluencyCancelBtn"), prog = $("agentFluencyProgress");
+  btn.disabled = true; cancelBtn.hidden = false;
+  prog.hidden = false; prog.textContent = "准备测速…";
+  try {
+    const res = await App().RunAdvisorFluency();
+    renderFluencyResult(res);
+  } catch (e) {
+    renderFluencyResult({ ok: false, message: "流畅度测速失败：" + errText(e) });
+  } finally {
+    fluencyRunning = false;
+    setAdvisorThinking(-1);
+    cancelBtn.hidden = true;
+    prog.hidden = true;
+    refreshAdvisorTools();
+  }
+});
+if ($("agentFluencyCancelBtn")) $("agentFluencyCancelBtn").onclick = () => run(async () => {
+  if (hasMethod("CancelAdvisorFluency")) await App().CancelAdvisorFluency();
+  const prog = $("agentFluencyProgress");
+  if (prog) prog.textContent = "正在取消…";
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && currentPage === "agent") goBackPage();
@@ -2384,6 +2508,10 @@ try {
     // instead of trusting document.hidden in WebView2.
     window.runtime.EventsOn("advisor-patrol", (ev) => {
       if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
+    });
+    window.runtime.EventsOn("advisor-fluency", (ev) => {
+      const prog = $("agentFluencyProgress");
+      if (prog && ev && ev.message) { prog.hidden = false; prog.textContent = String(ev.message); }
     });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();

@@ -22,6 +22,7 @@ const (
 	MaxFrontFails   = 500
 	MaxChainEvents  = 300
 	MaxSessions     = 50
+	MaxFluencyRuns  = 20
 	MaxDelayStamps  = 2000
 	delayStaleAfter = 24 * 3600 // seconds; older delay = 过期
 )
@@ -106,6 +107,7 @@ type History struct {
 	Ignored      map[string]int64 `json:"ignored,omitempty"` // advice ID -> ignored at
 	LastAdoption *Adoption        `json:"lastAdoption,omitempty"`
 	LastBackupAt int64            `json:"lastBackupAt,omitempty"`
+	Fluency      []FluencyRun     `json:"fluency,omitempty"`
 }
 
 // Trim enforces every cap in place (oldest first). Called by the
@@ -122,6 +124,9 @@ func (h *History) Trim() {
 	}
 	if len(h.Sessions) > MaxSessions {
 		h.Sessions = h.Sessions[len(h.Sessions)-MaxSessions:]
+	}
+	if len(h.Fluency) > MaxFluencyRuns {
+		h.Fluency = h.Fluency[len(h.Fluency)-MaxFluencyRuns:]
 	}
 	if len(h.DelayAt) > MaxDelayStamps {
 		type kv struct {

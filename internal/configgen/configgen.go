@@ -812,6 +812,85 @@ func delayLogLevel(logOutputPath string) string {
 	return "warn"
 }
 
+// Fluency test core ports (Beta5 全机场流畅度推荐): distinct from
+// the delay core (19090/19091) and the main core so a fluency run
+// never collides with a delay sweep or the live connection.
+const (
+	FluencyClashPort = 19092
+	FluencyMixedPort = 19093
+)
+
+// GenerateFluencyTest builds the throwaway core for measuring
+// candidate fronts through the real exit: exit outbound test-0
+// detours through selector test-0-front-sel whose members are the
+// candidate fronts (test-0-front-i), route final is test-0 and
+// the mixed inbound listens on FluencyMixedPort, so an HTTP client
+// via that proxy measures computer -> candidate front -> exit ->
+// target, exactly the browsing path, while the user's live
+// connection and checked set stay untouched. The urltest member
+// from the delay config is removed: it would probe every
+// candidate on its own schedule and pollute the measurement.
+// Stopping this core is the restore step; nothing in the main
+// config ever changes during a fluency run.
+func GenerateFluencyTest(exit *node.Node, candidates []*node.Node, testURL string, serverIP map[string]string) ([]byte, error) {
+	if exit == nil {
+		return nil, fmt.Errorf("流畅度测速没有出口节点")
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("流畅度测速没有候选前置")
+	}
+	raw, _, err := GenerateDelayTestWithChain(
+		[]*node.Node{exit}, FluencyClashPort, testURL,
+		map[string][]*node.Node{exit.Name: candidates}, serverIP)
+	if err != nil {
+		return nil, err
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, err
+	}
+	// Route everything from the mixed inbound through the chain.
+	if route, ok := cfg["route"].(map[string]any); ok {
+		route["final"] = "test-0"
+	}
+	if inbounds, ok := cfg["inbounds"].([]any); ok {
+		for _, in := range inbounds {
+			if m, ok := in.(map[string]any); ok {
+				m["listen_port"] = FluencyMixedPort
+			}
+		}
+	}
+	// Drop the urltest group and its selector membership; with a
+	// single candidate there is no selector (direct detour) and
+	// nothing to pin.
+	if outbounds, ok := cfg["outbounds"].([]any); ok {
+		kept := outbounds[:0]
+		for _, ob := range outbounds {
+			m, _ := ob.(map[string]any)
+			if m == nil {
+				continue
+			}
+			if m["type"] == "urltest" {
+				continue
+			}
+			if m["tag"] == "test-0-front-sel" {
+				if members, ok := m["outbounds"].([]any); ok {
+					filtered := members[:0]
+					for _, member := range members {
+						if member != "test-0-front" {
+							filtered = append(filtered, member)
+						}
+					}
+					m["outbounds"] = filtered
+				}
+			}
+			kept = append(kept, ob)
+		}
+		cfg["outbounds"] = kept
+	}
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
 // ChainText renders the small chain line under the connect button:
 // shown only when chaining, no latency, follows the current front.
 func ChainText(exitName, currentFront string, frontNames []string) string {

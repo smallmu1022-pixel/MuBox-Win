@@ -252,6 +252,8 @@ type AdvisorExtras struct {
 	PatrolIntervalMin int    `json:"patrolIntervalMin"`
 	CanUndo           bool   `json:"canUndo"`
 	UndoLabel         string `json:"undoLabel"`
+	FluencyAvailable  bool   `json:"fluencyAvailable"`
+	FluencyReason     string `json:"fluencyReason,omitempty"`
 }
 
 func (a *App) GetAdvisorExtras() AdvisorExtras {
@@ -264,6 +266,7 @@ func (a *App) GetAdvisorExtras() AdvisorExtras {
 	if ad := a.advisorHist.LastAdoption; ad != nil && !ad.Undone {
 		ex.CanUndo, ex.UndoLabel = true, ad.Label
 	}
+	ex.FluencyAvailable, ex.FluencyReason = a.fluencyAvailabilityLocked()
 	return ex
 }
 
@@ -507,6 +510,18 @@ func (a *App) buildAdvisorReport() string {
 		e := h.Chain[i]
 		fmt.Fprintf(&b, "整链 %s 前置=%s 出口=%s ok=%v cold_ms=%d hot_ms=%d 来源=%s\n",
 			time.Unix(e.At, 0).Format("01-02 15:04"), e.Front, e.Exit, e.OK, e.ColdMs, e.HotMs, e.Source)
+	}
+	for i := len(h.Fluency) - 1; i >= 0 && i >= len(h.Fluency)-3; i-- {
+		fr := h.Fluency[i]
+		fmt.Fprintf(&b, "流畅度推荐 %s 出口=%s 实测=%d 推荐=%s 已采纳=%v\n",
+			time.Unix(fr.At, 0).Format("01-02 15:04"), fr.Exit,
+			len(fr.Candidates), strings.Join(fr.Recommended, "、"), fr.Adopted)
+		for _, c := range fr.Candidates {
+			if c.OK {
+				fmt.Fprintf(&b, "  %s（%s）吞吐=%.1fMbps 抖动=%dms 热延迟=%dms 综合分=%.1f\n",
+					c.Name, c.Group, c.ThroughputMbps, c.JitterMs, c.HotMs, c.Score)
+			}
+		}
 	}
 	for i := len(h.Sessions) - 1; i >= 0 && i >= len(h.Sessions)-3; i-- {
 		s := h.Sessions[i]
