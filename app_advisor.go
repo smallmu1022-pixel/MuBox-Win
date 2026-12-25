@@ -80,10 +80,36 @@ func (a *App) recordSubEvent(ev agent.SubEvent) {
 	a.saveAdvisorHistoryLocked()
 }
 
+// resolveFrontIDLocked maps a front display name to its node
+// fingerprint id, preferring the selected exit's checked fronts
+// (duplicate names across airports resolve to the checked one).
+// Caller holds a.mu.
+func (a *App) resolveFrontIDLocked(name string) string {
+	if name == "" || name == "unknown" {
+		return ""
+	}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		for _, ref := range a.settings.FrontNamesFor(a.nodes[a.selected].Name) {
+			if fn, err := settings.FindNodeRef(a.nodes, ref); err == nil && fn.Name == name {
+				return fn.ID()
+			}
+		}
+	}
+	for _, n := range a.nodes {
+		if n.Name == name {
+			return n.ID()
+		}
+	}
+	return ""
+}
+
 func (a *App) recordChainEvent(ev agent.ChainEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ev.At = time.Now().Unix()
+	if ev.FrontID == "" {
+		ev.FrontID = a.resolveFrontIDLocked(ev.Front)
+	}
 	a.advisorHist.Chain = append(a.advisorHist.Chain, ev)
 	a.saveAdvisorHistoryLocked()
 }
@@ -95,7 +121,8 @@ func (a *App) recordFrontFailure(front, exit, kind string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.advisorHist.FrontFails = append(a.advisorHist.FrontFails, agent.FrontFailure{
-		Front: front, Exit: exit, At: time.Now().Unix(), Kind: kind,
+		Front: front, FrontID: a.resolveFrontIDLocked(front),
+		Exit: exit, At: time.Now().Unix(), Kind: kind,
 	})
 	if a.curSession != nil {
 		a.curSession.Failures++

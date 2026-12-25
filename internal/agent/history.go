@@ -55,21 +55,28 @@ type SubEvent struct {
 // FrontFailure is one front probe failure / switch-away.
 type FrontFailure struct {
 	Front string `json:"front"`
-	Exit  string `json:"exit"`
-	At    int64  `json:"at"`
-	Kind  string `json:"kind"` // probe_failed|switched_away|chain_failed
+	// FrontID is the node fingerprint id at record time; trend
+	// matching and advice IDs use it so subscription renames
+	// (flag/emoji/name changes) neither resurrect ignored cards
+	// nor orphan history. Empty on pre-Beta1 records: name match.
+	FrontID string `json:"frontId,omitempty"`
+	Exit    string `json:"exit"`
+	At      int64  `json:"at"`
+	Kind    string `json:"kind"` // probe_failed|switched_away|chain_failed
 }
 
 // ChainEvent is one whole-chain measurement (manual 测整链,
 // patrol, or post-connect probe).
 type ChainEvent struct {
-	At     int64  `json:"at"`
-	Exit   string `json:"exit"`
-	Front  string `json:"front"`
-	ColdMs int64  `json:"coldMs,omitempty"`
-	HotMs  int64  `json:"hotMs,omitempty"`
-	OK     bool   `json:"ok"`
-	Source string `json:"source"` // manual|patrol|connect
+	At    int64  `json:"at"`
+	Exit  string `json:"exit"`
+	Front string `json:"front"`
+	// FrontID: see FrontFailure.FrontID.
+	FrontID string `json:"frontId,omitempty"`
+	ColdMs  int64  `json:"coldMs,omitempty"`
+	HotMs   int64  `json:"hotMs,omitempty"`
+	OK      bool   `json:"ok"`
+	Source  string `json:"source"` // manual|patrol|connect
 }
 
 // Session is one connection session for 断线复盘.
@@ -166,37 +173,84 @@ func trendAdvices(s Snapshot, sel *NodeInfo) []Advice {
 	// because the new measurement landed in a different group).
 	// Unchecking a bad front is the user acting on the advice;
 	// the card must then disappear, not nag for 24h.
-	checkedFronts := map[string]bool{}
+	checkedIDs := map[string]bool{}
+	checkedNames := map[string]bool{}
+	nameByID := map[string]string{}
 	for _, f := range s.Fronts {
-		if f.Resolved && !f.Disabled && f.Name != "" {
-			checkedFronts[f.Name] = true
+		if f.Resolved && !f.Disabled {
+			if f.ID != "" {
+				checkedIDs[f.ID] = true
+				nameByID[f.ID] = f.Name
+			}
+			if f.Name != "" {
+				checkedNames[f.Name] = true
+			}
 		}
 	}
 	selName := ""
 	if sel != nil {
 		selName = sel.Name
 	}
-	// 前置 24h 失败多次（仅当前出口 + 当前勾选前置）。
-	failByFront := map[string]int{}
+	// isChecked matches by fingerprint id when the record has
+	// one (rename-proof), by name only for legacy records.
+	isChecked := func(frontID, frontName string) bool {
+		if frontID != "" {
+			return checkedIDs[frontID]
+		}
+		return checkedNames[frontName]
+	}
+	// trendAdviceID is stable across renames (fingerprint based).
+	// If the user ignored the legacy name-based ID, keep that ID
+	// so the ignore (and its restore entry) keeps working
+	// instead of the card resurrecting under a new ID.
+	trendAdviceID := func(prefix, frontID, frontName string) string {
+		if frontID == "" {
+			return prefix + frontName
+		}
+		legacy := prefix + frontName
+		if _, ignoredLegacy := s.History.Ignored[legacy]; ignoredLegacy {
+			if _, ignoredNew := s.History.Ignored[prefix+frontID]; !ignoredNew {
+				return legacy
+			}
+		}
+		return prefix + frontID
+	}
+	displayName := func(frontID, frontName string) string {
+		if n := nameByID[frontID]; n != "" {
+			return n
+		}
+		return frontName
+	}
+	// 前置 24h 失败多次（仅当前出口 + 当前勾选前置，按指纹匹配）。
+	type fc struct {
+		id, name, legacyName string
+		n                    int
+	}
+	failByFront := map[string]*fc{}
 	for _, f := range s.History.FrontFails {
 		if now-f.At <= 24*3600 && f.Front != "" &&
-			f.Exit == selName && checkedFronts[f.Front] {
-			failByFront[f.Front]++
+			f.Exit == selName && isChecked(f.FrontID, f.Front) {
+			key := f.FrontID
+			if key == "" {
+				key = "name:" + f.Front
+			}
+			e := failByFront[key]
+			if e == nil {
+				e = &fc{id: f.FrontID, name: displayName(f.FrontID, f.Front), legacyName: f.Front}
+				failByFront[key] = e
+			}
+			e.n++
 		}
 	}
-	type fc struct {
-		name string
-		n    int
-	}
-	var fails []fc
-	for name, n := range failByFront {
-		if n >= 3 {
-			fails = append(fails, fc{name, n})
+	var fails []*fc
+	for _, e := range failByFront {
+		if e.n >= 3 {
+			fails = append(fails, e)
 		}
 	}
 	sort.Slice(fails, func(i, j int) bool { return fails[i].n > fails[j].n })
 	for _, f := range fails {
-		out = append(out, Advice{ID: "front_fail_trend_" + f.name, Rule: "FRONT_FAIL_TREND", Severity: SeverityWarning,
+		out = append(out, Advice{ID: trendAdviceID("front_fail_trend_", f.id, f.legacyName), Rule: "FRONT_FAIL_TREND", Severity: SeverityWarning,
 			Title:          "前置「" + f.name + "」近 24 小时反复失败",
 			Evidence:       fmt.Sprintf("历史记录：该前置近 24 小时探测失败/被自动切走 %d 次。继续勾选它只会让每次连接先撞一次失败再切换。", f.n),
 			Recommendation: "建议到链式前置里取消勾选它，或换同地区其他机场的前置；顾问不会自动取消。",
@@ -206,11 +260,15 @@ func trendAdvices(s Snapshot, sel *NodeInfo) []Advice {
 	byKey := map[string][]ChainEvent{}
 	for _, e := range s.History.Chain {
 		if e.OK && e.HotMs > 0 && e.Front != "" &&
-			e.Exit == selName && checkedFronts[e.Front] {
-			byKey[e.Exit+"|"+e.Front] = append(byKey[e.Exit+"|"+e.Front], e)
+			e.Exit == selName && isChecked(e.FrontID, e.Front) {
+			key := e.FrontID
+			if key == "" {
+				key = "name:" + e.Front
+			}
+			byKey[key] = append(byKey[key], e)
 		}
 	}
-	for key, evs := range byKey {
+	for _, evs := range byKey {
 		if len(evs) < 4 {
 			continue
 		}
@@ -224,11 +282,10 @@ func trendAdvices(s Snapshot, sel *NodeInfo) []Advice {
 		}
 		med := median(prev)
 		if med > 0 && latest.HotMs > med*2 && latest.HotMs > med+300 {
-			parts := strings.SplitN(key, "|", 2)
-			out = append(out, Advice{ID: "chain_slow_trend_" + latest.Front, Rule: "CHAIN_SLOW_TREND", Severity: SeverityWarning,
+			out = append(out, Advice{ID: trendAdviceID("chain_slow_trend_", latest.FrontID, latest.Front), Rule: "CHAIN_SLOW_TREND", Severity: SeverityWarning,
 				Title: "整链热连接明显变慢",
 				Evidence: fmt.Sprintf("前置「%s」→ 出口「%s」最近热连接 %d ms，它自己此前 %d 次的中位是 %d ms（慢了一倍以上）。延迟好看但带宽被掐的前置就是这个样子。",
-					latest.Front, parts[0], latest.HotMs, len(prev), med),
+					displayName(latest.FrontID, latest.Front), latest.Exit, latest.HotMs, len(prev), med),
 				Recommendation: "换一个机场的前置再测整链对比；恢复即是该前置限速/拥堵，不用改配置。",
 				Action:         chainTestActionIfEligible(s)})
 		}
