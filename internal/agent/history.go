@@ -158,10 +158,29 @@ func trendAdvices(s Snapshot, sel *NodeInfo) []Advice {
 			Recommendation: "重新测速后再决定是否切换，顾问的推荐才有新依据。",
 			Action:         testAction(s, "立即测速")})
 	}
-	// 前置 24h 失败多次。
+	// Trend cards only speak about the CURRENT exit and its
+	// CURRENTLY checked, enabled fronts. History grouped by
+	// exit|front alone kept warning about a front the user had
+	// already unchecked/replaced (Liu 2026-12-25: switched to
+	// 顺畅 fronts, normal 测整链, old 良心云 slow card stayed
+	// because the new measurement landed in a different group).
+	// Unchecking a bad front is the user acting on the advice;
+	// the card must then disappear, not nag for 24h.
+	checkedFronts := map[string]bool{}
+	for _, f := range s.Fronts {
+		if f.Resolved && !f.Disabled && f.Name != "" {
+			checkedFronts[f.Name] = true
+		}
+	}
+	selName := ""
+	if sel != nil {
+		selName = sel.Name
+	}
+	// 前置 24h 失败多次（仅当前出口 + 当前勾选前置）。
 	failByFront := map[string]int{}
 	for _, f := range s.History.FrontFails {
-		if now-f.At <= 24*3600 && f.Front != "" {
+		if now-f.At <= 24*3600 && f.Front != "" &&
+			f.Exit == selName && checkedFronts[f.Front] {
 			failByFront[f.Front]++
 		}
 	}
@@ -186,7 +205,8 @@ func trendAdvices(s Snapshot, sel *NodeInfo) []Advice {
 	// 整链热连接显著变慢：latest vs own median of previous ≥3.
 	byKey := map[string][]ChainEvent{}
 	for _, e := range s.History.Chain {
-		if e.OK && e.HotMs > 0 && e.Front != "" {
+		if e.OK && e.HotMs > 0 && e.Front != "" &&
+			e.Exit == selName && checkedFronts[e.Front] {
 			byKey[e.Exit+"|"+e.Front] = append(byKey[e.Exit+"|"+e.Front], e)
 		}
 	}
