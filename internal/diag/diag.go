@@ -343,8 +343,17 @@ type UpdateResult struct {
 }
 
 // CompareVersions compares two semver-ish versions ("v1.2.3",
-// "1.2", "1.2.3-beta.1"): -1, 0 or 1. A release outranks its own
-// prereleases; build metadata (+...) is ignored.
+// "1.2", "1.2.3-beta.1", "1.0.2Beta1"): -1, 0 or 1. Hyphen
+// prereleases rank below their release (semver); build metadata
+// (+...) is ignored.
+//
+// MuBox-Win preview builds carry a BetaN suffix on the CURRENT
+// formal base instead of consuming a formal number (Liu
+// 2026-12-25): formal v1.0.2 -> previews v1.0.2Beta1, Beta2, ...
+// -> verified formal v1.0.3. So a BetaN suffix ranks ABOVE the
+// same-core formal and below the next patch:
+// 1.0.2 < 1.0.2Beta1 < 1.0.2Beta2 < 1.0.3. The suffix is matched
+// case-insensitively and displayed normalised as "BetaN".
 func CompareVersions(a, b string) (int, error) {
 	pa, err := parseVersion(a)
 	if err != nil {
@@ -361,6 +370,15 @@ func CompareVersions(a, b string) (int, error) {
 			}
 			return 1, nil
 		}
+	}
+	// Same core: BetaN preview suffix outranks the plain formal of
+	// the same core (see ordering note above); higher N wins. A
+	// hyphen prerelease still ranks below both.
+	if pa.beta != pb.beta {
+		if pa.beta < pb.beta {
+			return -1, nil
+		}
+		return 1, nil
 	}
 	if pa.pre == "" && pb.pre == "" {
 		return 0, nil
@@ -406,6 +424,33 @@ func CompareVersions(a, b string) (int, error) {
 type parsedVersion struct {
 	core [3]int
 	pre  string
+	// beta is the preview number from a "BetaN" suffix on the core
+	// (1.0.2Beta1 -> 1); 0 means a plain formal version.
+	beta int
+}
+
+// NormalizeVersion returns the canonical display form of a version:
+// "v1.0.2beta1" -> "1.0.2Beta1", "1.0" -> "1.0.0". Unparsable
+// input is returned trimmed but otherwise untouched.
+func NormalizeVersion(v string) string {
+	p, err := parseVersion(v)
+	if err != nil {
+		return strings.TrimSpace(v)
+	}
+	out := fmt.Sprintf("%d.%d.%d", p.core[0], p.core[1], p.core[2])
+	if p.beta > 0 {
+		out += fmt.Sprintf("Beta%d", p.beta)
+	}
+	if p.pre != "" {
+		out += "-" + p.pre
+	}
+	return out
+}
+
+// IsPreviewVersion reports whether v carries a BetaN preview suffix.
+func IsPreviewVersion(v string) bool {
+	p, err := parseVersion(v)
+	return err == nil && p.beta > 0
 }
 
 func parseVersion(v string) (parsedVersion, error) {
@@ -421,6 +466,18 @@ func parseVersion(v string) (parsedVersion, error) {
 		if p.pre == "" {
 			return p, fmt.Errorf("版本号不合法: %s", v)
 		}
+	}
+	// Preview suffix "BetaN" glued to the core: 1.0.2Beta1. Matched
+	// case-insensitively; N must be a positive integer with no
+	// leading zeros so Beta01 cannot alias Beta1.
+	if i := strings.Index(strings.ToLower(s), "beta"); i >= 0 {
+		num := s[i+len("beta"):]
+		s = s[:i]
+		n, err := strconv.Atoi(num)
+		if err != nil || n <= 0 || strconv.Itoa(n) != num {
+			return p, fmt.Errorf("版本号不合法: %s", v)
+		}
+		p.beta = n
 	}
 	if s == "" {
 		return p, fmt.Errorf("版本号不合法: %s", v)
@@ -448,17 +505,26 @@ func HasUpdate(current, latest string) bool {
 
 // applyUpdateVerdict fills HasUpdate/Message from the current vs
 // latest comparison — the ONE place update wording is decided, so
-// the API and version.json paths cannot drift. Current ahead of
-// the latest formal release (preview builds) is stated plainly
-// instead of "already latest" next to a lower latest version, and
-// the stale release/download links are cleared so the UI cannot
-// offer installing an older formal build.
+// the API and version.json paths cannot drift. Preview builds
+// (BetaN on the current formal base) are stated as previews, never
+// "already latest" and never offered the older formal download;
+// once the next formal ships (1.0.3 > 1.0.2BetaN) the same preview
+// correctly sees an update. A plain current ahead of the latest
+// formal is stated plainly too, with stale links cleared so the UI
+// cannot offer installing an older formal build.
 func applyUpdateVerdict(res *UpdateResult, current, latest string) {
+	current, latest = NormalizeVersion(current), NormalizeVersion(latest)
+	res.CurrentVersion, res.LatestVersion = current, latest
 	cmp, err := CompareVersions(current, latest)
 	switch {
 	case err == nil && cmp < 0:
 		res.HasUpdate = true
 		res.Message = fmt.Sprintf("有新版本 v%s（当前 v%s）", latest, current)
+	case err == nil && cmp > 0 && IsPreviewVersion(current):
+		// Preview of the next formal, online formal is still the
+		// base (or older): no update, no download button.
+		res.Message = fmt.Sprintf("当前为预览版 v%s，线上最新正式版 v%s", current, latest)
+		res.ReleaseURL, res.DownloadURL = "", ""
 	case err == nil && cmp > 0:
 		res.Message = fmt.Sprintf("当前版本 v%s，高于线上最新正式版 v%s，无需更新", current, latest)
 		res.ReleaseURL, res.DownloadURL = "", ""

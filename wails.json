@@ -11,7 +11,7 @@
   "info": {
     "companyName": "MuBox",
     "productName": "MuBox",
-    "productVersion": "1.0.5",
+    "productVersion": "1.0.2",
     "comments": "MuBox for Windows - sing-box proxy client (six protocols, TUN global/smart routing, chain proxy)",
     "windows": {
       "executionLevel": "requireAdministrator"
