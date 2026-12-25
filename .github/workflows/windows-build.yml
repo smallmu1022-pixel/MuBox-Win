@@ -109,6 +109,19 @@ jobs:
             throw "requireAdministrator not found in MuBox.exe - manifest was not embedded"
           }
           Write-Host "requireAdministrator manifest embedded in MuBox.exe"
+      - name: Build MuBoxLauncher.exe (no-shield shortcut target)
+        shell: bash
+        run: |
+          go build -trimpath -ldflags "-s -w -H windowsgui" -o build/bin/MuBoxLauncher.exe ./cmd/launcher
+      - name: Verify launcher carries no requireAdministrator manifest
+        shell: pwsh
+        run: |
+          $exe = [System.IO.File]::ReadAllBytes("build\bin\MuBoxLauncher.exe")
+          $text = [System.Text.Encoding]::UTF8.GetString($exe)
+          if ($text.Contains("requireAdministrator")) {
+            throw "requireAdministrator found in MuBoxLauncher.exe - shortcuts would get the UAC shield back"
+          }
+          Write-Host "MuBoxLauncher.exe is asInvoker (no shield)"
       - name: Sign MuBox.exe (self-signed, if secrets present)
         shell: pwsh
         env:
@@ -125,18 +138,20 @@ jobs:
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (-not $signtool) { throw "signtool.exe not found under Windows Kits" }
           Write-Host "Using signtool: $signtool"
-          & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox /tr http://timestamp.digicert.com /td SHA256 build\bin\MuBox.exe
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "::warning::Timestamped signing failed (exit $LASTEXITCODE), retrying without timestamp"
-            & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox build\bin\MuBox.exe
-            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for MuBox.exe with exit code $LASTEXITCODE" }
-          }
           $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, $env:MUBOX_SIGN_PASSWORD)
-          $sig = Get-AuthenticodeSignature build\bin\MuBox.exe
-          if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
-            throw "MuBox.exe signer thumbprint does not match signing PFX certificate"
+          foreach ($file in @("build\bin\MuBox.exe", "build\bin\MuBoxLauncher.exe")) {
+            & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox /tr http://timestamp.digicert.com /td SHA256 $file
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::warning::Timestamped signing failed (exit $LASTEXITCODE), retrying without timestamp"
+              & $signtool sign /fd SHA256 /f $pfx /p $env:MUBOX_SIGN_PASSWORD /d MuBox $file
+              if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $file with exit code $LASTEXITCODE" }
+            }
+            $sig = Get-AuthenticodeSignature $file
+            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+              throw "$file signer thumbprint does not match signing PFX certificate"
+            }
+            Write-Host "$file signed, thumbprint $($cert.Thumbprint)"
           }
-          Write-Host "MuBox.exe signed, thumbprint $($cert.Thumbprint)"
           "MUBOX_SIGNED=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "MUBOX_SIGNTOOL=$signtool" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Ensure NSIS (makensis)
@@ -161,9 +176,9 @@ jobs:
           if (-not $version) { throw "MUBOX_VERSION missing - the Read product version step must run first" }
           if ($version4 -notmatch '^\d+\.\d+\.\d+\.0$') { throw "MUBOX_VERSION4 missing or not numeric x.y.z.0: '$version4'" }
           Write-Host "Building MuBox-Slim-Setup.exe display version $version (numeric $version4)"
-          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
+          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DSOURCE_LAUNCHER=${{ github.workspace }}\build\bin\MuBoxLauncher.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
-          Get-Item build\bin\MuBox.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
+          Get-Item build\bin\MuBox.exe, build\bin\MuBoxLauncher.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
       - name: Sign MuBox-Slim-Setup.exe (self-signed, if secrets present)
         shell: pwsh
         env:
