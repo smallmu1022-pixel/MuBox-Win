@@ -89,9 +89,9 @@
           </svg>
           <span id="catDot" class="catDot" aria-hidden="true"></span>
         </button>
-        <button id="advisorCatBtn" class="advisorCat" type="button" data-i18n-title="agentCatTitle" title="猫猫顾问：本地诊断与建议">
+        <button id="advisorCatBtn" class="advisorCat" data-state="idle" type="button" data-i18n-title="agentCatTitle" title="猫猫顾问：本地诊断与建议">
           <span id="advisorBubble" class="advisorBubble" hidden></span>
-          <img id="advisorCatImg" class="advisorCatImg" alt="" draggable="false" />
+          <span class="advisorCatFace"><img id="advisorCatImg" class="advisorCatImg" alt="" draggable="false" /><span id="advisorCatMood" class="advisorCatMood" aria-hidden="true"></span></span>
           <span id="advisorBadge" class="advisorBadge" hidden>0</span>
           <span class="advisorCatLabel" data-i18n="agentTitle">猫猫顾问</span>
         </button>

@@ -2076,7 +2076,12 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
      ~85px lower than the old vertically-centred 84px card;
      bottom aligns just below the big-cat circle, clear of the
      chain line and traffic card. Whole card stays clickable. */
-  position: absolute; right: 6px; bottom: 22px;
+  /* Beta4 刘要求下移与链式行垂直对齐：catWrap 高148
+     (140猫+6/2 padding)，链式槽高48、中心在 catWrap 下
+     24px；小卡高约56，bottom:-52 时卡中心=148+52-28=172
+     与链式行中心重合，卡底=catWrap+52 正好贴流量卡上缘
+     (48槽+4 margin)不压卡。无链式行时槽高照留，位置不跳。 */
+  position: absolute; right: 6px; bottom: -52px;
   width: 56px; padding: 4px 2px 3px; border-radius: 16px;
   border: 2px solid var(--accent); background: var(--surface-strong);
   box-shadow: var(--shadow); color: var(--accent-text);
@@ -2110,6 +2115,77 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
   background: var(--surface-strong); color: var(--text); border: 1px solid var(--border);
   border-radius: 14px; padding: 6px 12px; font-size: 12px; font-weight: 600;
   box-shadow: var(--shadow); pointer-events: none;
+}
+/* Beta4 A克制灵动（整笔可回滚）：状态由真实诊断驱动。
+   猫图为整图，眨眼/竖耳/眯眼无法改五官，降级为整体
+   呼吸缩放+摇摆+角标符号（…/✓）+气泡轻弹；布局文字不动。 */
+.advisorCatFace { position: relative; display: block; line-height: 0; }
+.advisorCatMood {
+  position: absolute; top: -5px; right: -9px; min-width: 15px; height: 15px;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff);
+  font-size: 10px; font-weight: 800; line-height: 15px; text-align: center;
+  pointer-events: none;
+}
+.advisorCatMood:empty { display: none; }
+.advisorCat[data-state="happy"] .advisorCatMood { background: var(--green); }
+.advisorCat[data-state="idle"] .advisorCatImg { animation: advisorCatBreathe 4.8s ease-in-out infinite; }
+@keyframes advisorCatBreathe {
+  0%, 42%, 58%, 100% { transform: translateY(0) scaleY(1) rotate(-1deg); }
+  50% { transform: translateY(-3px) scaleY(1.03) rotate(1deg); }
+  46%, 54% { transform: translateY(-2px) scaleY(0.94) rotate(0deg); } /* 眨眼式压扁 */
+}
+.advisorCat[data-state="thinking"] .advisorCatImg { animation: advisorCatThink 0.9s ease-in-out infinite; }
+@keyframes advisorCatThink {
+  0%, 100% { transform: rotate(-5deg) translateY(0); }
+  50% { transform: rotate(5deg) translateY(-2px); }
+}
+.advisorCat[data-state="thinking"] .advisorCatMood { animation: advisorMoodPulse 0.9s ease-in-out infinite; }
+@keyframes advisorMoodPulse { 0%,100% { transform: scale(1); opacity: .75; } 50% { transform: scale(1.18); opacity: 1; } }
+.advisorCat[data-state="alert"] { border-color: var(--danger); }
+.advisorCat[data-state="alert"] .advisorCatImg { animation: advisorCatAlert 2.4s ease-in-out infinite; }
+@keyframes advisorCatAlert {
+  0%, 100% { transform: translateY(-2px) scale(1.06) rotate(0deg); }
+  50% { transform: translateY(-4px) scale(1.06) rotate(-2deg); }
+}
+.advisorCat[data-state="happy"] .advisorCatImg { animation: advisorCatHappy 3.6s ease-in-out infinite; }
+@keyframes advisorCatHappy {
+  0%, 100% { transform: translateY(0) scaleY(0.97) rotate(1.5deg); }
+  50% { transform: translateY(-3px) scaleY(1) rotate(-1.5deg); }
+}
+.advisorCat:hover .advisorCatImg { filter: brightness(1.06); }
+.advisorBubblePop { animation: advisorBubblePop 0.45s ease-out; }
+@keyframes advisorBubblePop {
+  0% { transform: translateY(4px) scale(0.92); }
+  55% { transform: translateY(-3px) scale(1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+.advisorNod { animation: advisorNod 0.5s ease-in-out; }
+@keyframes advisorNod {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(2px) rotate(2deg); }
+  70% { transform: translateY(-1px) rotate(-1deg); }
+}
+.agentCard { animation: agentCardIn 0.32s ease-out both; }
+@keyframes agentCardIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.agentCardCritical { animation: agentCardIn 0.32s ease-out both, agentCriticalBreath 2.2s ease-in-out 0.35s infinite; }
+@keyframes agentCriticalBreath {
+  0%, 100% { border-color: var(--border); box-shadow: var(--shadow); }
+  50% { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(217, 68, 44, 0.18), var(--shadow); }
+}
+body.advisorAnimPaused .advisorCatImg,
+body.advisorAnimPaused .advisorCatMood,
+body.advisorAnimPaused .advisorBubblePop,
+body.advisorAnimPaused .agentCardCritical { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .advisorCatImg, .advisorCatMood, .advisorBubblePop, .advisorNod,
+  .agentCard, .agentCardCritical { animation: none !important; }
+}
+#page-dashboard .chainSlot {
+  min-height: 48px; margin-bottom: 4px; padding: 0 72px;
+  display: flex; align-items: center; justify-content: center;
 }
 .agentTitleRow { flex-wrap: wrap; }
 .agentTabs {

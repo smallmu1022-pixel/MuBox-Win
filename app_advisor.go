@@ -214,7 +214,13 @@ func (a *App) patrolProbeOnce() {
 	if ok, _ := agent.ChainTestEligibility(snap); !ok {
 		return // disconnected / no chain: patrol stays silent
 	}
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "advisor-patrol", map[string]any{"measuring": true})
+	}
 	coldMs, hotMs, err := diag.ProbeTwiceViaProxy(port, testURL, 8*time.Second)
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "advisor-patrol", map[string]any{"measuring": false})
+	}
 	frontName, _ := currentChainFront(frontNames)
 	ok := err == nil
 	a.recordChainEvent(agent.ChainEvent{

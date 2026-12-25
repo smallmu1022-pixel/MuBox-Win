@@ -1152,6 +1152,41 @@ function agentVisibleAdvices() {
   if (!agentReport || !Array.isArray(agentReport.advices)) return [];
   return agentReport.advices.filter((a) => !agentIgnored.has(a.id));
 }
+/* Beta4 A克制灵动：状态全由真实诊断/测量驱动，不随机。
+   thinking 深度计数（诊断刷新/测整链/巡检事件），其余按
+   需注意数 alert / 全正常 happy / 尚无报告 idle。动画在 CSS，
+   无 rAF/定时器；隐藏暂停与 reduced-motion 在 CSS 侧。 */
+let advisorThinkingDepth = 0;
+let advisorLastWarnCount = 0;
+function syncAdvisorCatState() {
+  const btn = $("advisorCatBtn"), mood = $("advisorCatMood");
+  if (!btn) return;
+  const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
+  const state = advisorThinkingDepth > 0 ? "thinking"
+    : !agentReport ? "idle" : count > 0 ? "alert" : "happy";
+  if (btn.dataset.state !== state) btn.dataset.state = state;
+  if (mood) mood.textContent = state === "thinking" ? "…" : state === "happy" ? "✓" : "";
+  const bubble = $("advisorBubble");
+  if (bubble && count > advisorLastWarnCount && count > 0) {
+    bubble.classList.remove("advisorBubblePop");
+    void bubble.offsetWidth;
+    bubble.classList.add("advisorBubblePop");
+  }
+  advisorLastWarnCount = count;
+}
+function setAdvisorThinking(delta) {
+  advisorThinkingDepth = Math.max(0, advisorThinkingDepth + delta);
+  syncAdvisorCatState();
+}
+function advisorNod(btn) {
+  [btn, $("advisorCatBtn")].forEach((el) => {
+    if (!el) return;
+    el.classList.remove("advisorNod");
+    void el.offsetWidth;
+    el.classList.add("advisorNod");
+    el.addEventListener("animationend", () => el.classList.remove("advisorNod"), { once: true });
+  });
+}
 function renderAdvisorBadge() {
   const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
   const badge = $("advisorBadge"), bubble = $("advisorBubble");
@@ -1160,6 +1195,7 @@ function renderAdvisorBadge() {
   badge.textContent = String(count);
   bubble.hidden = count === 0;
   bubble.textContent = count ? t("agentBubble", { n: count }) : "";
+  syncAdvisorCatState();
 }
 function syncAdvisorAnim() {
   document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
@@ -1168,12 +1204,13 @@ async function refreshAdvisor() {
   if (agentBusy || document.hidden || trayHidden) return;
   if (!hasMethod("GetAdvisorSuggestions")) return;
   agentBusy = true;
+  setAdvisorThinking(1);
   try {
     agentReport = await App().GetAdvisorSuggestions();
     renderAdvisorBadge();
     if (currentPage === "agent") renderAgentPanel();
   } catch (e) { /* 顾问失败不打扰主界面 */ }
-  finally { agentBusy = false; }
+  finally { agentBusy = false; setAdvisorThinking(-1); }
 }
 function renderAgentPanel() {
   const wrap = $("agentCards");
@@ -1217,9 +1254,10 @@ function renderAgentPanel() {
     wrap.appendChild(empty);
     return;
   }
-  advices.forEach((a) => {
+  advices.forEach((a, i) => {
     const card = document.createElement("div");
-    card.className = "card agentCard";
+    card.className = "card agentCard" + (a.severity === "critical" ? " agentCardCritical" : "");
+    card.style.animationDelay = (Math.min(i, 8) * 40) + "ms";
     const head = document.createElement("div"); head.className = "agentCardHead";
     const tag = document.createElement("span");
     tag.className = "agentTag " + a.severity;
@@ -1272,6 +1310,7 @@ async function adoptAdvice(advice, btn) {
   if (!await showConfirmDialog(t("agentConfirmTitle"), action.confirmText || action.label || "")) return;
   if (!hasMethod("RequestAgentAction")) { showMessageDialog(t("agentTitle"), [t("agentUnsupported")]); return; }
   btn.disabled = true;
+  if (action.kind === "test_chain") setAdvisorThinking(1);
   const dismissProgress = (action.kind === "refresh_subs" || action.kind === "test_chain")
     ? showToast(action.kind === "refresh_subs" ? t("updatingAllSubs") : t("agentChainTest") + "…", "progress", true)
     : null;
@@ -1284,6 +1323,7 @@ async function adoptAdvice(advice, btn) {
     if (res && res.status && typeof res.status === "object" && "connected" in res.status) {
       renderStatus(res.status);
     }
+    if (res && res.ok) advisorNod(btn);
     if (res && res.ok && action.kind === "goto_page" && action.page) {
       if (action.page === "agent-diagnose" || action.page === "agent-log") {
         gotoPage("agent");
@@ -1325,6 +1365,7 @@ async function adoptAdvice(advice, btn) {
   } catch (e) {
     showMessageDialog(t("agentTitle"), [t("agentFailed", { err: errText(e) })], { kind: "error" });
   } finally {
+    if (action.kind === "test_chain") setAdvisorThinking(-1);
     if (dismissProgress) dismissProgress();
     btn.disabled = false;
   }
@@ -2341,6 +2382,9 @@ try {
     });
     // Backend tray hide/show: stop/start polling deterministically
     // instead of trusting document.hidden in WebView2.
+    window.runtime.EventsOn("advisor-patrol", (ev) => {
+      if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
+    });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });
