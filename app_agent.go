@@ -73,7 +73,8 @@ func (a *App) agentSnapshot() agent.Snapshot {
 			Disabled:     a.nodeDisabledLocked(n),
 			Subscription: groupKind[n.GroupID] == group.KindSubscription,
 			DelayMs:      delay, DelayKnown: known,
-			DelayAt: a.advisorHist.DelayAt[n.ID()],
+			DelayAt:      a.advisorHist.DelayAt[n.ID()],
+			DelayErrKind: a.advisorHist.DelayErrKind[n.ID()],
 		}
 		if info.GroupName == "" {
 			info.GroupName = n.Source
@@ -100,6 +101,8 @@ func (a *App) agentSnapshot() agent.Snapshot {
 				front.Disabled = a.nodeDisabledLocked(fn)
 				front.DelayMs = delay
 				front.DelayKnown = known
+				front.DelayAt = a.advisorHist.DelayAt[fn.ID()]
+				front.DelayErrKind = a.advisorHist.DelayErrKind[fn.ID()]
 			}
 			snap.Fronts = append(snap.Fronts, front)
 		}
@@ -175,6 +178,18 @@ func (a *App) agentSnapshot() agent.Snapshot {
 	snap.DNSPinFallback = agent.ParseDNSPinFallback(lines)
 
 	snap.IPFamilyKnown, snap.HasIPv4, snap.HasIPv6 = localIPFamilies()
+	// One deduped evidence line per change (no addresses): the
+	// next "card did not fire" report can be judged from the log
+	// alone — strategy vs family evidence, nothing private.
+	logLine := fmt.Sprintf("advisor snapshot dns_strategy=%s ip_family_known=%v has_ipv4=%v has_ipv6=%v",
+		snap.DNSStrategy, snap.IPFamilyKnown, snap.HasIPv4, snap.HasIPv6)
+	a.mu.Lock()
+	changed := a.lastAdvisorSnapshotLog != logLine
+	a.lastAdvisorSnapshotLog = logLine
+	a.mu.Unlock()
+	if changed {
+		a.appendLogLine(logLine)
+	}
 	return snap
 }
 
@@ -201,9 +216,18 @@ func ipFamilyEvidence(ifaceName string, ip net.IP) (counts4, counts6 bool) {
 	}
 	// 2001:db8::/32 is the documentation prefix: Go reports it
 	// global-unicast and not private, but it is never a real
-	// interface address on a v6-capable network.
+	// interface address on a v6-capable network. Teredo
+	// 2001:0000::/32 and 6to4 2002::/16 are transition tunnels:
+	// their presence proves an IPv4 path, not native IPv6
+	// connectivity, so they must not suppress the mismatch card.
+	ip16 := ip.To16()
+	if ip16 == nil {
+		return false, false
+	}
+	teredo := ip16[0] == 0x20 && ip16[1] == 0x01 && ip16[2] == 0x00 && ip16[3] == 0x00
+	sixTo4 := ip16[0] == 0x20 && ip16[1] == 0x02
 	docNet := net.IPNet{IP: net.ParseIP("2001:db8::"), Mask: net.CIDRMask(32, 128)}
-	if ip.IsGlobalUnicast() && !ip.IsPrivate() && !docNet.Contains(ip) {
+	if ip.IsGlobalUnicast() && !ip.IsPrivate() && !docNet.Contains(ip) && !teredo && !sixTo4 {
 		return false, true
 	}
 	return false, false
@@ -455,7 +479,7 @@ func (a *App) agentTestChain(req AgentActionRequest) AgentActionResult {
 	a.recordChainProbeResult(exitName, err != nil, hotMs)
 	a.recordChainEvent(agent.ChainEvent{Exit: exitName, Front: frontName0, ColdMs: coldMs, HotMs: hotMs, OK: err == nil, Source: "manual"})
 	if err != nil {
-		if !a.frontsAllMeasuredOK(frontNames) {
+		if !a.frontBlameSuppressed(frontNames) {
 			a.recordFrontFailure(frontName0, exitName, "probe_failed")
 		}
 		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s cold_ms=%d err=%v",

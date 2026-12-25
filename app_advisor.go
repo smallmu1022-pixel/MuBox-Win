@@ -21,9 +21,11 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"mubox-win/internal/agent"
+	"mubox-win/internal/delay"
 	"mubox-win/internal/appinfo"
 	"mubox-win/internal/diag"
 	"mubox-win/internal/group"
+	"mubox-win/internal/node"
 	"mubox-win/internal/settings"
 	"mubox-win/internal/tray"
 )
@@ -58,15 +60,27 @@ func (a *App) saveAdvisorHistoryLocked() {
 	}
 }
 
-// recordDelayStamps stamps measurement time for delay results.
-// Called from recordDelays (single save point per speed test).
-func (a *App) recordDelayStampsLocked(ids []string) {
+// recordDelayEvidenceLocked stamps measurement time and failure
+// category for recorded delay results. Called from recordDelays
+// (single save point per speed test) with RecordableResults only:
+// cancelled rows never reach here, so a cancelled test leaves the
+// previous delay/DelayAt/ErrKind untouched. Success clears any
+// previous ErrKind.
+func (a *App) recordDelayEvidenceLocked(results []delay.Result) {
 	if a.advisorHist.DelayAt == nil {
 		a.advisorHist.DelayAt = map[string]int64{}
 	}
+	if a.advisorHist.DelayErrKind == nil {
+		a.advisorHist.DelayErrKind = map[string]string{}
+	}
 	now := time.Now().Unix()
-	for _, id := range ids {
-		a.advisorHist.DelayAt[id] = now
+	for _, r := range results {
+		a.advisorHist.DelayAt[r.ID] = now
+		if r.DelayMs > 0 || r.ErrKind == "" {
+			delete(a.advisorHist.DelayErrKind, r.ID)
+		} else {
+			a.advisorHist.DelayErrKind[r.ID] = r.ErrKind
+		}
 	}
 	a.saveAdvisorHistoryLocked()
 }
@@ -199,30 +213,69 @@ func (a *App) recordChainProbeResult(exitName string, failed bool, ms int64) {
 	a.emitAdvisorRefresh()
 }
 
-// frontsAllMeasuredOK reports whether every named front has a
-// measured positive delay. When the whole chain still fails,
-// the exit layer is the suspect and fronts must not collect
-// failure history for it (Liu log 2026-12-25: exit port typo
-// blamed every front).
-func (a *App) frontsAllMeasuredOK(frontNames []string) bool {
-	if len(frontNames) == 0 {
-		return false
-	}
+// frontBlameSuppressed is the app-side half of the single
+// failure-history gate (agent.FrontBlameSuppressed): it snapshots
+// the named active fronts with their fresh delay evidence,
+// disabled state, DNS strategy and address families, so connect
+// probe / manual 测整链 / patrol all judge blame identically.
+// DNS mismatch, DNS-majority parse failures and unknown/mixed
+// evidence suppress recording — fronts must not collect failure
+// history for a DNS-layer or exit-layer fault.
+func (a *App) frontBlameSuppressed(frontNames []string) bool {
+	known, has4, has6 := localIPFamilies()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	snap := agent.Snapshot{
+		DNSStrategy: a.settings.DNSStrategy,
+		IPFamilyKnown: known, HasIPv4: has4, HasIPv6: has6,
+		NowUnix: time.Now().Unix(),
+	}
+	// Prefer the selected exit's checked fronts on duplicate
+	// names (same resolution as recordFrontFailure).
+	byName := map[string]agent.FrontInfo{}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		for _, ref := range a.settings.FrontNamesFor(a.nodes[a.selected].Name) {
+			fn, err := settings.FindNodeRef(a.nodes, ref)
+			if err != nil {
+				continue
+			}
+			if _, dup := byName[fn.Name]; !dup {
+				byName[fn.Name] = a.frontInfoLocked(fn)
+			}
+		}
+	}
 	for _, name := range frontNames {
-		ok := false
+		if fi, ok := byName[name]; ok {
+			snap.Fronts = append(snap.Fronts, fi)
+			continue
+		}
+		found := false
 		for _, n := range a.nodes {
-			if n.Name == name && a.delays[n.ID()] > 0 {
-				ok = true
+			if n.Name == name {
+				snap.Fronts = append(snap.Fronts, a.frontInfoLocked(n))
+				found = true
 				break
 			}
 		}
-		if !ok {
-			return false
+		if !found {
+			snap.Fronts = append(snap.Fronts, agent.FrontInfo{Ref: name})
 		}
 	}
-	return true
+	return agent.FrontBlameSuppressed(snap)
+}
+
+// frontInfoLocked builds one front's delay evidence. Caller
+// holds a.mu.
+func (a *App) frontInfoLocked(n *node.Node) agent.FrontInfo {
+	delayMs, known := a.delays[n.ID()]
+	return agent.FrontInfo{
+		Ref: n.ID(), Resolved: true, ID: n.ID(), Name: n.Name,
+		Country: node.CountryCode(n.Name),
+		Disabled: a.nodeDisabledLocked(n),
+		DelayMs: delayMs, DelayKnown: known,
+		DelayAt: a.advisorHist.DelayAt[n.ID()],
+		DelayErrKind: a.advisorHist.DelayErrKind[n.ID()],
+	}
 }
 
 // recordBackupDone stamps a successful backup export so the
@@ -351,7 +404,9 @@ func (a *App) patrolProbeOnce() {
 		a.appendLogLine(fmt.Sprintf("advisor patrol ok exit=%s front=%s cold_ms=%d hot_ms=%d", exitName, frontName, coldMs, hotMs))
 		return
 	}
-	a.recordFrontFailure(frontName, exitName, "probe_failed")
+	if !a.frontBlameSuppressed(frontNames) {
+		a.recordFrontFailure(frontName, exitName, "probe_failed")
+	}
 	a.appendLogLine(fmt.Sprintf("advisor patrol FAILED exit=%s front=%s consecutive=%d err=%s",
 		exitName, frontName, fails, agent.ClassifyProbeError(err.Error())))
 	if notify {
