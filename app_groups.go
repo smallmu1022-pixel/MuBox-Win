@@ -1244,7 +1244,7 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 		a.mu.Unlock()
 		results := make([]delay.Result, len(nodes))
 		for i, n := range nodes {
-			results[i] = delay.Result{ID: n.ID(), Name: n.Name, DelayMs: -1, Error: "已取消"}
+			results[i] = delay.Result{ID: n.ID(), Name: n.Name, DelayMs: -1, Error: "已取消", ErrKind: delay.ErrKindCancelled}
 		}
 		return results
 	}
@@ -1262,12 +1262,16 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	// Memory only per node; one disk save at the end (per-node
 	// delays.json writes slowed big groups).
 	emitResult := func(done, total int, r delay.Result) {
-		a.mu.Lock()
-		if a.delays == nil {
-			a.delays = map[string]int{}
+		// Cancelled rows never write the delay table: the
+		// previous stored delay/evidence survives a cancel.
+		if r.ErrKind != delay.ErrKindCancelled {
+			a.mu.Lock()
+			if a.delays == nil {
+				a.delays = map[string]int{}
+			}
+			a.delays[r.ID] = r.DelayMs
+			a.mu.Unlock()
 		}
-		a.delays[r.ID] = r.DelayMs
-		a.mu.Unlock()
 		if a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "delay-progress", map[string]any{
 				"done": done, "total": total,
@@ -1512,18 +1516,19 @@ func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result, rescue
 }
 
 func (a *App) recordDelays(results []delay.Result) {
+	// Cancelled rows are dropped before any write: delay table,
+	// DelayAt and DelayErrKind all keep their previous values.
+	recordable := delay.RecordableResults(results)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.delays == nil {
 		a.delays = map[string]int{}
 	}
-	ids := make([]string, 0, len(results))
-	for _, r := range results {
+	for _, r := range recordable {
 		a.delays[r.ID] = r.DelayMs
-		ids = append(ids, r.ID)
 	}
 	a.saveDelaysLocked()
-	a.recordDelayStampsLocked(ids)
+	a.recordDelayEvidenceLocked(recordable)
 }
 
 // ClearDelays forgets all measured delays （清空延迟） and deletes
@@ -1532,6 +1537,9 @@ func (a *App) ClearDelays() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.delays = map[string]int{}
+	a.advisorHist.DelayAt = map[string]int64{}
+	a.advisorHist.DelayErrKind = map[string]string{}
+	a.saveAdvisorHistoryLocked()
 	a.clearDelaysFileLocked()
 	return a.statusLocked("延迟已清空")
 }
