@@ -22,7 +22,7 @@ let exitIpFetchToken = 0;
 let lastExitNodeKey = "";
 const collapsedGroups = new Set();
 let selectedNodeGroup = "";
-let groupCapsuleScrollLeft = 0; // 分组胶囊栏横向位置：重绘后恢复，不回最初（Liu）
+let groupRailScrollTop = 0; // 节点页订阅竖列滚动位置：重绘后恢复，不回最初（Liu）
 const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
@@ -77,7 +77,7 @@ function hasMethod(name) {
 /* ---------- i18n：zh-CN / en-US，静态文案 data-i18n，动态文案 t() ---------- */
 const I18N = {
   "zh-CN": {
-    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场",
+    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场", airportSubs: "机场订阅",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
     navPerApp: "分应用代理", navDiagnose: "网络诊断", navLog: "运行日志", agentTabAdvice: "诊断建议",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
@@ -260,7 +260,7 @@ const I18N = {
     ruleSetUpdated: "规则集已更新。", ruleSetsUpdatedAll: "全部规则集已更新。",
   },
   "en-US": {
-    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged",
+    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged", airportSubs: "Subscriptions",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
     navPerApp: "Per-App Proxy", navDiagnose: "Diagnostics", navLog: "Log", agentTabAdvice: "Advice",
     navGroupSettings: "Settings", followSystem: "Follow System",
@@ -2014,11 +2014,30 @@ function renderNodes() {
   clearVirtualLists("nodes");
   delayEls.clear();
   const wrap = $("nodeGroups");
-  // renderNodes 会重建胶囊栏；先记下当前横向位置，选后面的分组后
+  // renderNodes 会重建订阅竖列；先记下当前纵向位置，选后面的分组后
   // 滚动条停在原处，不自动回到最初（Liu 2026-12-23）。
-  const prevCapsuleBar = wrap.querySelector(".groupCapsuleBar");
-  if (prevCapsuleBar) groupCapsuleScrollLeft = prevCapsuleBar.scrollLeft;
+  const prevRailList = wrap.querySelector(".groupRailList");
+  if (prevRailList) groupRailScrollTop = prevRailList.scrollTop;
   wrap.textContent = "";
+  // 节点页内左右分栏（Liu 2026-12-25 确认预览）：左列机场订阅竖排
+  // （不进左侧栏，侧栏原样），右列展开该组节点；两列各自内部
+  // 下拉滚动、互不带动。顶部横排分组胶囊取消，胶囊的点选/···
+  // 菜单/右键/折叠/拖拽排序逻辑原样复用，只换容器与排向。
+  const layout = document.createElement("div");
+  layout.className = "nodesLayout";
+  const rail = document.createElement("div");
+  rail.className = "groupRail";
+  const railHead = document.createElement("div");
+  railHead.className = "groupRailHead";
+  railHead.textContent = t("airportSubs");
+  const railList = document.createElement("div");
+  railList.className = "groupRailList";
+  railList.onscroll = () => { groupRailScrollTop = railList.scrollTop; };
+  rail.append(railHead, railList);
+  const pane = document.createElement("div");
+  pane.className = "nodeGroupPane";
+  layout.append(rail, pane);
+  wrap.appendChild(layout);
   const query = $("nodeSearch").value.trim().toLowerCase();
   const visible = query
     ? nodes.filter((n) => (n.name || "").toLowerCase().includes(query))
@@ -2027,12 +2046,12 @@ function renderNodes() {
     const p = document.createElement("p");
     p.className = "emptyHint";
     p.textContent = t("emptyNodes");
-    wrap.appendChild(p);
+    pane.appendChild(p);
   } else if (!visible.length) {
     const p = document.createElement("p");
     p.className = "emptyHint";
     p.textContent = t("emptyNodesSearch");
-    wrap.appendChild(p);
+    pane.appendChild(p);
   }
   // 分组顺序：优先 ListGroups 的顺序，其余按节点出现顺序
   const order = [];
@@ -2057,9 +2076,9 @@ function renderNodes() {
     order.unshift(mergedName);
   }
 
-  // 横向分组胶囊：可横向滚动，胶囊=分组名+节点数，选中高亮绿点；
-  // 点胶囊只显示该组节点（自建节点同为一胶囊）。搜索时跨组显示匹配。
-  // 胶囊含空分组（原配置管理卡片）：0 节点订阅也能更新/编辑/删除，不丢失功能
+  // 页内竖排订阅：可下拉滚动，项=分组名+节点数，选中高亮绿底；
+  // 点项只显示该组节点（自建节点同为一项）。搜索时跨组显示匹配。
+  // 含空分组（原配置管理卡片）：0 节点订阅也能更新/编辑/删除，不丢失功能
   const nonEmpty = order.slice();
   if (!nonEmpty.includes(selectedNodeGroup)) {
     const selNode = nodes.find((n) => n.selected);
@@ -2080,17 +2099,7 @@ function renderNodes() {
     if (upd) parts.push(t("updatedAt", { time: upd }));
     return parts.join(" · ");
   };
-  const capsuleBar = document.createElement("div");
-  capsuleBar.className = "groupCapsuleBar";
-  // 横向滚动条保留显示（Liu 只是要求选后面分组时不回最初，没说删除）；
-  // 滚轮也可横向滚动，滚动位置实时记下供重绘恢复。
-  capsuleBar.onscroll = () => { groupCapsuleScrollLeft = capsuleBar.scrollLeft; };
-  capsuleBar.onwheel = (ev) => {
-    if (capsuleBar.scrollWidth > capsuleBar.clientWidth && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
-      capsuleBar.scrollLeft += ev.deltaY;
-      ev.preventDefault();
-    }
-  };
+  const capsuleBar = railList; // 竖列容器（变量名沿用，下方项逻辑不变）
   for (const name of nonEmpty) {
     const cap = document.createElement("button");
     cap.type = "button";
@@ -2098,6 +2107,7 @@ function renderNodes() {
     const dot = document.createElement("span");
     dot.className = "groupCapsuleDot";
     const label = document.createElement("span");
+    label.className = "groupCapsuleLabel";
     label.textContent = name;
     const cnt = document.createElement("span");
     cnt.className = "groupCapsuleCount";
@@ -2139,8 +2149,10 @@ function renderNodes() {
     cap.appendChild(fold);
     cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
     if (grp && !query) {
-      // 分组自由排序：拖拽胶囊换位。原生拖拽不触发横滚（滚轮横滚不受影响），
-      // 点击切换照常；drop 后新顺序写回后端持久化，重启保持。
+      // 分组自由排序：竖列里拖拽项上下换位（Liu：可拖拽自由更换
+      // 位置），按指针落在目标项上/下半决定插到其前/后；点击切换
+      // 照常；drop 后新顺序经 ReorderGroups 写回后端持久化，重启保持。
+      // 合并机场是虚拟组无 grp，不可拖、固定顶部。
       cap.draggable = true;
       cap.title = (cap.title ? cap.title + "；" : "") + "拖拽可调整分组顺序";
       cap.ondragstart = (ev) => {
@@ -2149,17 +2161,26 @@ function renderNodes() {
         cap.classList.add("dragging");
       };
       cap.ondragend = () => cap.classList.remove("dragging");
-      cap.ondragover = (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; cap.classList.add("dragOver"); };
-      cap.ondragleave = () => cap.classList.remove("dragOver");
+      cap.ondragover = (ev) => {
+        ev.preventDefault(); ev.dataTransfer.dropEffect = "move";
+        const r = cap.getBoundingClientRect();
+        const after = ev.clientY > r.top + r.height / 2;
+        cap.classList.toggle("dragOverAfter", after);
+        cap.classList.toggle("dragOverBefore", !after);
+      };
+      cap.ondragleave = () => cap.classList.remove("dragOverBefore", "dragOverAfter");
       cap.ondrop = (ev) => {
         ev.preventDefault();
-        cap.classList.remove("dragOver");
+        const after = cap.classList.contains("dragOverAfter");
+        cap.classList.remove("dragOverBefore", "dragOverAfter");
         const dragId = ev.dataTransfer.getData("text/plain");
         if (!dragId || dragId === grp.id) return;
         const from = groups.findIndex((g) => g.id === dragId);
-        const to = groups.findIndex((g) => g.id === grp.id);
+        let to = groups.findIndex((g) => g.id === grp.id);
         if (from < 0 || to < 0) return;
+        if (after) to += 1;
         const [moved] = groups.splice(from, 1);
+        if (from < to) to -= 1;
         groups.splice(to, 0, moved);
         renderNodes();
         if (hasMethod("ReorderGroups")) {
@@ -2172,8 +2193,7 @@ function renderNodes() {
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) {
-    wrap.appendChild(capsuleBar);
-    capsuleBar.scrollLeft = groupCapsuleScrollLeft;
+    capsuleBar.scrollTop = groupRailScrollTop;
   }
 
   const collapsedIds = (settings && settings.collapsedGroups) || [];
@@ -2215,10 +2235,10 @@ function renderNodes() {
     win.className = "nodeList nodeListWindow";
     ul.appendChild(win);
     block.appendChild(ul);
-    wrap.appendChild(block);
+    pane.appendChild(block);
     createVirtualList({
       owner: "nodes",
-      scroller: document.querySelector(".content"),
+      scroller: pane, // 节点区独立滚动，虚拟窗口跟右列走
       spacer: ul, windowEl: win,
       items: sortNodes(items),
       defaultPitch: 52, gap: 6,
@@ -4244,10 +4264,28 @@ $("importNodesFileBtn").onclick = () => run(async () => {
 });
 $("locateCurrentBtn").onclick = () => {
   const selNode = nodes.find((n) => n.selected);
-  if (selNode) { selectedNodeGroup = selNode.groupName || selNode.source || t("selfBuilt"); $("nodeSearch").value = ""; renderNodes(); }
-  const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
-  if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
-  else setMessage("未找到当前节点（可能被搜索过滤）");
+  if (!selNode) { setMessage("未找到当前节点（可能被搜索过滤）"); return; }
+  selectedNodeGroup = selNode.groupName || selNode.source || t("selfBuilt");
+  $("nodeSearch").value = "";
+  renderNodes();
+  // 右列独立滚动+虚拟列表：当前卡可能不在可视窗口 DOM 里，先按
+  // 虚拟列表行高把右列滚到该行，再居中对齐。
+  const pane = document.querySelector(".nodeGroupPane");
+  virtualLists.forEach((st) => {
+    if (st.owner !== "nodes" || !pane) return;
+    const idx = st.items.findIndex((n) => n.id === selNode.id);
+    if (idx < 0) return;
+    const cols = st.colsOf();
+    const row = Math.floor(idx / cols);
+    const spacerTop = st.spacer.getBoundingClientRect().top
+      - pane.getBoundingClientRect().top + pane.scrollTop;
+    pane.scrollTop = Math.max(0, spacerTop + row * (st.pitch + st.gap) - pane.clientHeight / 2);
+  });
+  scheduleVirtualUpdate();
+  requestAnimationFrame(() => {
+    const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
+    if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
 };
 
 try {
