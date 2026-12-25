@@ -2347,48 +2347,89 @@ body.advisorAnimPaused .agentCardCritical { animation-play-state: paused; }
 .agentIgnoredBox { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
 .agentIgnoredRow { display: flex; align-items: center; gap: 10px; }
 
-/* 节点页内竖排订阅（Liu 2026-12-25 确认预览）：订阅不进左侧栏，
-   页内左列竖排（内部下拉滚动）+右列节点（独立滚动），顶部横排
-   胶囊取消。玻璃变量深浅跟随；800x600 下左列150px、右列双列卡。 */
-#page-nodes #nodeGroups { height: calc(100dvh - 172px); min-height: 320px; }
+/* 节点页内竖排订阅（Liu 2026-12-25 真实截图比例）：订阅不进
+   左侧栏，页内左列竖排（内部下拉滚动）+右列节点（独立滚动），
+   顶部横排胶囊取消。800 窗口侧栏 148+边距、内容内边距后
+   节点页约 616px：订阅列收至 124px、列间距 10px，节点区约
+   482px。双排卡约 232px（名称/来源/协议/延迟完整），四排卡
+   约 113px（名称与来源省略，延迟和当前标记固定可见）。 */
+#page-nodes #nodeGroups { height: calc(100dvh - 168px); min-height: 320px; }
 #page-nodes:has(> #nodeDetailPanel:not([hidden])) #nodeGroups,
 #page-nodes:has(> #groupEditPanel:not([hidden])) #nodeGroups { display: none; }
 #page-nodes .nodesLayout {
-  display: grid; grid-template-columns: 150px minmax(0, 1fr);
-  gap: 12px; height: 100%; min-height: 0;
+  display: grid; grid-template-columns: 124px minmax(0, 1fr);
+  gap: 10px; height: 100%; min-height: 0;
 }
 #page-nodes .groupRail {
   display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: 16px; box-shadow: var(--shadow); padding: 10px 8px;
+  border-radius: 14px; box-shadow: var(--shadow); padding: 8px 6px;
 }
 #page-nodes .groupRailHead {
-  flex: 0 0 auto; padding: 2px 8px 8px;
+  flex: 0 0 auto; padding: 1px 6px 7px;
   font-size: 12px; color: var(--muted);
 }
 #page-nodes .groupRailList {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; gap: 6px;
+  display: flex; flex-direction: column; gap: 5px;
   padding: 2px; scrollbar-width: thin;
 }
-#page-nodes .groupRailList::-webkit-scrollbar { width: 8px; }
+#page-nodes .groupRailList::-webkit-scrollbar { width: 7px; }
 #page-nodes .groupRailList .groupCapsule {
-  flex: 0 0 auto; width: 100%; justify-content: flex-start;
-  border-radius: 12px; padding: 10px 9px; white-space: normal;
-  text-align: left;
+  flex: 0 0 auto; width: 100%; min-width: 0; justify-content: flex-start;
+  border-radius: 11px; padding: 8px 7px; gap: 4px; white-space: nowrap;
+  text-align: left; font-size: 12px;
 }
 #page-nodes .groupCapsuleLabel {
-  flex: 1; min-width: 0; overflow: hidden;
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-#page-nodes .groupRailList .groupCapsule .badge { flex: 0 0 auto; }
+#page-nodes .groupRailList .groupCapsuleCount {
+  flex: 0 0 auto; padding: 0 5px;
+}
+#page-nodes .groupRailList .groupCapsuleFold {
+  flex: 0 0 auto; width: 18px; height: 22px;
+  margin: -4px -3px -4px 0; font-size: 15px;
+}
+#page-nodes .groupRailList .groupCapsule .badge {
+  flex: 0 0 auto; padding: 0 4px; font-size: 9px; white-space: nowrap;
+}
 #page-nodes .groupCapsule.dragOverBefore { box-shadow: inset 0 3px 0 rgba(80,220,150,.95); }
 #page-nodes .groupCapsule.dragOverAfter { box-shadow: inset 0 -3px 0 rgba(80,220,150,.95); }
 #page-nodes .nodeGroupPane {
   min-width: 0; min-height: 0; overflow-y: auto;
-  overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin;
+  overscroll-behavior: contain; padding-right: 3px; scrollbar-width: thin;
 }
-#page-nodes .nodeGroupPane::-webkit-scrollbar { width: 8px; }
+#page-nodes .nodeGroupPane::-webkit-scrollbar { width: 7px; }
+
+/* 双排/四排副行：来源与协议可省略，延迟永不被挤掉。双排保留
+   完整信息；四排紧凑小卡，当前 ✓ 固定右上且不占名称宽度。 */
+#page-nodes .nodeRow .nSub {
+  display: flex; align-items: baseline; gap: 4px; min-width: 0;
+}
+#page-nodes .nodeRow .nProtocol {
+  flex: 0 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+#page-nodes .nodeRow .nDelay { flex: 0 0 auto; }
+#page-nodes.nodeLayout2 .nodeList { gap: 6px; }
+#page-nodes.nodeLayout2 .nodeRow { min-height: 42px; }
+#page-nodes.nodeLayout4 .nodeList {
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+}
+#page-nodes.nodeLayout4 .nodeRow {
+  position: relative; min-height: 38px; padding: 5px 6px; gap: 3px;
+}
+#page-nodes.nodeLayout4 .nodeRow .flagIcon {
+  width: 14px; height: 10px; flex: 0 0 auto;
+}
+#page-nodes.nodeLayout4 .nodeRow .nText { padding-right: 13px; }
+#page-nodes.nodeLayout4 .nodeRow .nName { font-size: 11px; line-height: 1.25; }
+#page-nodes.nodeLayout4 .nodeRow .nSub { font-size: 9.5px; line-height: 1.25; }
+#page-nodes.nodeLayout4 .nodeRow .nDelay { font-size: 10px; font-weight: 700; }
+#page-nodes.nodeLayout4 .nodeRow .curMark {
+  position: absolute; top: 4px; right: 5px; line-height: 1;
+}
 @media (max-width: 700px) {
-  #page-nodes .nodesLayout { grid-template-columns: 124px minmax(0, 1fr); gap: 8px; }
+  #page-nodes .nodesLayout { grid-template-columns: 112px minmax(0, 1fr); gap: 8px; }
 }

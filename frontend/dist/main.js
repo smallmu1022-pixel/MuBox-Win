@@ -2010,6 +2010,17 @@ function disposeNodeCard(li, n) {
   if (next.length) delayEls.set(n.id, next); else delayEls.delete(n.id);
 }
 
+function nodeLayoutCols() {
+  return settings && [1, 2, 4].includes(settings.nodeLayout)
+    ? settings.nodeLayout : 2;
+}
+function nodeLayoutMetrics(cols) {
+  // pitch 已包含行距：双排卡 42+6，四排紧凑卡 38+5。
+  // 虚拟总高、窗口偏移与定位当前节点必须共用同一口径，
+  // 定位时不能再额外加 gap，否则越靠后偏得越多。
+  return cols === 4 ? { pitch: 43, gap: 5 } : { pitch: 48, gap: 6 };
+}
+
 function renderNodes() {
   clearVirtualLists("nodes");
   delayEls.clear();
@@ -2257,12 +2268,14 @@ function renderNodes() {
     ul.appendChild(win);
     block.appendChild(ul);
     pane.appendChild(block);
+    const metrics = nodeLayoutMetrics(nodeLayoutCols());
     createVirtualList({
       owner: "nodes",
       scroller: pane, // 节点区独立滚动，虚拟窗口跟右列走
       spacer: ul, windowEl: win,
       items: sortNodes(items),
-      defaultPitch: 52, gap: 6,
+      colsFn: nodeLayoutCols,
+      defaultPitch: metrics.pitch, gap: metrics.gap,
       build: (n) => buildNodeCard(n, name, mergedOn),
       refresh: refreshNodeCard,
       dispose: disposeNodeCard,
@@ -2303,7 +2316,7 @@ function layoutIcon(cols){
   return '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">'+r+'</svg>';
 }
 function applyNodeLayout() {
-  const cols = settings && [1, 2, 4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
+  const cols = nodeLayoutCols();
   const page = $("page-nodes");
   page.classList.remove("nodeLayout1", "nodeLayout2", "nodeLayout4");
   page.classList.add("nodeLayout" + cols);
@@ -2315,7 +2328,14 @@ $("nodeLayoutBtn").onclick = () => run(async () => {
   const cur = [1,2,4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
   settings.nodeLayout = cur===1 ? 2 : cur===2 ? 4 : 1;
   applyNodeLayout();
-  virtualLists.forEach((st) => { if (st.owner === "nodes") st.measured = false; });
+  const metrics = nodeLayoutMetrics(settings.nodeLayout);
+  virtualLists.forEach((st) => {
+    if (st.owner !== "nodes") return;
+    st.pitch = metrics.pitch;
+    st.gap = metrics.gap;
+    st.measured = false;
+    st.start = -1; st.end = -1; st.cols = 0;
+  });
   refreshVirtualLists(true);
   await saveSettings();
 });
@@ -4300,7 +4320,10 @@ $("locateCurrentBtn").onclick = () => {
     const row = Math.floor(idx / cols);
     const spacerTop = st.spacer.getBoundingClientRect().top
       - pane.getBoundingClientRect().top + pane.scrollTop;
-    pane.scrollTop = Math.max(0, spacerTop + row * (st.pitch + st.gap) - pane.clientHeight / 2);
+    // pitch 已含 gap；再加一次会让靠后的当前节点定位逐行漂移。
+    const cardH = Math.max(0, st.pitch - st.gap);
+    pane.scrollTop = Math.max(0,
+      spacerTop + row * st.pitch + cardH / 2 - pane.clientHeight / 2);
   });
   scheduleVirtualUpdate();
   requestAnimationFrame(() => {
