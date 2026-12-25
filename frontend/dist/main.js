@@ -93,7 +93,7 @@ const I18N = {
     agentLoading: "诊断中…", agentUnsupported: "此构建不支持猫猫顾问",
     agentConfirmTitle: "确认执行猫猫顾问建议？",
     agentDone: "已执行", agentFailed: "执行失败：{err}",
-    agentSeverityCritical: "严重", agentSeverityWarning: "需注意", agentSeverityInfo: "正常",
+    agentSeverityCritical: "严重", agentSeverityWarning: "需注意", agentSeverityInfo: "提醒",
     agentStateConnected: "已连接", agentStateDisconnected: "未连接",
     agentNoFront: "无（直连出口）", agentUnknown: "未知",
     modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
@@ -145,7 +145,6 @@ const I18N = {
     tunStack: "TUN 协议栈", tunStackSub: "吞吐对比档位，修改后断开重连生效",
     tunStackDefault: "默认新栈（推荐）", tunStackSystem: "system 旧栈",
     tunMtu: "TUN MTU", tunMtuSub: "吞吐对比档位，修改后断开重连生效",
-    frontMultiplex: "前置复用（multiplex）", frontMultiplexSub: "链式前置 VLESS/Trojan 启用 smux 复用，修改后断开重连生效",
     blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
     bypassLan: "绕过局域网", bypassLanSub: "局域网 / 私有地址直连",
     icmpEcho: "ICMP Echo 分流", icmpEchoSub: "处理 Ping（ICMP Echo）流量，改动需重连生效",
@@ -278,7 +277,7 @@ const I18N = {
     agentLoading: "Diagnosing…", agentUnsupported: "This build has no advisor",
     agentConfirmTitle: "Run this advisor suggestion?",
     agentDone: "Done", agentFailed: "Failed: {err}",
-    agentSeverityCritical: "Critical", agentSeverityWarning: "Attention", agentSeverityInfo: "OK",
+    agentSeverityCritical: "Critical", agentSeverityWarning: "Attention", agentSeverityInfo: "Notice",
     agentStateConnected: "Connected", agentStateDisconnected: "Disconnected",
     agentNoFront: "None (direct exit)", agentUnknown: "Unknown",
     modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
@@ -336,7 +335,6 @@ const I18N = {
     tunStack: "TUN Stack", tunStackSub: "Throughput A/B option; disconnect and reconnect to apply",
     tunStackDefault: "Default new stack (recommended)", tunStackSystem: "system (old stack)",
     tunMtu: "TUN MTU", tunMtuSub: "Throughput A/B option; disconnect and reconnect to apply",
-    frontMultiplex: "Front Multiplex", frontMultiplexSub: "Enable smux on VLESS/Trojan chain fronts; disconnect and reconnect to apply",
     blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
     bypassLan: "Bypass LAN", bypassLanSub: "LAN / private addresses go direct",
     icmpEcho: "ICMP Echo Routing", icmpEchoSub: "Handle Ping (ICMP Echo) traffic; reconnect to apply",
@@ -680,7 +678,6 @@ function normalizeSettings(s) {
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
   s.tunStack = ["default","system"].includes(s.tunStack) ? s.tunStack : "default";
   s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
-  s.frontMultiplex = bool(s.frontMultiplex, false);
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
   s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
@@ -2589,7 +2586,6 @@ bindSwitch("startMinimized", "startMinimized");
 $("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
 $("tunStack").onchange = () => run(async () => { if (!settings) return; settings.tunStack = $("tunStack").value; await saveSettings(); });
 $("tunMtu").onchange = () => run(async () => { if (!settings) return; settings.tunMtu = parseInt($("tunMtu").value, 10); await saveSettings(); });
-bindSwitch("frontMultiplex", "frontMultiplex");
 $("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
 $("saveCustomRules").onclick = () => run(async () => {
   if (!settings) return;
@@ -2699,7 +2695,6 @@ function syncSettingsUI() {
   $("takeoverMode").value = settings.takeoverMode;
   $("tunStack").value = settings.tunStack;
   $("tunMtu").value = String(settings.tunMtu);
-  $("frontMultiplex").checked = !!settings.frontMultiplex;
   $("autoStart").checked = settings.autoStart;
   $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;

@@ -485,8 +485,8 @@ func (a *App) buildAdvisorReport() string {
 	fmt.Fprintf(&b, "MuBox 猫猫顾问脱敏诊断报告\n生成时间：%s\n版本：%s\n", time.Now().Format("2006-01-02 15:04:05"), appinfo.Version)
 	fmt.Fprintf(&b, "模式：%s 接管：%s 已连接：%v 出口：%s 当前前置：%s\n",
 		a.settings.Mode, a.settings.TakeoverMode, a.engine.Running(), rep.ExitName, rep.CurrentFront)
-	fmt.Fprintf(&b, "吞吐档位：tun_stack=%s tun_mtu=%d front_mux=%v 巡检：%v/%d分钟 局域网共享：%v\n",
-		a.settings.EffectiveTunStack(), a.settings.EffectiveTunMTU(), a.settings.FrontMultiplex,
+	fmt.Fprintf(&b, "吞吐档位：tun_stack=%s tun_mtu=%d 巡检：%v/%d分钟 局域网共享：%v\n",
+		a.settings.EffectiveTunStack(), a.settings.EffectiveTunMTU(),
 		a.settings.AdvisorPatrolEnabled, a.settings.AdvisorPatrolIntervalMin, a.settings.AllowLAN)
 	fmt.Fprintf(&b, "节点总数：%d 分组数：%d 诊断：需注意 %d 项 · 正常 %d 项\n\n",
 		len(a.nodes), len(a.groups), rep.WarningCount, rep.InfoCount)

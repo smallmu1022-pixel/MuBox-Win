@@ -148,6 +148,8 @@ func (a *App) UpdateCustomRuleSet(name string) Status {
 		}
 	}
 	mirror := a.settings.GitHubMirror
+	proxyPort := a.settings.ProxyPort
+	running := a.engine.Running()
 	a.mu.Unlock()
 	if target == nil {
 		a.mu.Lock()
@@ -165,13 +167,14 @@ func (a *App) UpdateCustomRuleSet(name string) Status {
 		return a.statusLocked(err.Error())
 	}
 	ruleSetUpdateMu.Lock()
-	err = ruleset.Download(configgen.MirrorRuleSetURL(target.URL, mirror), path,
-		ruleset.Options{Timeout: 30 * time.Second, AllowJSON: ext == ".json"})
+	route, err := ruleset.DownloadRouted(configgen.MirrorRuleSetURL(target.URL, mirror), path,
+		ruleset.Options{Timeout: 30 * time.Second, AllowJSON: ext == ".json"}, running, proxyPort)
 	ruleSetUpdateMu.Unlock()
+	a.logRuleSetResult(name, route, err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err != nil {
-		return a.statusLocked("规则集「" + name + "」更新失败: " + err.Error())
+		return a.statusLocked(a.ruleSetFailMessageLocked(name, err))
 	}
 	return a.statusLocked("规则集已更新")
 }

@@ -183,13 +183,8 @@ type Options struct {
 	// gvisor/mixed need with_gvisor (not in our build) and would
 	// only warn + fall back in the kernel, a fake A/B.
 	// TunMTU 1280|1400|1500 (0/illegal = 1400, previous value).
-	// FrontMultiplex injects sing-mux smux (max_connections 4)
-	// into VLESS/Trojan chain-front outbounds only; a front with
-	// its own multiplex config is never overridden, and the exit
-	// / single-node outbound is never injected.
-	TunStack       string
-	TunMTU         int
-	FrontMultiplex bool
+	TunStack string
+	TunMTU   int
 }
 
 // normalizeTunStack whitelists the TUN stack档位: only "system"
@@ -208,27 +203,6 @@ func normalizeTunMTU(v int) int {
 		return v
 	default:
 		return 1400
-	}
-}
-
-// injectFrontMultiplex adds the A/B smux block to one chain-front
-// outbound. Only VLESS/Trojan carry sing-mux in sing-box (AnyTLS
-// multiplexes internally; HY2/SOCKS/HTTP have no such field), and
-// a node-supplied multiplex block always wins.
-func injectFrontMultiplex(f *node.Node, out map[string]any) {
-	if f.Protocol != "vless" && f.Protocol != "trojan" {
-		return
-	}
-	if f.Multiplex != nil {
-		return // node's own config (even disabled) wins
-	}
-	if _, has := out["multiplex"]; has {
-		return
-	}
-	out["multiplex"] = map[string]any{
-		"enabled":         true,
-		"protocol":        "smux",
-		"max_connections": 4,
 	}
 }
 
@@ -323,9 +297,6 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			tag := fmt.Sprintf("front-%d", i)
 			frontTags = append(frontTags, tag)
 			frontOut := outboundFor(f, tag, opts)
-			if opts.FrontMultiplex {
-				injectFrontMultiplex(f, frontOut)
-			}
 			outbounds = append(outbounds, frontOut)
 		}
 		if len(frontTags) == 1 {

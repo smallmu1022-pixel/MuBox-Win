@@ -134,12 +134,11 @@ type Settings struct {
 	MergedSubscriptions bool `json:"mergedSubscriptions"`
 	// Throughput A/B knobs (Beta5, Liu speed-test round). Defaults
 	// equal the previous hard-coded behaviour exactly: default
-	// (new sing-tun) stack, MTU 1400, no injected front multiplex.
-	// Changing any
-	// of them needs a reconnect to take effect.
-	TunStack       string `json:"tunStack"`       // default (new sing-tun stack) | system (old stack)
-	TunMTU         int    `json:"tunMtu"`         // 1280|1400|1500
-	FrontMultiplex bool   `json:"frontMultiplex"` // inject smux on VLESS/Trojan chain fronts
+	// (new sing-tun) stack, MTU 1400. Changing either needs a
+	// reconnect to take effect. (Stale keys from removed knobs in
+	// old settings files are ignored on load.)
+	TunStack string `json:"tunStack"` // default (new sing-tun stack) | system (old stack)
+	TunMTU   int    `json:"tunMtu"`   // 1280|1400|1500
 	// AdvisorPatrol (tier-2 主动巡检): default OFF. When on and
 	// connected, the advisor probes the whole chain every
 	// AdvisorPatrolIntervalMin minutes and tray-notifies after

@@ -322,9 +322,13 @@ func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
 		return AgentActionResult{OK: ok, Message: msg}
 
 	case agent.ActionRefreshRuleSets:
-		st := a.UpdateAllRuleSets()
-		a.agentAudit(req, "ok "+agent.MaskText(st.Message))
-		return AgentActionResult{OK: true, Message: st.Message, Status: st}
+		st, _, failed := a.updateAllRuleSets()
+		result := "ok "
+		if failed > 0 {
+			result = "partial_failed "
+		}
+		a.agentAudit(req, result+agent.MaskText(st.Message))
+		return AgentActionResult{OK: failed == 0, Message: st.Message, Status: st}
 	}
 	return fail("未知动作，已拒绝")
 }
