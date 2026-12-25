@@ -115,6 +115,7 @@ func (a *App) ExportBackupToFile() string {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return "写入备份文件失败: " + err.Error()
 	}
+	a.recordBackupDone()
 	return "备份已导出到 " + path
 }
 

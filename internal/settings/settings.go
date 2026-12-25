@@ -140,6 +140,12 @@ type Settings struct {
 	TunStack       string `json:"tunStack"`       // default (new sing-tun stack) | system (old stack)
 	TunMTU         int    `json:"tunMtu"`         // 1280|1400|1500
 	FrontMultiplex bool   `json:"frontMultiplex"` // inject smux on VLESS/Trojan chain fronts
+	// AdvisorPatrol (tier-2 主动巡检): default OFF. When on and
+	// connected, the advisor probes the whole chain every
+	// AdvisorPatrolIntervalMin minutes and tray-notifies after
+	// two consecutive failures. Notify only, never auto-switch.
+	AdvisorPatrolEnabled     bool `json:"advisorPatrolEnabled"`
+	AdvisorPatrolIntervalMin int  `json:"advisorPatrolIntervalMin"` // 5|10|30
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -309,6 +315,13 @@ func (s *Settings) Normalize() {
 	case 3, 5, 10, 20:
 	default:
 		s.DNSTimeoutSec = 10
+	}
+	// Patrol interval whitelist; old files (0) get 10, patrol
+	// itself stays off unless explicitly enabled.
+	switch s.AdvisorPatrolIntervalMin {
+	case 5, 10, 30:
+	default:
+		s.AdvisorPatrolIntervalMin = 10
 	}
 	if s.HealthIntervalSec < 10 || s.HealthIntervalSec > 3600 {
 		s.HealthIntervalSec = 60

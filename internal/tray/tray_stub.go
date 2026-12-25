@@ -15,3 +15,6 @@ func notifyConnected() {}
 
 // RemoveIcon is a no-op off Windows.
 func RemoveIcon() {}
+
+// notifyBalloon is a no-op off Windows.
+func notifyBalloon(title, body string) {}

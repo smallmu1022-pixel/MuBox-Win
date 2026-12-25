@@ -17,6 +17,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"mubox-win/internal/agent"
 	"mubox-win/internal/appinfo"
 	"mubox-win/internal/backup"
 	"mubox-win/internal/configgen"
@@ -132,6 +133,13 @@ type App struct {
 	connectGen      uint64
 	pinnedHosts     []string
 	pinFallbackUsed bool
+	// Advisor three-tier state (app_advisor.go): capped local
+	// history, patrol streak, current connection session.
+	advisorHist  agent.History
+	patrolState  agent.PatrolState
+	patrolStop   chan struct{}
+	curSession   *agent.Session
+	sessionClose string // reason for next disconnectLocked: manual|restart
 }
 
 func NewApp() *App {
@@ -828,6 +836,7 @@ func (a *App) restartLocked() Status {
 		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
+	a.sessionClose = "restart"
 	_ = a.disconnectLocked()
 	return a.startLocked(cfg, frontNames, pinnedHosts, false, connectStart)
 }
@@ -874,6 +883,8 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
+	a.sessionStartLocked(frontNames)
+	a.patrolStartLocked()
 	a.exitIP = "" // frontend auto-fetches the new exit IP after connect
 	a.startTrafficPollLocked()
 	modeName := "全局"
@@ -942,6 +953,8 @@ func (a *App) Disconnect() Status {
 }
 
 func (a *App) disconnectLocked() Status {
+	a.patrolStopLocked()
+	a.sessionEndLocked()
 	a.stopTrafficPoll()
 	if a.settings.TakeoverMode == "system" {
 		_ = winreg.ClearSystemProxy()
@@ -1502,6 +1515,13 @@ func (a *App) runTray() {
 		OnDoubleClick: func() {
 			a.showWindow()
 		},
+		OnBalloonClick: func() {
+			// Patrol balloon click: show window + open advisor page.
+			a.showWindow()
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "open-advisor", true)
+			}
+		},
 	})
 }
 
@@ -1722,6 +1742,7 @@ func (a *App) loadState() {
 		}
 	}
 	a.loadDelays()
+	a.loadAdvisorHistory()
 	a.migrateIdentityLocked()
 }
 

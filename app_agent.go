@@ -44,7 +44,11 @@ func (a *App) agentSnapshot() agent.Snapshot {
 		DefaultRule:         a.settings.DefaultRule,
 		LogEnabled:          a.settings.RunningLog,
 		GeneratedAt:         time.Now().Format("2006-01-02 15:04:05"),
+		NowUnix:             time.Now().Unix(),
+		AllowLAN:            a.settings.AllowLAN,
+		History:             a.advisorHist,
 	}
+	snap.Subscriptions = a.subInfoSnapshotLocked()
 	// DNS probe evidence only counts while the cache entry matches
 	// the current remote/backup pair; a settings change since the
 	// probe makes it unknown again, never a stale verdict.
@@ -69,6 +73,7 @@ func (a *App) agentSnapshot() agent.Snapshot {
 			Disabled:     a.nodeDisabledLocked(n),
 			Subscription: groupKind[n.GroupID] == group.KindSubscription,
 			DelayMs:      delay, DelayKnown: known,
+			DelayAt: a.advisorHist.DelayAt[n.ID()],
 		}
 		if info.GroupName == "" {
 			info.GroupName = n.Source
@@ -233,6 +238,8 @@ func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
 			a.mu.Unlock()
 			return fail("推荐节点「" + name + "」所属分组已禁用，已拒绝切换")
 		}
+		targetName := a.nodes[idx].Name
+		a.snapshotAdoptionLocked(req.Kind, req.AdviceID, "切换节点到「"+targetName+"」")
 		a.mu.Unlock()
 		st := a.SelectNodeByID(req.TargetID)
 		a.agentAudit(req, "ok select="+st.NodeName)
@@ -266,6 +273,7 @@ func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
 			}
 			names = append(names, a.nodes[idx].Name)
 		}
+		a.snapshotAdoptionLocked(req.Kind, req.AdviceID, "采纳推荐前置组合（出口「"+exit.Name+"」）")
 		a.settings.SetChainFronts(exit.Name, append([]string(nil), req.TargetIDs...))
 		a.saveSettingsLocked()
 		var st Status
@@ -386,7 +394,10 @@ func (a *App) agentTestChain(req AgentActionRequest) AgentActionResult {
 	// close to everyday browsing. Measurement only either way.
 	coldMs, hotMs, err := diag.ProbeTwiceViaProxy(port, testURL, 8*time.Second)
 	frontName, frontMode := currentChainFront(frontNames)
+	frontName0, _ := currentChainFront(frontNames)
+	a.recordChainEvent(agent.ChainEvent{Exit: exitName, Front: frontName0, ColdMs: coldMs, HotMs: hotMs, OK: err == nil, Source: "manual"})
 	if err != nil {
+		a.recordFrontFailure(frontName0, exitName, "probe_failed")
 		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s cold_ms=%d err=%v",
 			exitName, label(frontName), frontMode, coldMs, err)
 		msg := agent.ChainTestMessageColdHot(coldMs, hotMs, frontName, err.Error())

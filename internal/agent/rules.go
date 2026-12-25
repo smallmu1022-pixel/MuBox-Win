@@ -350,6 +350,35 @@ func Evaluate(s Snapshot) Report {
 		add(advice)
 	}
 
+	// 三梯队：历史趋势 / 订阅健康 / 安全提醒 / 断线复盘。
+	// 无历史证据时各自静默，绝不编造过去。
+	for _, a := range trendAdvices(s, sel) {
+		add(a)
+	}
+	for _, a := range subscriptionHealthAdvices(s) {
+		add(a)
+	}
+	for _, a := range securityAdvices(s) {
+		add(a)
+	}
+	for _, a := range sessionReviewAdvice(s) {
+		add(a)
+	}
+
+	// 持久忽略：被忽略的卡不进列表/角标，但回报标题供恢复。
+	var ignored []IgnoredAdvice
+	if len(s.History.Ignored) > 0 {
+		kept := advices[:0]
+		for _, a := range advices {
+			if at, ok := s.History.Ignored[a.ID]; ok {
+				ignored = append(ignored, IgnoredAdvice{ID: a.ID, Title: a.Title, At: at})
+				continue
+			}
+			kept = append(kept, a)
+		}
+		advices = kept
+	}
+
 	sort.SliceStable(advices, func(i, j int) bool {
 		return severityRank(advices[i].Severity) < severityRank(advices[j].Severity)
 	})
@@ -367,13 +396,19 @@ func Evaluate(s Snapshot) Report {
 		exitName = sel.Name
 	}
 	chainOK, chainReason := ChainTestEligibility(s)
-	return Report{
+	rep := Report{
 		InfoCount: infos, Advices: advices,
 		WarningCount: warnings, Connected: s.Connected, Mode: s.Mode,
 		ExitName: exitName, CurrentFront: s.CurrentFront,
 		GeneratedAt:        s.GeneratedAt,
 		ChainTestAvailable: chainOK, ChainTestReason: chainReason,
+		Ignored: ignored,
 	}
+	if ad := s.History.LastAdoption; ad != nil && !ad.Undone {
+		rep.CanUndo = true
+		rep.UndoLabel = ad.Label
+	}
+	return rep
 }
 
 func severityRank(s string) int {
