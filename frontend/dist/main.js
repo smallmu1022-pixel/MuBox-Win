@@ -33,8 +33,18 @@ const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实�
 let lastToastText = "";
 let lastToastAt = 0;
 function showToast(text, kind, sticky) {
+  if (!text) return () => {};
+  // Beta4：长消息（>80 字或多行名单）不再塞提示条占满顶部/裁切，
+  // 改走主题对话框滚动显示；提示条只留短进度/短成功/短警告。
+  const textLines = String(text).split("\n").filter((s) => s.trim());
+  if (!sticky && (String(text).length > 80 || textLines.length > 2)) {
+    showMessageDialog(
+      kind === "error" ? t("errorTitle") : t("noticeTitle"),
+      textLines, { kind: kind || "success" });
+    return () => {};
+  }
   const stack = $("toastStack");
-  if (!stack || !text) return () => {};
+  if (!stack) return () => {};
   const el = document.createElement("div");
   el.className = "toast" + (kind ? " " + kind : "");
   el.textContent = text;
@@ -55,7 +65,9 @@ function setMessage(text, kind) {
 }
 function errText(e) { return (e && e.message) ? e.message : String(e); }
 async function run(fn) {
-  try { await fn(); } catch (e) { window.alert(t("opFailed", { err: errText(e) })); }
+  try { await fn(); } catch (e) {
+    showMessageDialog(t("errorTitle"), [t("opFailed", { err: errText(e) })], { kind: "error" });
+  }
 }
 function hasMethod(name) {
   try { return !!(window.go && window.go.main && window.go.main.App && typeof window.go.main.App[name] === "function"); }
@@ -194,6 +206,7 @@ const I18N = {
     updateCurrentVer: "当前版本", updateLatestVer: "最新版本", updateReleasePage: "发布页",
     updateUnsupported: "此构建不支持检查更新。", updateDownload: "下载安装包", updateLater: "稍后", updateTitle: "发现新版本",
     opFailed: "操作失败：{err}",
+    noticeTitle: "提示", errorTitle: "操作失败", connectFailedTitle: "连接失败",
     addedFiltered: "新增 {added} 个，过滤 {skipped} 个，共 {total} 个。",
     errorsPrefix: "错误：{errors}", cannotEmpty: "不能为空，已恢复原值。",
     confirmUpdateAll: "更新全部订阅？", updatingAllSubs: "正在更新全部订阅…",
@@ -375,6 +388,7 @@ const I18N = {
     updateCurrentVer: "Current version", updateLatestVer: "Latest version", updateReleasePage: "Release page",
     updateUnsupported: "This build does not support checking for updates.", updateDownload: "Download installer", updateLater: "Later", updateTitle: "New version available",
     opFailed: "Operation failed: {err}",
+    noticeTitle: "Notice", errorTitle: "Operation Failed", connectFailedTitle: "Connection Failed",
     addedFiltered: "Added {added}, filtered {skipped}, {total} total.",
     errorsPrefix: "Errors: {errors}", cannotEmpty: "Cannot be empty; restored the previous value.",
     confirmUpdateAll: "Update all subscriptions?", updatingAllSubs: "Updating all subscriptions…",
@@ -473,36 +487,105 @@ function delayText(ms) {
   if (ms < 0) return t("delayTimeout");
   return t("delayUntested");
 }
-/* 结果汇总对话框（Beta3）：应用内玻璃主题框（.overlay +
-   .card.socksDialog.resultDialog，变量跟随浅/深主题），替代原生
-   alert 的 wails.localhost 标题。行序按刘确认的预览图：每机场
-   一行、⚠ 失效前置橙色行、跳过不支持折叠灰行、错误红行；
-   确定按钮右下主题蓝。 */
-function showResultDialog(title, lines) {
-  const overlay = $("resultOverlay");
-  if (!overlay) { window.alert(lines.join("\n")); return; }
-  $("resultTitle").textContent = title || t("resultTitle");
-  const body = $("resultBody");
-  body.textContent = "";
-  for (const line of lines) {
-    const div = document.createElement("div");
-    div.className = "resultLine" +
-      (line.startsWith("⚠") ? " warn" :
-        line.startsWith("跳过不支持节点") ? " mutedLine" : "");
-    div.textContent = line;
-    body.appendChild(div);
-  }
-  overlay.hidden = false;
-  $("resultOkBtn").focus();
+/* 统一主题对话框（Beta4）：结果汇总/提示/确认共用同一应用内
+   玻璃主题组件（.overlay + .card.socksDialog.resultDialog，
+   变量跟随浅/深主题），替代全部原生弹窗的 wails.localhost
+   白框（刘确认预览图：圆角20、主题蓝按钮、删除红色）。
+   连续弹窗进同一队列逐个显示，不重叠、不丢失；Esc/点遮罩
+   =取消（确认框）或关闭（提示框）；关闭后焦点回原元素。 */
+let themedDialogQueue = Promise.resolve();
+function enqueueThemedDialog(task) {
+  const run = themedDialogQueue.then(task, task);
+  themedDialogQueue = run.catch(() => {});
+  return run;
 }
-function closeResultDialog() { $("resultOverlay").hidden = true; }
-if ($("resultOkBtn")) $("resultOkBtn").onclick = closeResultDialog;
-if ($("resultOverlay")) $("resultOverlay").addEventListener("click", (e) => {
-  if (e.target === $("resultOverlay")) closeResultDialog();
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("resultOverlay") && !$("resultOverlay").hidden) closeResultDialog();
-});
+function ensureThemedDialogOverlay() {
+  let overlay = $("resultOverlay");
+  if (overlay) return overlay;
+  // index.html 正常必有此节点；缺失时动态补建，永不回退原生弹窗
+  overlay = document.createElement("div");
+  overlay.id = "resultOverlay";
+  overlay.className = "overlay themedDialogOverlay";
+  overlay.hidden = true;
+  overlay.innerHTML =
+    '<div class="card socksDialog resultDialog themedDialog" role="dialog" aria-modal="true" aria-labelledby="resultTitle">' +
+    '<h2 id="resultTitle"></h2><div id="resultBody" class="resultBody"></div>' +
+    '<div class="row resultActions">' +
+    '<button id="resultCancelBtn" type="button" hidden></button>' +
+    '<button id="resultOkBtn" class="primaryBtn" type="button"></button>' +
+    "</div></div>";
+  document.body.appendChild(overlay);
+  return overlay;
+}
+function showThemedDialog(opts) {
+  return enqueueThemedDialog(() => new Promise((resolve) => {
+    const overlay = ensureThemedDialogOverlay();
+    const titleEl = $("resultTitle");
+    const body = $("resultBody");
+    const okBtn = $("resultOkBtn");
+    const cancelBtn = $("resultCancelBtn");
+    const prevFocus = document.activeElement;
+    const isConfirm = !!opts.confirm;
+    titleEl.textContent = opts.title || t("resultTitle");
+    titleEl.className = opts.kind === "error" ? "dialogTitleError" :
+      (opts.kind === "warn" ? "dialogTitleWarn" : "");
+    body.textContent = "";
+    const lines = (Array.isArray(opts.lines) ? opts.lines : [opts.lines])
+      .flatMap((s) => String(s == null ? "" : s).split("\n"))
+      .filter((s) => s.trim() !== "");
+    for (const line of lines) {
+      const div = document.createElement("div");
+      div.className = "resultLine" +
+        (line.startsWith("⚠") ? " warn" :
+          line.startsWith("跳过不支持节点") ? " mutedLine" :
+            (opts.kind === "error" ? " errorLine" : ""));
+      div.textContent = line;
+      body.appendChild(div);
+    }
+    body.hidden = lines.length === 0;
+    cancelBtn.hidden = !isConfirm;
+    cancelBtn.textContent = opts.cancelLabel || t("cancel");
+    okBtn.textContent = opts.confirmLabel || t("confirmBtn");
+    okBtn.className = opts.danger ? "primaryBtn dangerBtn" : "primaryBtn";
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      overlay.hidden = true;
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      overlay.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKey, true);
+      if (prevFocus && typeof prevFocus.focus === "function" &&
+          document.contains(prevFocus)) prevFocus.focus();
+      resolve(value);
+    };
+    const onBackdrop = (e) => { if (e.target === overlay) finish(false); };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+    };
+    okBtn.onclick = () => finish(true);
+    cancelBtn.onclick = () => finish(false);
+    overlay.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKey, true);
+    overlay.hidden = false;
+    // 危险确认默认聚焦取消，防回车误删；其余聚焦确定
+    (opts.danger ? cancelBtn : okBtn).focus();
+  }));
+}
+function showMessageDialog(title, lines, opts) {
+  return showThemedDialog(Object.assign({}, opts, { title, lines, confirm: false }));
+}
+function showConfirmDialog(title, text, opts) {
+  return showThemedDialog(Object.assign({}, opts, {
+    title, lines: text ? [text] : [], confirm: true,
+  }));
+}
+/* 结果汇总：行序按刘确认的预览图（每机场一行、⚠ 橙色行、
+   跳过不支持折叠灰行、错误红行），走统一队列。 */
+function showResultDialog(title, lines) {
+  return showMessageDialog(title || t("resultTitle"), lines, {});
+}
 function showResult(res, title) {
   if (!res) return;
   const parts = [];
@@ -523,7 +606,7 @@ function showResult(res, title) {
   const detailText = parts.join("\n");
   const errLines = errors.filter((e) => !detailText.includes(e));
   if (hasDetails || errLines.length) {
-    // 汇总/失败走主题对话框，不许静默、不再原生 alert
+    // 汇总/失败走主题对话框，不许静默、不再原生弹窗
     showResultDialog(title || (hasDetails ? t("updateResultTitle") : t("resultTitle")),
       [...parts, ...errLines]);
   } else if (parts.length) {
@@ -902,7 +985,7 @@ $("catBtn").onclick = () => run(async () => {
     // nothing. Surface connect failures in a dialog he can
     // screenshot; success/disconnect stay quiet.
     if (st && !st.connected && st.message && st.message !== "已断开") {
-      window.alert("连接失败：" + st.message);
+      showMessageDialog(t("connectFailedTitle"), [st.message], { kind: "error" });
     }
   } finally {
     connecting = false;
@@ -981,11 +1064,11 @@ async function updateSubscriptionsUI(scope) {
       } else {
         const subs = groups.filter((g) => g.kind === "subscription" && g.enabled !== false);
         if (!subs.length) { showToast(t("noSubsToUpdate")); return; }
-        if (!hasMethod("UpdateSubscription")) { window.alert(t("updateSubUnsupported")); return; }
+        if (!hasMethod("UpdateSubscription")) { showMessageDialog(t("noticeTitle"), [t("updateSubUnsupported")]); return; }
         for (const g of subs) showResult(await App().UpdateSubscription(g.id), t("updateResultTitle"));
       }
     } else {
-      if (!hasMethod("UpdateSubscription")) { window.alert(t("updateSubUnsupported")); return; }
+      if (!hasMethod("UpdateSubscription")) { showMessageDialog(t("noticeTitle"), [t("updateSubUnsupported")]); return; }
       showResult(await App().UpdateSubscription(scope.id), t("updateResultTitle"));
     }
     await refresh();
@@ -997,7 +1080,7 @@ async function updateSubscriptionsUI(scope) {
 }
 $("updateAllSubsBtn").onclick = () => run(async () => {
   if (subUpdating) { showToast(t("updatingAllSubs"), "progress"); return; }
-  if (!window.confirm(t("confirmUpdateAll"))) return;
+  if (!await showConfirmDialog(t("confirmUpdateAll"), "")) return;
   await updateSubscriptionsUI("all");
 });
 $("homeDelayTestBtn").onclick = () => {
@@ -1128,8 +1211,8 @@ function renderAgentPanel() {
 async function adoptAdvice(advice, btn) {
   const action = advice.action;
   if (!action) return;
-  if (!window.confirm(t("agentConfirmTitle") + "\n\n" + (action.confirmText || action.label || ""))) return;
-  if (!hasMethod("RequestAgentAction")) { window.alert(t("agentUnsupported")); return; }
+  if (!await showConfirmDialog(t("agentConfirmTitle"), action.confirmText || action.label || "")) return;
+  if (!hasMethod("RequestAgentAction")) { showMessageDialog(t("agentTitle"), [t("agentUnsupported")]); return; }
   btn.disabled = true;
   const dismissProgress = (action.kind === "refresh_subs" || action.kind === "test_chain")
     ? showToast(action.kind === "refresh_subs" ? t("updatingAllSubs") : t("agentChainTest") + "…", "progress", true)
@@ -1153,9 +1236,11 @@ async function adoptAdvice(advice, btn) {
       return;
     }
     if (action.kind === "refresh_subs" && res && res.message) {
-      showResultDialog(t("updateResultTitle"), res.message.split("\n").filter(Boolean));
+      await showResultDialog(t("updateResultTitle"), res.message.split("\n").filter(Boolean));
     } else {
-      window.alert((res && res.message) || (res && res.ok ? t("agentDone") : t("agentFailed", { err: "" })));
+      await showMessageDialog(t("agentTitle"),
+        [(res && res.message) || (res && res.ok ? t("agentDone") : t("agentFailed", { err: "" }))],
+        { kind: res && res.ok ? "success" : "error" });
     }
     if (res && res.ok) {
       // 采纳后状态已变：刷新节点/设置与诊断，卡片与角标随之更新
@@ -1164,7 +1249,7 @@ async function adoptAdvice(advice, btn) {
       renderAgentPanel();
     }
   } catch (e) {
-    window.alert(t("agentFailed", { err: errText(e) }));
+    showMessageDialog(t("agentTitle"), [t("agentFailed", { err: errText(e) })], { kind: "error" });
   } finally {
     if (dismissProgress) dismissProgress();
     btn.disabled = false;
@@ -1647,7 +1732,7 @@ function buildNodeCard(n, groupName, mergedOn) {
       showNodeContextMenu(ev.clientX, ev.clientY, [
         { label: t("menuEdit"), fn: () => openManualEdit(n) },
         { label: t("delete"), danger: true, fn: () => run(async () => {
-          if (!window.confirm(t("confirmDeleteNode", { name: n.name }))) return;
+          if (!await showConfirmDialog(t("confirmDeleteNode", { name: n.name }), "", { confirmLabel: t("delete"), danger: true })) return;
           if (hasMethod("DeleteNodeByID")) renderStatus(await App().DeleteNodeByID(n.id));
           await refresh();
         }) },
@@ -2277,7 +2362,7 @@ function showGroupMenu(g, x, y) {
   items.push({ label: t("renameGroup"), fn: () => openGroupEdit(g) });
   if (g.id !== "manual") {
     items.push({ label: t("menuDelete"), danger: true, fn: () => run(async () => {
-      if (!window.confirm(t("confirmDeleteGroup", { name: g.name }))) return;
+      if (!await showConfirmDialog(t("confirmDeleteGroup", { name: g.name }), "", { confirmLabel: t("delete"), danger: true })) return;
       if (!hasMethod("DeleteGroup")) { setMessage(t("deleteGroupUnsupported")); return; }
       renderStatus(await App().DeleteGroup(g.id));
       await refresh();
@@ -3782,7 +3867,7 @@ $("exportBackupFile").onclick = () => run(async () => {
   setMessage(hasMethod("ExportBackupToFile") ? await App().ExportBackupToFile() : "当前版本不支持文件导出");
 });
 $("importBackupFileBtn").onclick = () => run(async () => {
-  if (!window.confirm("从文件导入备份将覆盖当前节点与订阅，继续？")) return;
+  if (!await showConfirmDialog("从文件导入备份将覆盖当前节点与订阅，继续？", "", { danger: true })) return;
   if (!hasMethod("ImportBackupFromFile")) { setMessage("当前版本不支持文件导入"); return; }
   showResult(await App().ImportBackupFromFile());
   await refresh();

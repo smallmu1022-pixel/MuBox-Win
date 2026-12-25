@@ -3,6 +3,8 @@
 /* hidden 必须真隐藏：.fieldRow/.switchRow 的 display:flex 会覆盖浏览器默认 [hidden]，曾导致订阅导入弹窗露出未填充的空下拉 */
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 
 :root {
   --bg-1: #eef3f8;
@@ -22,6 +24,9 @@ html, body { margin: 0; height: 100%; }
   --amber-text: #8f5500;
   --amber-soft: rgba(217, 138, 22, 0.16);
   --danger: #b23a24;
+  --danger-solid: #b23a24;
+  --on-danger: #ffffff;
+  --overlay-bg: rgba(18, 32, 50, 0.38);
   --shadow: 0 12px 32px rgba(40, 70, 110, 0.16), 0 2px 8px rgba(40, 70, 110, 0.10);
   --accent-grad: linear-gradient(135deg, #1c66b4, #5b4bc4);
   --input-bg: rgba(255, 255, 255, 0.85);
@@ -47,6 +52,9 @@ html, body { margin: 0; height: 100%; }
     --amber-text: #f2b95c;
     --amber-soft: rgba(237, 169, 62, 0.18);
     --danger: #f0937d;
+    --danger-solid: #c6452c;
+    --on-danger: #ffffff;
+    --overlay-bg: rgba(0, 0, 0, 0.55);
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
     --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
     --input-bg: rgba(24, 33, 44, 0.85);
@@ -529,11 +537,21 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .overlay {
   position: fixed; inset: 0; z-index: 60;
-  background: rgba(18, 32, 50, 0.38);
+  background: var(--overlay-bg);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .overlay[hidden] { display: none; }
-.socksDialog { width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; margin-bottom: 0; }
+.socksDialog {
+  width: min(440px, 94vw); max-height: 92vh; overflow-y: auto; margin-bottom: 0;
+  background: var(--surface-strong); color: var(--text);
+  border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow);
+}
+.socksDialog h2 { color: var(--text); }
+.socksDialog input, .socksDialog select, .socksDialog textarea {
+  background: var(--input-bg); color: var(--text); border-color: var(--border);
+}
+.socksDialog button { color: var(--text); }
+.socksDialog .primaryBtn { color: #fff; }
 
 /* ---------- 国家小旗徽章（CSS 渐变简化旗面，无 emoji；未知代码显示两字母） ---------- */
 .flagIcon {
@@ -977,6 +995,9 @@ html[data-theme="dark"] {
   --green: #3ec47c; --green-soft: rgba(62, 196, 124, 0.18);
   --amber: #eda93e; --amber-text: #f2b95c; --amber-soft: rgba(237, 169, 62, 0.18);
   --danger: #f0937d;
+  --danger-solid: #c6452c;
+  --on-danger: #ffffff;
+  --overlay-bg: rgba(0, 0, 0, 0.55);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.30);
   --accent-grad: linear-gradient(135deg, #1f6fc4, #6a54cc);
   --input-bg: rgba(24, 33, 44, 0.85);
@@ -1878,11 +1899,11 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 .flagIcon.flagSvg svg { display: block; width: 100%; height: 100%; border-radius: inherit; }
 
 /* 更新提示弹窗（安卓流程：有新版才弹） */
-.updatePopupOverlay{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
-.updatePopupCard{width:min(520px,92vw);max-height:82vh;overflow:auto;border-radius:16px;padding:20px;background:var(--surface-strong);color:var(--text,#111);box-shadow:0 18px 50px rgba(0,0,0,.35)}
-.updatePopupTitle{font-size:18px;font-weight:700}
-.updatePopupSub{margin-top:6px;opacity:.75;font-size:13px}
-.updatePopupNotes{margin-top:12px;white-space:pre-wrap;font-size:13px;line-height:1.55}
+.updatePopupOverlay{position:fixed;inset:0;z-index:90;background:var(--overlay-bg);display:flex;align-items:center;justify-content:center;padding:20px}
+.updatePopupCard{width:min(520px,92vw);max-height:82vh;overflow:auto;border-radius:20px;padding:20px;background:var(--surface-strong);color:var(--text);border:1px solid var(--border);box-shadow:var(--shadow);font-family:inherit}
+.updatePopupTitle{font-size:18px;font-weight:700;color:var(--text)}
+.updatePopupSub{margin-top:6px;color:var(--muted);font-size:13px}
+.updatePopupNotes{margin-top:12px;white-space:pre-wrap;font-size:13px;line-height:1.55;color:var(--text);overflow-wrap:anywhere}
 .updatePopupBtns{margin-top:16px;display:flex;gap:10px;justify-content:flex-end}
 
 /* 节点页两处间距（Liu 确认预览图：工具栏与分组分开，滚动条不要挨着分组，其他不动）。
@@ -2109,41 +2130,45 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .agentCardBtns { display: flex; gap: 10px; }
 .agentEmpty { color: var(--muted); text-align: center; padding: 28px 0; font-size: 15px; }
 
-/* ---------- toast 提示条（Beta2：替代被删的底部绿字，结果不再隐形） ----------
-   Beta3 位置修复（刘截图：顶部居中压住「已连接/智能分流」行，指出提示条
-   左边有大片空白）：改窗口左上角空白处 top:14px left:16px。宽度核对：
-   内容区 170–786 居中（中心 478），状态胶囊约 95 + 间距 12 + 模式胶囊
-   约 188，状态行左边缘约 331px；toast 高约 38px（底 52）与状态行
-   （40–77）纵向仅 toast 底边 52px 与胶囊上沿相接，状态行文字在约
-   60px 以下；宽取 min(340px, 42vw)，右缘 356px 与胶囊左上沿相接
-   但不压文字，长汇总在框内换行展开。 */
+/* ---------- toast 提示条（Beta2 通道，Beta4 位置修正） ----------
+   刘截图判定 Beta3 窗口左上角贴顶压侧边栏为错位；按确认预览图
+   A 方案移内容区左上、配置/节点胶囊下方空白。坐标核对（800x600）：
+   侧栏 148 + 左边距 8 + 内容左内边距 14 = 内容左缘 170px；
+   状态行约 10–41px、胶囊行约 59–91px，top:118px 在胶囊下方
+   留 27px，不压侧边栏/状态行/胶囊文字，不贴顶。宽 340px
+   右缘 510px，只靠大猫圆圈左上空白。长消息已在 JS 改走主题
+   对话框；toast 本身限高滚动、任意断行，红色警告完整显示。 */
 .toastStack {
-  position: fixed; top: 14px; left: 16px;
+  position: fixed; top: 118px; left: 170px;
   z-index: 300; display: flex; flex-direction: column; gap: 8px;
-  align-items: flex-start; pointer-events: none; width: min(340px, 42vw);
+  align-items: flex-start; pointer-events: none;
+  width: min(340px, calc(100vw - 190px));
+  max-height: calc(100vh - 138px); overflow-y: auto;
 }
 .toast {
   pointer-events: auto; max-width: 100%;
+  max-height: 180px; overflow-y: auto;
   background: var(--surface-strong); color: var(--text);
   border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow); padding: 9px 14px;
   font-size: 13px; line-height: 1.5; white-space: pre-line;
-  word-break: break-word; text-align: left;
+  overflow-wrap: anywhere; word-break: break-word; text-align: left;
   animation: toastIn 200ms ease-out;
 }
 .toast.success { border-color: var(--green); }
-.toast.error { border-color: var(--danger); }
+.toast.error { border-color: var(--danger); color: var(--danger); }
 .toast.progress { border-color: var(--accent); }
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
 }
 
-/* ---------- 结果汇总对话框（Beta3：玻璃主题，替代原生 alert） ----------
-   复用 .overlay + .card.socksDialog 组件；底色/文字/边框/阴影全走
-   主题变量，浅色 :root 与深色 html[data-theme="dark"] /
-   prefers-color-scheme 两套变量自动跟随，确定按钮 .primaryBtn
-   用 --accent-grad 主题强调色。长行框内换行不溢出。 */
+/* ---------- 统一主题对话框（Beta4：结果/提示/确认共用） ----------
+   复用 .overlay + .card.socksDialog 组件；底色/文字/边框/阴影
+   全走主题变量，浅色 :root 与深色 html[data-theme="dark"] /
+   prefers-color-scheme 两套变量自动跟随。普通确定 .primaryBtn
+   主题蓝渐变，删除/覆盖确认 .dangerBtn 红色实底。 */
+.themedDialogOverlay { z-index: 320; }
 .resultDialog {
   width: min(460px, 94vw); padding: 20px 22px 16px;
   background: var(--surface-strong); color: var(--text);
@@ -2155,6 +2180,8 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
   font-size: 17px; font-weight: 700; color: var(--text);
   margin: 0 0 12px;
 }
+.resultDialog h2.dialogTitleError { color: var(--danger); }
+.resultDialog h2.dialogTitleWarn { color: var(--amber-text); }
 .resultBody {
   font-size: 14px; line-height: 1.65; color: var(--text);
   max-height: 62vh; overflow-y: auto;
@@ -2165,4 +2192,14 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .resultBody .resultLine.mutedLine { color: var(--muted); }
 .resultBody .resultLine.errorLine { color: var(--danger); }
 .resultActions { justify-content: flex-end; margin: 14px 0 0; }
-.resultActions .primaryBtn { min-width: 96px; border-radius: 12px; }
+.resultActions button { min-width: 96px; border-radius: 12px; }
+.resultActions .dangerBtn {
+  background: var(--danger-solid); border-color: var(--danger-solid);
+  color: var(--on-danger); font-weight: 600;
+}
+.resultActions .dangerBtn:hover { background: var(--danger-solid); opacity: 0.88; }
+/* Beta4 浮层圆角统一预览图 20px（压过早先紧凑层 16px） */
+.socksDialog, .updatePopupCard { border-radius: 20px; }
+.resultActions button:focus-visible, .socksDialog button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
