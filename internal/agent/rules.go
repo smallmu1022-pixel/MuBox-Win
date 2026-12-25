@@ -755,17 +755,41 @@ func ClassifyProbeError(errText string) string {
 	}
 }
 
+func chainFrontDisplay(frontName string) string {
+	if frontName == "" || frontName == "unknown" {
+		return "未知（自动选择中）"
+	}
+	return frontName
+}
+
 // ChainTestMessage renders the manual probe outcome for the UI:
 // success carries whole-chain ms and the carrying front; failure
 // carries the error category. frontName "unknown"/"" is shown as
 // unknown, never guessed.
 func ChainTestMessage(ms int64, frontName string, errText string) string {
-	front := frontName
-	if front == "" || front == "unknown" {
-		front = "未知（自动选择中）"
-	}
+	front := chainFrontDisplay(frontName)
 	if errText != "" {
 		return fmt.Sprintf("整链失败：%s（当前前置：%s）。只做了测量，未换前置、未改勾选。", ClassifyProbeError(errText), front)
 	}
 	return fmt.Sprintf("整链正常：%d ms（当前前置：%s）", ms, front)
+}
+
+// ChainTestMessageColdHot renders the Beta2 double probe: cold =
+// first request paying the full handshake chain, hot = second
+// request reusing the connection, close to everyday browsing.
+// A single cold number (~1.9s on a JP-front -> UK-exit chain)
+// reads as "slow" even when browsing is fine, so both are shown
+// with the distinction spelled out.
+func ChainTestMessageColdHot(coldMs, hotMs int64, frontName string, errText string) string {
+	front := chainFrontDisplay(frontName)
+	if errText != "" {
+		if coldMs > 0 {
+			return fmt.Sprintf("整链失败：冷连接 %d ms 成功，热连接失败：%s（当前前置：%s）。只做了测量，未换前置、未改勾选、未重连。",
+				coldMs, ClassifyProbeError(errText), front)
+		}
+		return fmt.Sprintf("整链失败：%s（当前前置：%s）。只做了测量，未换前置、未改勾选、未重连。",
+			ClassifyProbeError(errText), front)
+	}
+	return fmt.Sprintf("整链正常：冷 %d ms / 热 %d ms（当前前置：%s）\n热连接接近日常浏览打开网页的延迟；冷连接含前置、出口与目标站点的全套握手。",
+		coldMs, hotMs, front)
 }

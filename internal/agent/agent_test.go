@@ -564,6 +564,18 @@ func TestChainTestMessageAndClassify(t *testing.T) {
 	if got := ChainTestMessage(630, "日本高速04", ""); got != "整链正常：630 ms（当前前置：日本高速04）" {
 		t.Fatalf("success message wrong: %q", got)
 	}
+	coldHot := ChainTestMessageColdHot(1890, 412, "日本高速01", "")
+	if !strings.Contains(coldHot, "冷 1890 ms / 热 412 ms") ||
+		!strings.Contains(coldHot, "热连接接近日常浏览") {
+		t.Fatalf("cold/hot message wrong: %q", coldHot)
+	}
+	if got := ChainTestMessageColdHot(1890, 900, "日本高速01", "i/o timeout"); !strings.Contains(got, "冷连接 1890 ms 成功，热连接失败：超时") ||
+		!strings.Contains(got, "未换前置") {
+		t.Fatalf("hot-failure message wrong: %q", got)
+	}
+	if got := ChainTestMessageColdHot(0, 0, "unknown", "connection refused"); !strings.Contains(got, "整链失败：连接被拒绝") {
+		t.Fatalf("cold-failure message wrong: %q", got)
+	}
 	if got := ChainTestMessage(0, "unknown", "dial tcp: i/o timeout"); !strings.Contains(got, "整链失败：超时") || !strings.Contains(got, "未知") || !strings.Contains(got, "未换前置") {
 		t.Fatalf("failure message wrong: %q", got)
 	}

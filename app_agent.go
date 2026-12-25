@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mubox-win/internal/agent"
+	"mubox-win/internal/diag"
 	"mubox-win/internal/group"
 	"mubox-win/internal/node"
 	"mubox-win/internal/settings"
@@ -289,8 +290,17 @@ func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
 
 	case agent.ActionRefreshSubs:
 		summary := a.UpdateAllSubscriptions()
-		a.agentAudit(req, "ok "+agent.MaskText(summary.Message))
-		return AgentActionResult{OK: true, Message: summary.Message}
+		msg := summary.Message
+		if len(summary.Details) > 0 {
+			msg += "\n" + strings.Join(summary.Details, "\n")
+		}
+		ok := len(summary.Errors) == 0
+		result := "ok "
+		if !ok {
+			result = "partial_failed "
+		}
+		a.agentAudit(req, result+agent.MaskText(summary.Message))
+		return AgentActionResult{OK: ok, Message: msg}
 
 	case agent.ActionRefreshRuleSets:
 		st := a.UpdateAllRuleSets()
@@ -313,7 +323,7 @@ func (a *App) agentAudit(req AgentActionRequest, result string) {
 		req.Kind, req.AdviceID, targets, req.GroupID, result)))
 }
 
-// agentTestChain runs ONE manual end-to-end chain probe through
+// agentTestChain runs the manual cold+hot end-to-end chain probe through
 // the mixed inbound (front -> exit), reusing the same probe and
 // log-line format as the post-connect chainProbeAsync so advisor
 // re-diagnosis reads the fresh value. Measurement only: unlike
@@ -360,22 +370,25 @@ func (a *App) agentTestChain(req AgentActionRequest) AgentActionResult {
 		}
 		return name
 	}
-	start := time.Now()
-	err := probeViaProxyErrTimeout(port, testURL, 8*time.Second)
-	ms := time.Since(start).Milliseconds()
+	// Cold + hot double probe over one client: cold pays the
+	// full handshake chain, hot reuses the connection and is
+	// close to everyday browsing. Measurement only either way.
+	coldMs, hotMs, err := diag.ProbeTwiceViaProxy(port, testURL, 8*time.Second)
 	frontName, frontMode := currentChainFront(frontNames)
 	if err != nil {
-		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v",
-			exitName, label(frontName), frontMode, err)
-		msg := agent.ChainTestMessage(ms, frontName, err.Error())
+		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s cold_ms=%d err=%v",
+			exitName, label(frontName), frontMode, coldMs, err)
+		msg := agent.ChainTestMessageColdHot(coldMs, hotMs, frontName, err.Error())
 		a.agentAudit(req, "probe_failed category="+agent.ClassifyProbeError(err.Error())+" front="+frontName)
 		// OK=true: the measurement itself completed; the chain
 		// result is in Message. Frontend refreshes diagnosis so
 		// cards read the fresh chain probe log line.
 		return AgentActionResult{OK: true, Message: msg}
 	}
-	a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
-		exitName, label(frontName), frontMode, ms)
-	a.agentAudit(req, fmt.Sprintf("ok ms=%d front=%s", ms, frontName))
-	return AgentActionResult{OK: true, Message: agent.ChainTestMessage(ms, frontName, "")}
+	// ms= keeps the hot value so existing log searches and the
+	// advisor's ParseChainProbe read the browsing-like number.
+	a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d cold_ms=%d hot_ms=%d",
+		exitName, label(frontName), frontMode, hotMs, coldMs, hotMs)
+	a.agentAudit(req, fmt.Sprintf("ok cold_ms=%d hot_ms=%d front=%s", coldMs, hotMs, frontName))
+	return AgentActionResult{OK: true, Message: agent.ChainTestMessageColdHot(coldMs, hotMs, frontName, "")}
 }

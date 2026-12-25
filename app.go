@@ -62,6 +62,10 @@ type ImportSummary struct {
 	Errors  []string `json:"errors"`
 	Total   int      `json:"total"`
 	Message string   `json:"message"`
+	// Details carries one human line per subscription group for
+	// update summaries (route, node count, or classified
+	// failure) so the UI toast/dialog can name each airport.
+	Details []string `json:"details,omitempty"`
 }
 
 // App holds application state and exposes methods to the frontend.

@@ -26,13 +26,36 @@ let groupCapsuleScrollLeft = 0; // 分组胶囊栏横向位置：重绘后恢复
 const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
-function setMessage(text) {
-  // Bottom green hint text removed (Liu 2026-12-23: 下面的绿色
-  // 提示字样取消掉). Call sites stay harmless no-ops.
+/* Toast 提示通道（Beta2）：底部常驻绿字 2026-12-23 按刘要求删除后，
+   setMessage 曾是空操作，订阅更新等结果全隐形（未连接点更新无任何
+   反应）。现在成功走自动消失的小提示条，错误走确认框，进行中走
+   常驻进度条（返回 dismiss 函数）。不是常驻底部绿字。 */
+let lastToastText = "";
+let lastToastAt = 0;
+function showToast(text, kind, sticky) {
+  const stack = $("toastStack");
+  if (!stack || !text) return () => {};
+  const el = document.createElement("div");
+  el.className = "toast" + (kind ? " " + kind : "");
+  el.textContent = text;
+  stack.appendChild(el);
+  while (stack.children.length > 4) stack.firstChild.remove();
+  let timer = 0;
+  const dismiss = () => { if (timer) clearTimeout(timer); el.remove(); };
+  if (!sticky) timer = setTimeout(dismiss, kind === "error" ? 8000 : 4500);
+  el.onclick = dismiss;
+  return dismiss;
+}
+function setMessage(text, kind) {
+  if (!text) return;
+  const now = Date.now();
+  if (text === lastToastText && now - lastToastAt < 3000) return; // 状态行去重
+  lastToastText = text; lastToastAt = now;
+  showToast(text, kind || "success");
 }
 function errText(e) { return (e && e.message) ? e.message : String(e); }
 async function run(fn) {
-  try { await fn(); } catch (e) { setMessage(t("opFailed", { err: errText(e) })); }
+  try { await fn(); } catch (e) { window.alert(t("opFailed", { err: errText(e) })); }
 }
 function hasMethod(name) {
   try { return !!(window.go && window.go.main && window.go.main.App && typeof window.go.main.App[name] === "function"); }
@@ -49,7 +72,7 @@ const I18N = {
     appLanguage: "应用语言", navBackup: "备份与恢复",     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
     agentTitle: "猫猫顾问", agentCatTitle: "猫猫顾问：本地诊断与建议",
     agentSubtitle: "本地诊断 · 不联网调模型 · 不自动修改配置", agentRefresh: "重新诊断", agentChainTest: "测整链",
-    agentChainTestConfirm: "立即测一次整链（当前前置 → 出口的端到端延迟）？只测量并记录日志，不会自动换前置、不改勾选、不重连。",
+    agentChainTestConfirm: "立即测整链（当前前置 → 出口，连测两次：冷连接含全套握手，热连接接近日常浏览）？只测量并记录日志，不会自动换前置、不改勾选、不重连。",
     agentStatusState: "状态", agentStatusExit: "出口", agentStatusFront: "当前前置",
     agentDiagResult: "诊断结果", agentSummary: "需注意 {w} 项 · 正常 {i} 项",
     agentFoot: "所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略仅本次运行有效 · 诊断与动作记录可在运行日志查看",
@@ -222,7 +245,7 @@ const I18N = {
     appLanguage: "Language", navBackup: "Backup & Restore",     appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
     agentTitle: "Advisor", agentCatTitle: "Advisor: local diagnosis and suggestions",
     agentSubtitle: "Local diagnosis · no cloud model · never auto-changes config", agentRefresh: "Re-diagnose", agentChainTest: "Test whole chain",
-    agentChainTestConfirm: "Measure the whole chain once (current front → exit)? Measurement and logging only: no front switching, no check changes, no reconnect.",
+    agentChainTestConfirm: "Measure the whole chain (current front → exit, twice: cold includes full handshakes, hot is close to everyday browsing)? Measurement and logging only: no front switching, no check changes, no reconnect.",
     agentStatusState: "Status", agentStatusExit: "Exit", agentStatusFront: "Current front",
     agentDiagResult: "Result", agentSummary: "{w} to check · {i} OK",
     agentFoot: "Suggestions run only after you adopt and confirm · credentials never leave this PC · ignore lasts this session · records are in the running log",
@@ -454,11 +477,21 @@ function showResult(res) {
   if (!res) return;
   const parts = [];
   if (res.message) parts.push(res.message);
-  if (typeof res.added === "number") {
+  if (res.details && res.details.length) {
+    // 订阅更新每机场一行（成功含路线/节点数，失败含分类原因）
+    parts.push(...res.details);
+  } else if (typeof res.added === "number" && res.added > 0) {
     parts.push(t("addedFiltered", { added: res.added, skipped: res.skipped || 0, total: res.total || 0 }));
   }
-  if (res.errors && res.errors.length) parts.push(t("errorsPrefix", { errors: res.errors.join("；") }));
-  if (parts.length) setMessage(parts.join(" "));
+  const errors = (res.errors || []).filter(Boolean);
+  if (errors.length) {
+    // 错误走确认框，不许静默：详情行已含每机场失败原因时不重复拼
+    const detailText = parts.join("\n");
+    const errTextAll = errors.filter((e) => !detailText.includes(e)).join("\n");
+    window.alert(errTextAll ? detailText + "\n" + errTextAll : detailText);
+  } else if (parts.length) {
+    showToast(parts.join("\n"), "success");
+  }
 }
 
 /* ---------- settings 默认值防御（后端缺字段时补默认，不假装已接通） ---------- */
@@ -792,11 +825,11 @@ function renderStatus(st) {
   $("reconnectBtn").hidden = !(connected && st.activeMode && mode !== st.activeMode);
 
   if (st.kernelBuiltIn === false) {
-    setMessage(t("kernelMissing"));
+    if (lastStatusMessage !== t("kernelMissing")) setMessage(t("kernelMissing"), "error");
   } else if (st.message && st.message !== lastStatusMessage) {
     setMessage(st.message);
   }
-  lastStatusMessage = st.message || "";
+  lastStatusMessage = st.kernelBuiltIn === false ? t("kernelMissing") : (st.message || "");
 }
 
 function fmtDuration(ms) {
@@ -893,19 +926,42 @@ $("clearTrafficBtn").onclick = () => run(async () => {
   else renderStatus(await App().GetStatus().catch(() => status || {}));
   setMessage((st && st.message) || t("trafficCleared"));
 });
-$("updateAllSubsBtn").onclick = () => run(async () => {
-  if (!window.confirm(t("confirmUpdateAll"))) return;
-  if (hasMethod("UpdateAllSubscriptions")) {
-    setMessage(t("updatingAllSubs"));
-    showResult(await App().UpdateAllSubscriptions());
-  } else {
-    const subs = groups.filter((g) => g.kind === "subscription");
-    if (!subs.length) { setMessage(t("noSubsToUpdate")); return; }
-    if (!hasMethod("UpdateSubscription")) { setMessage(t("updateSubUnsupported")); return; }
-    setMessage(t("updatingSubsCount", { n: subs.length }));
-    for (const g of subs) showResult(await App().UpdateSubscription(g.id));
+let subUpdating = false; // 订阅更新防重复点（全部/单个/顾问共用）
+async function updateSubscriptionsUI(scope) {
+  // scope: "all" 或单个分组对象。立刻显示进行中进度条并禁用按钮，
+  // 完成 showResult 汇总每机场成功/失败；失败弹框，不再静默。
+  if (subUpdating) { showToast(t("updatingAllSubs"), "progress"); return; }
+  const btn = $("updateAllSubsBtn");
+  subUpdating = true;
+  if (btn) btn.disabled = true;
+  const dismiss = showToast(
+    scope === "all" ? t("updatingAllSubs") : t("updatingGroup", { name: scope.name }),
+    "progress", true);
+  try {
+    if (scope === "all") {
+      if (hasMethod("UpdateAllSubscriptions")) {
+        showResult(await App().UpdateAllSubscriptions());
+      } else {
+        const subs = groups.filter((g) => g.kind === "subscription" && g.enabled !== false);
+        if (!subs.length) { showToast(t("noSubsToUpdate")); return; }
+        if (!hasMethod("UpdateSubscription")) { window.alert(t("updateSubUnsupported")); return; }
+        for (const g of subs) showResult(await App().UpdateSubscription(g.id));
+      }
+    } else {
+      if (!hasMethod("UpdateSubscription")) { window.alert(t("updateSubUnsupported")); return; }
+      showResult(await App().UpdateSubscription(scope.id));
+    }
+    await refresh();
+  } finally {
+    dismiss();
+    subUpdating = false;
+    if (btn) btn.disabled = false;
   }
-  await refresh();
+}
+$("updateAllSubsBtn").onclick = () => run(async () => {
+  if (subUpdating) { showToast(t("updatingAllSubs"), "progress"); return; }
+  if (!window.confirm(t("confirmUpdateAll"))) return;
+  await updateSubscriptionsUI("all");
 });
 $("homeDelayTestBtn").onclick = () => {
   gotoPage("nodes");
@@ -1038,6 +1094,9 @@ async function adoptAdvice(advice, btn) {
   if (!window.confirm(t("agentConfirmTitle") + "\n\n" + (action.confirmText || action.label || ""))) return;
   if (!hasMethod("RequestAgentAction")) { window.alert(t("agentUnsupported")); return; }
   btn.disabled = true;
+  const dismissProgress = (action.kind === "refresh_subs" || action.kind === "test_chain")
+    ? showToast(action.kind === "refresh_subs" ? t("updatingAllSubs") : t("agentChainTest") + "…", "progress", true)
+    : null;
   try {
     const res = await App().RequestAgentAction({
       kind: action.kind, adviceId: advice.id,
@@ -1066,6 +1125,7 @@ async function adoptAdvice(advice, btn) {
   } catch (e) {
     window.alert(t("agentFailed", { err: errText(e) }));
   } finally {
+    if (dismissProgress) dismissProgress();
     btn.disabled = false;
   }
 }
@@ -2164,12 +2224,7 @@ function showGroupMenu(g, x, y) {
   const isSub = g.kind === "subscription";
   const items = [];
   if (isSub) {
-    items.push({ label: t("menuUpdate"), fn: () => run(async () => {
-      if (!hasMethod("UpdateSubscription")) { setMessage(t("updateSubUnsupported")); return; }
-      setMessage(t("updatingGroup", { name: g.name }));
-      showResult(await App().UpdateSubscription(g.id));
-      await refresh();
-    }) });
+    items.push({ label: t("menuUpdate"), fn: () => run(() => updateSubscriptionsUI(g)) });
     items.push({ label: g.enabled === false ? t("menuEnable") : t("menuDisable"), fn: () => run(async () => {
       if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
       renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));

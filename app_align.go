@@ -101,14 +101,12 @@ func (a *App) autoUpdateLoop() {
 		}
 		a.mu.Unlock()
 		for _, id := range due {
-			sum := a.UpdateSubscription(id)
-			a.mu.Lock()
-			if len(sum.Errors) > 0 {
-				a.logLocked("auto-update " + id + " failed: " + strings.Join(sum.Errors, "; "))
-			} else {
-				a.logLocked("auto-update " + id + " ok")
-			}
-			a.mu.Unlock()
+			// UpdateSubscription itself logs one
+			// subscription updated/failed line per group
+			// (route, nodes, changed, classified error);
+			// no second line here, and never the raw error
+			// join (it once risked carrying the URL).
+			_ = a.UpdateSubscription(id)
 		}
 	}
 }

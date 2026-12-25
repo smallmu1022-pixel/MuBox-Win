@@ -1336,3 +1336,30 @@ func (n *Node) transportOptions() map[string]any {
 	}
 	return nil
 }
+
+// FingerprintSetChanged reports whether two node lists differ as
+// fingerprint sets (order and duplicates ignored). Subscription
+// update logs use it to show changed=true/false so "pulled but
+// the airport changed nothing" is distinguishable from "pulled
+// stale data" without exposing node parameters.
+func FingerprintSetChanged(oldNodes, newNodes []*Node) bool {
+	set := func(nodes []*Node) map[string]bool {
+		m := make(map[string]bool, len(nodes))
+		for _, n := range nodes {
+			if n != nil {
+				m[n.ID()] = true
+			}
+		}
+		return m
+	}
+	a, b := set(oldNodes), set(newNodes)
+	if len(a) != len(b) {
+		return true
+	}
+	for id := range a {
+		if !b[id] {
+			return true
+		}
+	}
+	return false
+}

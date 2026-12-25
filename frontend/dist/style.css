@@ -2104,3 +2104,26 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .agentRecommend { color: var(--text); font-size: 14px; line-height: 1.65; margin: 4px 0 10px; }
 .agentCardBtns { display: flex; gap: 10px; }
 .agentEmpty { color: var(--muted); text-align: center; padding: 28px 0; font-size: 15px; }
+
+/* ---------- toast 提示条（Beta2：替代被删的底部绿字，结果不再隐形） ---------- */
+.toastStack {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 300; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; pointer-events: none; width: min(560px, 94vw);
+}
+.toast {
+  pointer-events: auto; max-width: 100%;
+  background: var(--surface-strong); color: var(--text);
+  border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 9px 14px;
+  font-size: 13px; line-height: 1.5; white-space: pre-line;
+  word-break: break-word; text-align: left;
+  animation: toastIn 200ms ease-out;
+}
+.toast.success { border-color: var(--green); }
+.toast.error { border-color: var(--danger); }
+.toast.progress { border-color: var(--accent); }
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}

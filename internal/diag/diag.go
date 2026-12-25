@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -282,51 +281,19 @@ func ResolveEffectiveRemoteDNSWithWarning(primary, backup string, backupEnabled 
 
 // ---------- subscription download with timeout ----------
 
-// FetchSubscriptionBody downloads a subscription body with a hard
-// timeout (<=0 means 20s). A timeout error names the seconds so the
-// user can see which setting fired.
+// FetchSubscriptionBody downloads a subscription body directly
+// (no env/system proxy) with a hard timeout (<=0 means 20s).
+// Errors are classified and never embed the subscription URL.
+// Routed updates use FetchSubscriptionRouted instead.
 func FetchSubscriptionBody(rawURL string, timeout time.Duration, userAgent string) ([]byte, http.Header, error) {
-	rawURL = strings.TrimSpace(rawURL)
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, nil, fmt.Errorf("订阅地址必须以 http:// 或 https:// 开头")
-	}
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
-	}
-	// Same Accept as Android buildSubscriptionRequest; some
-	// panels content-negotiate (or WAF) on it.
-	req.Header.Set("Accept", "application/yaml,text/yaml,text/plain,application/json,*/*")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, nil, fmt.Errorf("订阅下载超时（%g 秒），可在设置里调大订阅更新超时: %w",
-				timeout.Seconds(), err)
-		}
-		return nil, nil, fmt.Errorf("订阅下载失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, resp.Header.Clone(), &SubscriptionHTTPError{Code: resp.StatusCode}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, nil, fmt.Errorf("订阅下载超时（%g 秒），可在设置里调大订阅更新超时: %w",
-				timeout.Seconds(), err)
-		}
-		return nil, nil, fmt.Errorf("订阅读取失败: %w", err)
-	}
-	return body, resp.Header.Clone(), nil
+	client := &http.Client{Transport: baseSubTransport()}
+	defer client.CloseIdleConnections()
+	return fetchBodyWithClient(ctx, client, rawURL, userAgent, timeout)
 }
 
 // ---------- update check ----------
