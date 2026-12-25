@@ -1126,30 +1126,36 @@ func (a *App) ExitIP() string {
 // ---------- backup (nodes/subscriptions only) ----------
 
 // ExportBackup returns the nodes-only backup JSON (v2, grouping
-// preserved) for download. Settings/rules/theme are never included.
+// preserved) for download: subscription groups, custom manual
+// groups (e.g. a hand-made 「英国」 exit group) and the built-in
+// manual nodes. Settings/rules/theme and chain-front selections
+// are never included.
 func (a *App) ExportBackup() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var manual []string
-	var groups []backup.GroupBackup
+	var groups, manualGroups []backup.GroupBackup
 	for _, g := range a.groups {
-		if g.Kind != group.KindSubscription {
-			continue
-		}
 		gb := backup.GroupBackup{Name: g.Name, URL: g.URL}
 		for _, n := range a.nodes {
 			if n.GroupID == g.ID {
 				gb.Nodes = append(gb.Nodes, n.Raw)
 			}
 		}
-		groups = append(groups, gb)
+		switch {
+		case g.Kind == group.KindSubscription:
+			groups = append(groups, gb)
+		case g.Kind == group.KindManual && g.ID != group.ManualGroupID:
+			gb.URL = ""
+			manualGroups = append(manualGroups, gb)
+		}
 	}
 	for _, n := range a.nodes {
 		if n.GroupID == group.ManualGroupID || n.GroupID == "" {
 			manual = append(manual, n.Raw)
 		}
 	}
-	data, err := backup.ExportGroups(manual, groups)
+	data, err := backup.ExportAll(manual, manualGroups, groups)
 	if err != nil {
 		return ""
 	}
@@ -1173,6 +1179,24 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	for _, n := range res.Nodes {
 		n.GroupID = group.ManualGroupID
 		a.nodes = append(a.nodes, n)
+	}
+	// Custom manual groups restore as manual groups with their
+	// nodes; a group named like the built-in merges into it.
+	manualName := group.ManualGroup().Name
+	for _, gr := range res.ManualGroups {
+		gid := group.ManualGroupID
+		if gr.Name != "" && gr.Name != manualName {
+			g := group.Group{ID: group.NewID(), Name: gr.Name, Kind: group.KindManual, Enabled: true}
+			a.groups = append(a.groups, g)
+			gid = g.ID
+		}
+		for _, n := range gr.Nodes {
+			n.GroupID = gid
+			if gid != group.ManualGroupID {
+				n.Source = gr.Name
+			}
+			a.nodes = append(a.nodes, n)
+		}
 	}
 	seenURL := map[string]bool{}
 	for _, gr := range res.Groups {
@@ -1212,7 +1236,7 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	return ImportSummary{
 		Added: len(a.nodes), Skipped: res.Skipped,
 		Errors: res.Errors, Total: len(a.nodes),
-		Message: "备份已恢复（仅节点与订阅分组）",
+		Message: "备份已恢复（节点与全部分组；设置与链式勾选不在备份内）",
 	}
 }
 

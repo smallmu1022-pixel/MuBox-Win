@@ -96,11 +96,13 @@ func (a *App) subTimeoutSec() int {
 	return a.settings.SubUpdateTimeoutSec
 }
 
-// CheckUpdate queries GitHub for the latest MuBox-Win release.
+// CheckUpdate queries GitHub for the latest MuBox-Win release on
+// the routed clients (proxy first while connected, direct
+// fallback; direct only while disconnected — see app_update.go).
 // 404 (no formal release yet) is reported as such; failures are
-// reported verbatim, never as "already latest".
+// classified summaries, never "already latest".
 func (a *App) CheckUpdate() diag.UpdateResult {
-	return diag.CheckUpdateWithFallback(nil, updateVersionJSONURL, updateAPIURL, appinfo.Version)
+	return a.checkUpdateRouted()
 }
 
 // RouteTest deduces where target (domain/IP) from process would go

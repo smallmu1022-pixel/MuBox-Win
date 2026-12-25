@@ -5,20 +5,16 @@ package main
 // 分组折叠持久化.
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
-	"mubox-win/internal/appinfo"
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/ruleset"
 	"mubox-win/internal/settings"
@@ -420,91 +416,4 @@ func (a *App) TrafficRanking() []TrafficRank {
 		}
 	}
 	return out
-}
-
-// ---------- in-app update download + install ----------
-
-type UpdateInstallResult struct {
-	Message string `json:"message"`
-	Path    string `json:"path"`
-	Started bool   `json:"started"`
-}
-
-// DownloadAndInstallUpdate downloads MuBox-Slim-Setup.exe from the
-// latest GitHub release, verifies it looks like a PE installer, and
-// launches it. The user still confirms in the installer/UAC.
-func (a *App) DownloadAndInstallUpdate() UpdateInstallResult {
-	res := a.CheckUpdate()
-	if !res.HasUpdate {
-		return UpdateInstallResult{Message: res.Message}
-	}
-	client := &http.Client{Timeout: 30 * time.Second}
-	req, _ := http.NewRequest(http.MethodGet, updateAPIURL, nil)
-	req.Header.Set("User-Agent", appinfo.UserAgent())
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return UpdateInstallResult{Message: "下载更新失败: " + err.Error()}
-	}
-	defer resp.Body.Close()
-	var payload struct {
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-			Size int64  `json:"size"`
-		} `json:"assets"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		return UpdateInstallResult{Message: "下载更新失败: " + err.Error()}
-	}
-	var assetURL string
-	var assetSize int64
-	for _, as := range payload.Assets {
-		if as.Name == "MuBox-Slim-Setup.exe" {
-			assetURL, assetSize = as.URL, as.Size
-		}
-	}
-	if assetURL == "" {
-		return UpdateInstallResult{Message: "最新发布没有 MuBox-Slim-Setup.exe 安装包"}
-	}
-	dl := &http.Client{Timeout: 10 * time.Minute}
-	dresp, err := dl.Get(assetURL)
-	if err != nil {
-		return UpdateInstallResult{Message: "下载更新失败: " + err.Error()}
-	}
-	defer dresp.Body.Close()
-	if dresp.StatusCode != http.StatusOK {
-		return UpdateInstallResult{Message: fmt.Sprintf("下载更新失败: HTTP %d", dresp.StatusCode)}
-	}
-	path := filepath.Join(os.TempDir(), "MuBox-Slim-Setup-"+res.LatestVersion+".exe")
-	f, err := os.Create(path)
-	if err != nil {
-		return UpdateInstallResult{Message: "保存安装包失败: " + err.Error()}
-	}
-	written, err := io.Copy(f, io.LimitReader(dresp.Body, 200<<20))
-	_ = f.Close()
-	if err != nil {
-		return UpdateInstallResult{Message: "下载更新失败: " + err.Error()}
-	}
-	if assetSize > 0 && written != assetSize {
-		return UpdateInstallResult{Message: fmt.Sprintf("安装包大小不一致（%d/%d），已取消安装", written, assetSize)}
-	}
-	head := make([]byte, 2)
-	if hf, err := os.Open(path); err == nil {
-		_, _ = hf.Read(head)
-		_ = hf.Close()
-	}
-	if string(head) != "MZ" || written < 1<<20 {
-		return UpdateInstallResult{Message: "下载的文件不是有效安装包，已取消安装"}
-	}
-	if runtime.GOOS != "windows" {
-		return UpdateInstallResult{Message: "安装包已下载（非 Windows 环境未启动）", Path: path}
-	}
-	if err := exec.Command(path).Start(); err != nil {
-		return UpdateInstallResult{Message: "启动安装程序失败: " + err.Error(), Path: path}
-	}
-	return UpdateInstallResult{
-		Message: "新版本 v" + res.LatestVersion + " 安装程序已启动，请按提示完成安装（配置保留）",
-		Path:    path, Started: true,
-	}
 }

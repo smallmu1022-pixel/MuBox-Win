@@ -84,6 +84,12 @@ func Classify(err error) *FetchError {
 	return &FetchError{Category: "network", Label: "网络错误"}
 }
 
+// ClassifyNetError maps a raw network error to a sanitised
+// FetchError (category + Chinese label, host domain only).
+func ClassifyNetError(err error, host string) *FetchError {
+	return classifyNetErr(err, host)
+}
+
 func classifyNetErr(err error, host string) *FetchError {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
@@ -139,7 +145,11 @@ func Summarize(results []Result, engineRunning bool) string {
 	return msg
 }
 
-func routeClient(route Route, proxyPort int) *http.Client {
+// ClientForRoute builds the HTTP client for one download route:
+// proxy goes through the mixed inbound, direct never honours
+// env/system proxy. Shared by rule-set, subscription-adjacent and
+// update downloads so route behaviour cannot drift.
+func ClientForRoute(route Route, proxyPort int) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // direct never honours env/system proxy
 	if route == RouteProxy {
@@ -168,7 +178,7 @@ func DownloadRouted(rawURL, destPath string, opts Options, engineRunning bool, p
 		if opts.clientForRoute != nil {
 			attempt.Client = opts.clientForRoute(route)
 		} else if opts.Client == nil {
-			attempt.Client = routeClient(route, proxyPort)
+			attempt.Client = ClientForRoute(route, proxyPort)
 		}
 		if err := Download(rawURL, destPath, attempt); err != nil {
 			lastErr = err

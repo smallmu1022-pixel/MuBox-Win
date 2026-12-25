@@ -197,7 +197,7 @@ const I18N = {
     logEmpty: "（日志为空；调试模式默认关，打开开关后重新连接再看）",
     logNoMatch: "（没有匹配的日志行）", logCleared: "运行日志已清空。",
     logClearedLocal: "显示已清空（此构建后端不支持清空日志，点「查看」可能重新读到旧日志）。",
-    exportBackup: "导出备份", exportBackupHint: "只含节点与订阅，设置 / 规则 / 主题不受影响。",
+    exportBackup: "导出备份", exportBackupHint: "含订阅与全部自建分组节点；设置 / 规则 / 主题 / 链式勾选不在备份内。",
     importBackup: "导入备份", importBackupHint: "选择备份文件恢复节点与订阅。",
     backupExported: "备份已导出（仅节点与订阅）",
     appProduct: "产品", appVersion: "应用版本", appCompany: "公司", appLicense: "许可证", kernelVersion: "内核版本",
@@ -388,7 +388,7 @@ const I18N = {
     logEmpty: "(Log is empty; debug mode is off by default — turn it on and reconnect, then view again)",
     logNoMatch: "(No matching log lines)", logCleared: "Running log cleared.",
     logClearedLocal: "Display cleared (this build's backend cannot clear the log; View may read the old log again).",
-    exportBackup: "Export Backup", exportBackupHint: "Nodes and subscriptions only; settings / rules / theme are unaffected.",
+    exportBackup: "Export Backup", exportBackupHint: "Subscriptions and all manual-group nodes; settings / rules / theme / chain selections are not backed up.",
     importBackup: "Import Backup", importBackupHint: "Choose a backup file to restore nodes and subscriptions.",
     backupExported: "Backup exported (nodes and subscriptions only)",
     appProduct: "Product", appVersion: "App Version", appCompany: "Company", appLicense: "License", kernelVersion: "Core Version",
@@ -2328,6 +2328,13 @@ try {
         liveEls.forEach((el) => { if (n) setDelayEl(el, n); });
       }
     });
+    window.runtime.EventsOn("update-download-progress", (ev) => {
+      if (!ev || !ev.message) return;
+      const st = document.getElementById("updatePopupStatus");
+      if (st) st.textContent = String(ev.message);
+      const about = $("checkUpdateResult");
+      if (about && updateDownloading) about.textContent = String(ev.message);
+    });
     window.runtime.EventsOn("update-check", (ev) => {
       // 启动自动检查：有新版才弹窗，无新版不打扰（安卓流程）。
       if (ev && pick(ev, "hasUpdate") === true) showUpdatePopup(ev);
@@ -2929,12 +2936,24 @@ $("dnsLeakBtn").onclick = () => run(async () => {
     $("dnsLeakBtn").disabled = false;
   }
 });
+let updateDownloading = false;
+// 内置下载安装（经代理路线），弹窗与关于页共用；不再开浏览器
+// 直达 downloadUrl（直连 GitHub 被重置时浏览器同样下不了）。
+async function startUpdateDownload(setStatus) {
+  if (updateDownloading) return null;
+  if (!hasMethod("DownloadAndInstallUpdate")) { setStatus(t("updateUnsupported")); return null; }
+  updateDownloading = true;
+  setStatus("正在下载更新…");
+  try {
+    const res = await App().DownloadAndInstallUpdate();
+    setStatus((res && res.message) || "");
+    return res;
+  } finally { updateDownloading = false; }
+}
 function showUpdatePopup(res) {
   const latest = pick(res, "latestVersion", "latest");
   const current = pick(res, "currentVersion", "current");
   const notes = pick(res, "notes", "body");
-  const downloadUrl = pick(res, "downloadUrl", "downloadURL");
-  const releaseUrl = pick(res, "releaseUrl", "releaseURL", "url");
   const old = document.getElementById("updatePopupOverlay");
   if (old) old.remove();
   const overlay = document.createElement("div");
@@ -2962,15 +2981,18 @@ function showUpdatePopup(res) {
   later.onclick = () => overlay.remove();
   const dl = document.createElement("button");
   dl.type = "button"; dl.className = "smallBtn primaryBtn"; dl.textContent = t("updateDownload");
-  dl.onclick = () => {
-    const url = downloadUrl || releaseUrl;
-    if (url && window.runtime && typeof window.runtime.BrowserOpenURL === "function") {
-      window.runtime.BrowserOpenURL(String(url));
-    } else if (url) { window.open(String(url), "_blank"); }
-    overlay.remove();
-  };
+  const status = document.createElement("div");
+  status.id = "updatePopupStatus";
+  status.className = "updatePopupSub";
+  dl.onclick = () => run(async () => {
+    dl.disabled = true; later.disabled = true;
+    const res = await startUpdateDownload((msg) => { status.textContent = msg; });
+    if (res && res.started) { /* 安装程序已启动，当前进程将被安装器关闭 */ }
+    else { dl.disabled = false; later.disabled = false; }
+  });
   row.appendChild(later); row.appendChild(dl);
   card.appendChild(row);
+  card.appendChild(status);
   overlay.appendChild(card);
   document.body.appendChild(overlay);
 }
@@ -4290,11 +4312,8 @@ if ($("trafficRankBtn")) $("trafficRankBtn").onclick = () => run(async () => {
     : "今日暂无流量明细（连接后产生流量再看）";
 });
 if ($("downloadUpdateBtn")) $("downloadUpdateBtn").onclick = () => run(async () => {
-  if (!hasMethod("DownloadAndInstallUpdate")) { $("checkUpdateResult").textContent = "不支持"; return; }
   $("downloadUpdateBtn").disabled = true;
-  $("checkUpdateResult").textContent = "正在下载更新…";
   try {
-    const res = await App().DownloadAndInstallUpdate();
-    $("checkUpdateResult").textContent = (res && res.message) || "";
+    await startUpdateDownload((msg) => { $("checkUpdateResult").textContent = msg; });
   } finally { $("downloadUpdateBtn").disabled = false; }
 });

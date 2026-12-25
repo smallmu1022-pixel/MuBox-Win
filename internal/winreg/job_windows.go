@@ -68,7 +68,11 @@ func BindKillOnCloseJob() bool {
 		return false
 	}
 	var info jobExtendedLimitInformation
-	info.basicLimitInformation.limitFlags = JobLimitKillOnJobClose
+	// BREAKAWAY_OK lets the update installer (launched with
+	// CREATE_BREAKAWAY_FROM_JOB) survive MuBox being taskkilled by
+	// that same installer mid-upgrade; children that do not ask
+	// to break away (WebView2 group) still die with the job.
+	info.basicLimitInformation.limitFlags = JobLimitKillOnJobClose | JobLimitBreakawayOK
 	r, _, _ := kernel32.NewProc("SetInformationJobObject").Call(
 		job,
 		jobObjectExtendedLimitInformationClass,
