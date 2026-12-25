@@ -430,7 +430,13 @@ func ParseLink(raw string) (*Node, error) {
 			n.Security = "tls"
 		}
 	default:
-		return nil, fmt.Errorf("不支持的协议: %s（仅六协议 VLESS/Trojan/Hysteria2/AnyTLS/SOCKS/HTTP）", u.Scheme)
+		if u.Scheme == "" {
+			// Not a link at all: a plain parse error, not an
+			// unsupported-node skip.
+			return nil, fmt.Errorf("链接格式错误: 缺少协议头")
+		}
+		return nil, newSkipped(strings.TrimSpace(u.Fragment), strings.ToLower(u.Scheme),
+			fmt.Sprintf("不支持的协议: %s（仅六协议 VLESS/Trojan/Hysteria2/AnyTLS/SOCKS/HTTP）", u.Scheme))
 	}
 	n.Server = u.Hostname()
 	portStr := u.Port()
@@ -506,13 +512,16 @@ func ParseLink(raw string) (*Node, error) {
 	switch n.Security {
 	case "none", "tls", "reality":
 	default:
-		return nil, fmt.Errorf("不支持的 security: %s（节点 %s）", n.Security, n.Name)
+		return nil, newSkipped(n.Name, "other",
+			fmt.Sprintf("不支持的 security: %s（节点 %s）", n.Security, n.Name))
 	}
 	if n.Protocol == "socks" && n.Security != "none" {
-		return nil, fmt.Errorf("Win 版 SOCKS 不支持 %s 加密层（节点 %s），不会静默明文连接", n.Security, n.Name)
+		return nil, newSkipped(n.Name, "other",
+			fmt.Sprintf("Win 版 SOCKS 不支持 %s 加密层（节点 %s），不会静默明文连接", n.Security, n.Name))
 	}
 	if n.Protocol == "hysteria2" && n.Security == "reality" {
-		return nil, fmt.Errorf("Hysteria2 不支持 Reality（节点 %s）", n.Name)
+		return nil, newSkipped(n.Name, "other",
+			fmt.Sprintf("Hysteria2 不支持 Reality（节点 %s）", n.Name))
 	}
 	n.PublicKey = q.Get("pbk")
 	n.ShortID = q.Get("sid")
@@ -533,15 +542,18 @@ func ParseLink(raw string) (*Node, error) {
 		q.Has("downloadSettings") ||
 		strings.Contains(strings.ToLower(q.Get("extra")), "downloadsettings") ||
 		strings.Contains(strings.ToLower(q.Get("extra")), "xhttpsettings") {
-		return nil, fmt.Errorf("Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
+		return nil, newSkipped(n.Name, "xhttp",
+			"Win 版不支持 XHTTP，请改用 Vision/TCP/WS/gRPC 等节点")
 	}
 	switch n.Transport {
 	case "tcp", "ws", "grpc", "http", "h2", "httpupgrade", "quic":
 	default:
-		return nil, fmt.Errorf("Win 版不支持 %s 传输（节点 %s），不会静默降级 TCP", n.Transport, n.Name)
+		return nil, newSkipped(n.Name, "other",
+			fmt.Sprintf("Win 版不支持 %s 传输（节点 %s），不会静默降级 TCP", n.Transport, n.Name))
 	}
 	if n.Transport != "tcp" && n.Protocol != "vless" && n.Protocol != "trojan" {
-		return nil, fmt.Errorf("%s 节点不支持 %s 传输（节点 %s），不会静默忽略", strings.ToUpper(n.Protocol), n.Transport, n.Name)
+		return nil, newSkipped(n.Name, "other",
+			fmt.Sprintf("%s 节点不支持 %s 传输（节点 %s），不会静默忽略", strings.ToUpper(n.Protocol), n.Transport, n.Name))
 	}
 	n.Host = q.Get("host")
 	n.Path = firstNonEmpty(q.Get("path"), q.Get("proxy_path"))
@@ -627,6 +639,11 @@ type ImportResult struct {
 	Nodes   []*Node
 	Skipped int // info nodes filtered out
 	Errors  []string
+	// SkippedNodes holds recognised-but-unsupported entries
+	// (XHTTP, OpenVPN/other types, reminder notices) structured
+	// by category for one-line summary aggregation; they no
+	// longer pollute Errors line by line.
+	SkippedNodes []SkippedNode
 }
 
 // ParseImport parses pasted text: one link per line, or a whole
@@ -659,7 +676,7 @@ func ParseImport(text string) ImportResult {
 		}
 		n, err := ParseLink(line)
 		if err != nil {
-			res.Errors = append(res.Errors, err.Error())
+			res.addParseError(err)
 			continue
 		}
 		if IsInfoNode(n) {

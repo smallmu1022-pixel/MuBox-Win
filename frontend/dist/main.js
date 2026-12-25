@@ -207,7 +207,7 @@ const I18N = {
     dnsPreResolveSub: "将节点域名预解析为 IP，绕过 DNS 污染",
     autoUpdate: "自动更新", dnsServer: "DNS 服务器", aliDns: "阿里 DNS",
     dnsOverride: "DNS 覆写", dnsOverrideSub: "将预解析的 IP 覆写进配置",
-    confirmBtn: "确定", subOptions: "订阅选项",
+    confirmBtn: "确定", subOptions: "订阅选项", updateResultTitle: "更新结果", resultTitle: "操作结果",
     importPreviewInfo: "「{name}」共 {n} 个节点，确认后保存。",
     importPreviewExisting: "「{name}」已存在，将更新为 {n} 个节点，确认后保存。",
     importPreviewUnsupported: "此构建不支持导入确认。",
@@ -390,7 +390,7 @@ const I18N = {
     dnsPreResolveSub: "Pre-resolve node domains to IPs, bypassing DNS pollution",
     autoUpdate: "Auto Update", dnsServer: "DNS Server", aliDns: "AliDNS",
     dnsOverride: "DNS Override", dnsOverrideSub: "Write pre-resolved IPs into the config",
-    confirmBtn: "Confirm", subOptions: "Subscription Options",
+    confirmBtn: "Confirm", subOptions: "Subscription Options", updateResultTitle: "Update Result", resultTitle: "Result",
     importPreviewInfo: "\"{name}\" has {n} nodes. Confirm to save.",
     importPreviewExisting: "\"{name}\" already exists and will update to {n} nodes. Confirm to save.",
     importPreviewUnsupported: "This build does not support import confirmation.",
@@ -473,22 +473,59 @@ function delayText(ms) {
   if (ms < 0) return t("delayTimeout");
   return t("delayUntested");
 }
-function showResult(res) {
+/* 结果汇总对话框（Beta3）：应用内玻璃主题框（.overlay +
+   .card.socksDialog.resultDialog，变量跟随浅/深主题），替代原生
+   alert 的 wails.localhost 标题。行序按刘确认的预览图：每机场
+   一行、⚠ 失效前置橙色行、跳过不支持折叠灰行、错误红行；
+   确定按钮右下主题蓝。 */
+function showResultDialog(title, lines) {
+  const overlay = $("resultOverlay");
+  if (!overlay) { window.alert(lines.join("\n")); return; }
+  $("resultTitle").textContent = title || t("resultTitle");
+  const body = $("resultBody");
+  body.textContent = "";
+  for (const line of lines) {
+    const div = document.createElement("div");
+    div.className = "resultLine" +
+      (line.startsWith("⚠") ? " warn" :
+        line.startsWith("跳过不支持节点") ? " mutedLine" : "");
+    div.textContent = line;
+    body.appendChild(div);
+  }
+  overlay.hidden = false;
+  $("resultOkBtn").focus();
+}
+function closeResultDialog() { $("resultOverlay").hidden = true; }
+if ($("resultOkBtn")) $("resultOkBtn").onclick = closeResultDialog;
+if ($("resultOverlay")) $("resultOverlay").addEventListener("click", (e) => {
+  if (e.target === $("resultOverlay")) closeResultDialog();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("resultOverlay") && !$("resultOverlay").hidden) closeResultDialog();
+});
+function showResult(res, title) {
   if (!res) return;
   const parts = [];
-  if (res.message) parts.push(res.message);
-  if (res.details && res.details.length) {
-    // 订阅更新每机场一行（成功含路线/节点数，失败含分类原因）
+  const hasDetails = !!(res.details && res.details.length);
+  if (hasDetails) {
+    // 订阅更新每机场一行（成功含路线/节点数，失败含分类原因，
+    // ⚠ 失效前置行紧随其机场）；message 是重复的汇总头，不再拼
     parts.push(...res.details);
-  } else if (typeof res.added === "number" && res.added > 0) {
-    parts.push(t("addedFiltered", { added: res.added, skipped: res.skipped || 0, total: res.total || 0 }));
+  } else {
+    if (res.message) parts.push(res.message);
+    if (typeof res.added === "number" && res.added > 0) {
+      parts.push(t("addedFiltered", { added: res.added, skipped: res.skipped || 0, total: res.total || 0 }));
+    }
   }
+  // 不支持节点折叠一行（后端结构化聚合），明细在日志
+  if (res.skippedLine) parts.push(res.skippedLine);
   const errors = (res.errors || []).filter(Boolean);
-  if (errors.length) {
-    // 错误走确认框，不许静默：详情行已含每机场失败原因时不重复拼
-    const detailText = parts.join("\n");
-    const errTextAll = errors.filter((e) => !detailText.includes(e)).join("\n");
-    window.alert(errTextAll ? detailText + "\n" + errTextAll : detailText);
+  const detailText = parts.join("\n");
+  const errLines = errors.filter((e) => !detailText.includes(e));
+  if (hasDetails || errLines.length) {
+    // 汇总/失败走主题对话框，不许静默、不再原生 alert
+    showResultDialog(title || (hasDetails ? t("updateResultTitle") : t("resultTitle")),
+      [...parts, ...errLines]);
   } else if (parts.length) {
     showToast(parts.join("\n"), "success");
   }
@@ -940,16 +977,16 @@ async function updateSubscriptionsUI(scope) {
   try {
     if (scope === "all") {
       if (hasMethod("UpdateAllSubscriptions")) {
-        showResult(await App().UpdateAllSubscriptions());
+        showResult(await App().UpdateAllSubscriptions(), t("updateResultTitle"));
       } else {
         const subs = groups.filter((g) => g.kind === "subscription" && g.enabled !== false);
         if (!subs.length) { showToast(t("noSubsToUpdate")); return; }
         if (!hasMethod("UpdateSubscription")) { window.alert(t("updateSubUnsupported")); return; }
-        for (const g of subs) showResult(await App().UpdateSubscription(g.id));
+        for (const g of subs) showResult(await App().UpdateSubscription(g.id), t("updateResultTitle"));
       }
     } else {
       if (!hasMethod("UpdateSubscription")) { window.alert(t("updateSubUnsupported")); return; }
-      showResult(await App().UpdateSubscription(scope.id));
+      showResult(await App().UpdateSubscription(scope.id), t("updateResultTitle"));
     }
     await refresh();
   } finally {
@@ -1115,7 +1152,11 @@ async function adoptAdvice(advice, btn) {
       }
       return;
     }
-    window.alert((res && res.message) || (res && res.ok ? t("agentDone") : t("agentFailed", { err: "" })));
+    if (action.kind === "refresh_subs" && res && res.message) {
+      showResultDialog(t("updateResultTitle"), res.message.split("\n").filter(Boolean));
+    } else {
+      window.alert((res && res.message) || (res && res.ok ? t("agentDone") : t("agentFailed", { err: "" })));
+    }
     if (res && res.ok) {
       // 采纳后状态已变：刷新节点/设置与诊断，卡片与角标随之更新
       await refresh();
@@ -2253,7 +2294,7 @@ $("addSubBtn").onclick = () => run(async () => {
   setMessage(t("fetchingSub"));
   const preview = await App().PreviewSubscription(name, url);
   if (!preview || !preview.token) {
-    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
+    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], skippedLine: (preview && preview.skippedLine) || "", message: "" });
     return;
   }
   $("addSubOverlay").hidden = true;
@@ -2265,7 +2306,7 @@ $("importBtn").onclick = () => run(async () => {
   if (!hasMethod("PreviewImportText")) { setMessage(t("importPreviewUnsupported")); return; }
   const preview = await App().PreviewImportText(text);
   if (!preview || !preview.token) {
-    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], message: "" });
+    showResult({ added: 0, skipped: 0, errors: (preview && preview.errors) || [], skippedLine: (preview && preview.skippedLine) || "", message: "" });
     return;
   }
   $("importOverlay").hidden = true;
@@ -3453,7 +3494,8 @@ function openImportPreview(preview, onSaved) {
   setOptionsDialog(preview.autoUpdate, preview.dnsPreResolve,
     preview.dnsPreResolveServer, preview.dnsOverride);
   $("importPreviewError").textContent =
-    (preview.errors && preview.errors.length) ? preview.errors.join("；") : "";
+    [...((preview.errors && preview.errors.length) ? preview.errors : []),
+     ...(preview.skippedLine ? [preview.skippedLine] : [])].join("；");
   $("importPreviewOverlay").hidden = false;
   $("importPreviewSaveBtn").focus();
 }
@@ -3522,7 +3564,7 @@ async function importFromClipboard() {
   const preview = await App().PreviewClipboardImport();
   if (!preview || !preview.token) {
     const errors = (preview && preview.errors) || [];
-    if (errors.length) showResult({ added: 0, skipped: 0, errors, message: "" });
+    if (errors.length || (preview && preview.skippedLine)) showResult({ added: 0, skipped: 0, errors, skippedLine: (preview && preview.skippedLine) || "", message: "" });
     else setMessage(t("clipboardNoResult"));
     return;
   }

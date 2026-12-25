@@ -296,7 +296,13 @@ func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
 		summary := a.UpdateAllSubscriptions()
 		msg := summary.Message
 		if len(summary.Details) > 0 {
-			msg += "\n" + strings.Join(summary.Details, "\n")
+			// Same presentation as the dashboard summary dialog:
+			// per-airport lines, ⚠ warnings, one folded
+			// unsupported line — no duplicated header line.
+			msg = strings.Join(summary.Details, "\n")
+		}
+		if summary.SkippedLine != "" {
+			msg += "\n" + summary.SkippedLine
 		}
 		ok := len(summary.Errors) == 0
 		result := "ok "

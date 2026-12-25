@@ -251,3 +251,137 @@ func TestProbeTwiceHotFailureReportsCold(t *testing.T) {
 		t.Fatalf("cold = %d", cold)
 	}
 }
+
+// Route memory: remembered route is attempted first, the rest
+// keep original order as fallback; budgets follow attempt order.
+func TestRouteMemoryPreferredFirst(t *testing.T) {
+	opts := SubscriptionFetchOptions{ProxyEnabled: true, ProxyPort: 2080,
+		PreferredRoute: RouteProxy}
+	got := subRoutes("http://panel.example/sub", opts)
+	want := []SubscriptionRoute{RouteProxy, RouteDirect, RouteDoHDirect}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("routes = %v, want %v", got, want)
+	}
+	opts.PreferredRoute = RouteDoHDirect
+	got = subRoutes("http://panel.example/sub", opts)
+	want = []SubscriptionRoute{RouteDoHDirect, RouteDirect, RouteProxy}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("routes = %v, want %v", got, want)
+	}
+	// No memory: original order unchanged.
+	opts.PreferredRoute = ""
+	got = subRoutes("http://panel.example/sub", opts)
+	want = []SubscriptionRoute{RouteDirect, RouteDoHDirect, RouteProxy}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("no-memory routes = %v, want %v", got, want)
+	}
+	// First attempted route gets the 40 share, total unchanged.
+	b := routeBudgets(30*time.Second,
+		[]SubscriptionRoute{RouteProxy, RouteDirect, RouteDoHDirect})
+	if b[0] != 12*time.Second || b[1] != 9*time.Second || b[2] != 9*time.Second {
+		t.Fatalf("preferred-first budgets = %v, want 12/9/9", b)
+	}
+}
+
+// Remembered route fails: fallback succeeds, outcome=updated so
+// the caller persists the fallback route as the new memory.
+func TestRouteMemoryFallbackUpdatesMemory(t *testing.T) {
+	noRetryDelay(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("vless://via-direct"))
+	}))
+	defer srv.Close()
+	var seen []SubscriptionRoute
+	opts := SubscriptionFetchOptions{
+		Timeout: 5 * time.Second, ProxyEnabled: true, ProxyPort: 2080,
+		PreferredRoute: RouteDoHDirect,
+		clientForRoute: func(route SubscriptionRoute) (*http.Client, error) {
+			seen = append(seen, route)
+			if route == RouteDoHDirect {
+				return clientWithDial(func(ctx context.Context, network, addr string) (net.Conn, error) {
+					return nil, fmt.Errorf("dial refused")
+				}), nil
+			}
+			return clientWithDial(dialToServer(srv)), nil
+		},
+	}
+	res, err := FetchSubscriptionRouted("http://panel.example/sub", opts, acceptVless)
+	if err != nil {
+		t.Fatalf("fallback fetch: %v", err)
+	}
+	defer res.Close()
+	if len(seen) != 2 || seen[0] != RouteDoHDirect || seen[1] != RouteDirect {
+		t.Fatalf("attempt order = %v, want [doh-direct direct]", seen)
+	}
+	if res.Route != RouteDirect || res.MemoryOutcome() != "updated" {
+		t.Fatalf("route=%s outcome=%s, want direct/updated", res.Route, res.MemoryOutcome())
+	}
+}
+
+// Remembered proxy route while disconnected: skipped outright
+// (never attempted, no fake wait), outcome=miss.
+func TestRouteMemoryProxySkippedWhenDisconnected(t *testing.T) {
+	noRetryDelay(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("vless://via-doh"))
+	}))
+	defer srv.Close()
+	var seen []SubscriptionRoute
+	opts := SubscriptionFetchOptions{
+		Timeout:        5 * time.Second,
+		PreferredRoute: RouteProxy, // ProxyEnabled false: engine stopped
+		clientForRoute: func(route SubscriptionRoute) (*http.Client, error) {
+			seen = append(seen, route)
+			if route == RouteProxy {
+				t.Fatalf("proxy route must be skipped while disconnected")
+			}
+			if route == RouteDirect {
+				return clientWithDial(func(ctx context.Context, network, addr string) (net.Conn, error) {
+					return nil, &net.DNSError{Err: "no such host", Name: "panel.example", IsNotFound: true}
+				}), nil
+			}
+			return clientWithDial(dialToServer(srv)), nil
+		},
+	}
+	res, err := FetchSubscriptionRouted("http://panel.example/sub", opts, acceptVless)
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	defer res.Close()
+	if res.Route != RouteDoHDirect || res.PreferredAttempted ||
+		res.MemoryOutcome() != "miss" {
+		t.Fatalf("route=%s attempted=%v outcome=%s, want doh-direct/false/miss",
+			res.Route, res.PreferredAttempted, res.MemoryOutcome())
+	}
+	for _, r := range seen {
+		if r == RouteProxy {
+			t.Fatalf("proxy attempted while disconnected: %v", seen)
+		}
+	}
+}
+
+// 429 on the remembered route still stops everything: no
+// fallback routes are attempted.
+func TestRouteMemory429NoFallback(t *testing.T) {
+	noRetryDelay(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	var seen []SubscriptionRoute
+	opts := SubscriptionFetchOptions{
+		Timeout: 5 * time.Second, ProxyEnabled: true, ProxyPort: 2080,
+		PreferredRoute: RouteProxy,
+		clientForRoute: func(route SubscriptionRoute) (*http.Client, error) {
+			seen = append(seen, route)
+			return clientWithDial(dialToServer(srv)), nil
+		},
+	}
+	_, err := FetchSubscriptionRouted("http://panel.example/sub", opts, acceptVless)
+	if err == nil || ClassifySubscriptionError(err) != "http-429" {
+		t.Fatalf("err = %v", err)
+	}
+	if len(seen) != 1 || seen[0] != RouteProxy {
+		t.Fatalf("routes tried = %v, want [proxy] only (429 stops all)", seen)
+	}
+}

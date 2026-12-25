@@ -735,6 +735,17 @@
 
   </div>
 </div>
+  <!-- 结果汇总（订阅更新/导入）：应用内玻璃主题对话框，替代原生
+       alert 的 wails.localhost 标题（刘 2026-12-25 确认预览图） -->
+  <div id="resultOverlay" class="overlay" hidden>
+    <div class="card socksDialog resultDialog" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+      <h2 id="resultTitle">更新结果</h2>
+      <div id="resultBody" class="resultBody"></div>
+      <div class="row resultActions">
+        <button id="resultOkBtn" class="primaryBtn" type="button" data-i18n="confirmBtn">确定</button>
+      </div>
+    </div>
+  </div>
   <div id="toastStack" class="toastStack" aria-live="polite"></div>
   <script src="./cat-image.js"></script>
   <script src="./main.js"></script>

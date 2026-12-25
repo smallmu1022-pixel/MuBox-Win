@@ -57,6 +57,13 @@ type Group struct {
 	// DNSOverride: write pre-resolved node IPs into the generated
 	// config server field (nil = off, Android default).
 	DNSOverride *bool `json:"dnsOverride,omitempty"`
+	// LastRoute is the route memory: name of the last successful
+	// subscription fetch route (direct|doh-direct|proxy), tried
+	// first on the next update. Route name only — never the URL
+	// or token. Empty on groups saved before Beta3 (original
+	// route order). Not carried in backups (GroupBackup has no
+	// such field); restored groups relearn on first update.
+	LastRoute string `json:"lastRoute,omitempty"`
 }
 
 // Pre-resolve DNS server choices (Android dialog radio options).

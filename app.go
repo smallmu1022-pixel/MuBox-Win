@@ -66,6 +66,15 @@ type ImportSummary struct {
 	// update summaries (route, node count, or classified
 	// failure) so the UI toast/dialog can name each airport.
 	Details []string `json:"details,omitempty"`
+	// SkippedLine is the one-line fold of unsupported nodes
+	// skipped during this import/update ("跳过不支持节点 6 个
+	// （XHTTP 3、OpenVPN 3），明细见日志"), aggregated in the
+	// backend from structured parse records; empty when none.
+	// Itemised names/reasons go to the running log only.
+	SkippedLine string `json:"skippedLine,omitempty"`
+	// skippedNodes carries the structured records inside the
+	// process (UpdateAll aggregation); never sent to the UI.
+	skippedNodes []node.SkippedNode
 }
 
 // App holds application state and exposes methods to the frontend.
@@ -359,9 +368,12 @@ func (a *App) importTextToGroup(text, source, groupID string) ImportSummary {
 		a.selected = 0
 	}
 	a.saveNodesLocked()
+	a.logSkippedNodes("import", "", res.SkippedNodes)
 	return ImportSummary{
 		Added: len(res.Nodes), Skipped: res.Skipped,
 		Errors: res.Errors, Total: len(a.nodes),
+		SkippedLine:  node.SkippedSummaryLine(res.SkippedNodes),
+		skippedNodes: res.SkippedNodes,
 	}
 }
 

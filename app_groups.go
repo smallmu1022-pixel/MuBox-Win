@@ -118,13 +118,44 @@ func (a *App) ListGroups() []GroupView {
 }
 
 type fetchedSub struct {
-	nodes     []*node.Node
-	skipped   int
-	errors    []string
-	info      group.UserInfo
-	name      string // airport name recognised from response headers
-	userAgent string // UA family that succeeded (log/diagnosis only)
-	route     diag.SubscriptionRoute
+	nodes   []*node.Node
+	skipped int
+	errors  []string
+	// skippedNodes: unsupported/reminder entries structured by
+	// category for the one-line summary fold + log detail.
+	skippedNodes []node.SkippedNode
+	info         group.UserInfo
+	name         string // airport name recognised from response headers
+	userAgent    string // UA family that succeeded (log/diagnosis only)
+	route        diag.SubscriptionRoute
+	// routeMemory: hit|miss|updated vs the group's remembered
+	// route, for the subscription updated log line.
+	routeMemory string
+}
+
+// logSkippedNodes writes the itemised skipped-node detail to the
+// running log (searchable "subscription skipped" / "import
+// skipped"): one aggregate line plus one line per entry with
+// name/category/reason, never credentials or links. The UI
+// summary only shows the folded count line. Reminder entries
+// (VPN Gate notices) are logged but excluded from the fold count.
+func (a *App) logSkippedNodes(prefix, groupName string, skipped []node.SkippedNode) {
+	if len(skipped) == 0 {
+		return
+	}
+	reminders := 0
+	for _, sn := range skipped {
+		if sn.Category == "reminder" {
+			reminders++
+		}
+	}
+	a.appendLogLine(fmt.Sprintf("%s skipped group=%s count=%d reminder=%d summary=%s",
+		prefix, groupName, len(skipped)-reminders, reminders,
+		node.SkippedSummaryLine(skipped)))
+	for _, sn := range skipped {
+		a.appendLogLine(fmt.Sprintf("%s skipped group=%s category=%s name=%s reason=%s",
+			prefix, groupName, sn.Category, sn.Name, sn.Reason))
+	}
 }
 
 // fetchSubscription downloads and parses one subscription.
@@ -143,7 +174,20 @@ type fetchedSub struct {
 // keep the existing group untouched — an update must never
 // wipe a group to zero. Errors never embed the subscription
 // URL or its query token.
-func (a *App) fetchSubscription(rawURL string) (*fetchedSub, error) {
+// rememberedRoute returns the stored last-successful fetch
+// route for the subscription group with this URL, if any.
+func (a *App) rememberedRoute(rawURL string) diag.SubscriptionRoute {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, g := range a.groups {
+		if g.Kind == group.KindSubscription && g.URL == rawURL {
+			return diag.SubscriptionRoute(g.LastRoute)
+		}
+	}
+	return ""
+}
+
+func (a *App) fetchSubscription(rawURL string, preferred diag.SubscriptionRoute) (*fetchedSub, error) {
 	a.mu.Lock()
 	timeoutSec := a.settings.SubUpdateTimeoutSec
 	proxyEnabled := a.engine.Running()
@@ -155,9 +199,10 @@ func (a *App) fetchSubscription(rawURL string) (*fetchedSub, error) {
 	timeout := time.Duration(timeoutSec) * time.Second
 	var res node.ImportResult
 	result, err := diag.FetchSubscriptionRouted(rawURL, diag.SubscriptionFetchOptions{
-		Timeout:      timeout,
-		ProxyEnabled: proxyEnabled,
-		ProxyPort:    proxyPort,
+		Timeout:        timeout,
+		ProxyEnabled:   proxyEnabled,
+		ProxyPort:      proxyPort,
+		PreferredRoute: preferred,
 	}, func(b []byte) bool {
 		res = node.ParseImport(string(b))
 		return len(res.Nodes) > 0
@@ -219,7 +264,9 @@ func (a *App) fetchSubscription(rawURL string) (*fetchedSub, error) {
 	}
 	return &fetchedSub{
 		nodes: res.Nodes, skipped: res.Skipped, errors: res.Errors,
-		info: info, name: recognised, userAgent: ua, route: result.Route,
+		skippedNodes: res.SkippedNodes,
+		info:         info, name: recognised, userAgent: ua, route: result.Route,
+		routeMemory: result.MemoryOutcome(),
 	}, nil
 }
 
@@ -244,6 +291,7 @@ type ImportPreview struct {
 	NodeCount           int      `json:"nodeCount"`
 	Skipped             int      `json:"skipped"`
 	Errors              []string `json:"errors"`
+	SkippedLine         string   `json:"skippedLine,omitempty"`
 	Existing            bool     `json:"existing"`
 	ExistingGroupID     string   `json:"existingGroupId"` // same-URL group, dialog default target
 	DNSPreResolve       bool     `json:"dnsPreResolve"`   // checkbox initial state
@@ -284,7 +332,7 @@ func subscriptionDisplayName(name string, fetched *fetchedSub, existing, rawURL 
 // default checked; an existing group keeps its saved choice).
 func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := a.fetchSubscription(rawURL)
+	fetched, err := a.fetchSubscription(rawURL, a.rememberedRoute(rawURL))
 	if err != nil {
 		return ImportPreview{Errors: []string{err.Error()}}
 	}
@@ -306,7 +354,8 @@ func (a *App) PreviewSubscription(name, rawURL string) ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "subscription", Name: display,
 		NodeCount: len(fetched.nodes), Skipped: fetched.skipped,
-		Errors: fetched.errors, Existing: existing, ExistingGroupID: existingID, DNSPreResolve: opts.preResolve,
+		Errors: fetched.errors, SkippedLine: node.SkippedSummaryLine(fetched.skippedNodes),
+		Existing: existing, ExistingGroupID: existingID, DNSPreResolve: opts.preResolve,
 		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
 }
@@ -384,6 +433,10 @@ func (a *App) PreviewImportText(text string) ImportPreview {
 		if len(res.Errors) > 0 {
 			msg += "：" + strings.Join(res.Errors, "；")
 		}
+		if line := node.SkippedSummaryLine(res.SkippedNodes); line != "" {
+			msg += "；" + line
+		}
+		a.logSkippedNodes("import", "", res.SkippedNodes)
 		return ImportPreview{Errors: []string{msg}}
 	}
 	a.mu.Lock()
@@ -402,6 +455,7 @@ func (a *App) PreviewImportText(text string) ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "text", Name: manualName,
 		NodeCount: len(res.Nodes), Skipped: res.Skipped, Errors: res.Errors,
+		SkippedLine:   node.SkippedSummaryLine(res.SkippedNodes),
 		DNSPreResolve: opts.preResolve, AutoUpdate: opts.autoUpdate,
 		DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
@@ -489,7 +543,7 @@ func (a *App) CancelImportPreview(token string) {
 // existing group keeps its saved choice.
 func (a *App) AddSubscription(name, rawURL string) ImportSummary {
 	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := a.fetchSubscription(rawURL)
+	fetched, err := a.fetchSubscription(rawURL, a.rememberedRoute(rawURL))
 	if err != nil {
 		return ImportSummary{Errors: []string{err.Error()}}
 	}
@@ -555,10 +609,13 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 			if g.PreResolveEnabled() {
 				go a.preResolveGroup(g.ID)
 			}
+			a.logSkippedNodes("subscription", g.Name, fetched.skippedNodes)
 			return ImportSummary{
 				Added: added, Skipped: fetched.skipped + (len(fetched.nodes) - added),
 				Errors: fetched.errors, Total: len(a.nodes),
-				Message: fmt.Sprintf("导入完成：成功 %d 个节点到分组「%s」", added, g.Name),
+				Message:      fmt.Sprintf("导入完成：成功 %d 个节点到分组「%s」", added, g.Name),
+				SkippedLine:  node.SkippedSummaryLine(fetched.skippedNodes),
+				skippedNodes: fetched.skippedNodes,
 			}
 		}
 		g.URL = rawURL
@@ -593,6 +650,7 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 		g.SetDNSOverride(opts.dnsOverride)
 	}
 	msg := a.replaceGroupNodesLocked(g, fetched)
+	g.LastRoute = string(fetched.route) // route memory: latest success
 	a.saveNodesLocked()
 	if g.PreResolveEnabled() {
 		go a.preResolveGroup(g.ID) // DNS 预解析：后台 best-effort，不阻塞导入
@@ -611,9 +669,12 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 	if msg != "" {
 		verb += "；" + msg
 	}
+	a.logSkippedNodes("subscription", g.Name, fetched.skippedNodes)
 	return ImportSummary{
 		Added: len(fetched.nodes), Skipped: fetched.skipped,
 		Errors: fetched.errors, Total: len(a.nodes), Message: verb,
+		SkippedLine:  node.SkippedSummaryLine(fetched.skippedNodes),
+		skippedNodes: fetched.skippedNodes,
 	}
 }
 
@@ -624,7 +685,7 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 // it lands even with the running-log switch off — Beta1 failures
 // were invisible in both UI and log):
 //
-//	subscription updated group=<name> route=direct|doh-direct|proxy nodes=N changed=true|false chain_fronts_kept=x/y
+//	subscription updated group=<name> route=direct|doh-direct|proxy route_memory=hit|miss|updated nodes=N changed=true|false chain_fronts_kept=x/y
 //	subscription update failed group=<name> err=<category>: <route failures>
 //
 // The subscription URL and its query token are never logged.
@@ -643,7 +704,7 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	if !ok || g.Kind != group.KindSubscription {
 		return ImportSummary{Errors: []string{"订阅分组不存在"}}
 	}
-	fetched, err := a.fetchSubscription(g.URL)
+	fetched, err := a.fetchSubscription(g.URL, diag.SubscriptionRoute(g.LastRoute))
 	if err != nil {
 		a.appendLogLine(fmt.Sprintf("subscription update failed group=%s err=%s: %s",
 			g.Name, diag.ClassifySubscriptionError(err), err.Error()))
@@ -656,13 +717,14 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 		if a.groups[i].ID == id {
 			changed := node.FingerprintSetChanged(oldNodes, fetched.nodes)
 			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
+			a.groups[i].LastRoute = string(fetched.route)
 			// Fingerprint refs survive renames; migrate any
 			// legacy name/ID refs and report 勾选保留数.
 			_, kept, total := a.settings.MigrateChainFrontRefs(a.nodes)
 			a.saveSettingsLocked()
 			a.appendLogLine(fmt.Sprintf(
-				"subscription updated group=%s route=%s nodes=%d changed=%v chain_fronts_kept=%d/%d",
-				a.groups[i].Name, fetched.route, len(fetched.nodes), changed, kept, total))
+				"subscription updated group=%s route=%s route_memory=%s nodes=%d changed=%v chain_fronts_kept=%d/%d",
+				a.groups[i].Name, fetched.route, fetched.routeMemory, len(fetched.nodes), changed, kept, total))
 			a.saveNodesLocked()
 			go a.preResolveGroup(id) // DNS 预解析 after subscription update
 			changeText := "内容无变化"
@@ -707,10 +769,13 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 					"subscription chain fronts missing group=%s count=%d refs=%s",
 					a.groups[i].Name, len(missing), strings.Join(parts, ",")))
 			}
+			a.logSkippedNodes("subscription", a.groups[i].Name, fetched.skippedNodes)
 			return ImportSummary{
 				Added: len(fetched.nodes), Skipped: fetched.skipped,
 				Errors: fetched.errors, Total: len(a.nodes), Message: m,
-				Details: details,
+				Details:      details,
+				SkippedLine:  node.SkippedSummaryLine(fetched.skippedNodes),
+				skippedNodes: fetched.skippedNodes,
 			}
 		}
 	}
@@ -798,8 +863,10 @@ func (a *App) EditSubscription(id, name, rawURL string) ImportSummary {
 			if strings.TrimSpace(name) != "" {
 				a.groups[i].Name = strings.TrimSpace(name)
 			}
-			if strings.TrimSpace(rawURL) != "" {
+			if strings.TrimSpace(rawURL) != "" &&
+				strings.TrimSpace(rawURL) != a.groups[i].URL {
 				a.groups[i].URL = strings.TrimSpace(rawURL)
+				a.groups[i].LastRoute = "" // new panel: relearn route
 			}
 			a.saveNodesLocked()
 			return ImportSummary{Total: len(a.nodes), Message: "订阅已保存，点更新拉取节点"}
@@ -1482,10 +1549,13 @@ func (a *App) UpdateAllSubscriptions() ImportSummary {
 		total.Skipped += sum.Skipped
 		total.Errors = append(total.Errors, sum.Errors...)
 		total.Details = append(total.Details, sum.Details...)
+		total.skippedNodes = append(total.skippedNodes, sum.skippedNodes...)
 		if len(sum.Errors) == 0 {
 			okCount++
 		}
 	}
+	// One folded line across all airports, not one per group.
+	total.SkippedLine = node.SkippedSummaryLine(total.skippedNodes)
 	a.mu.Lock()
 	total.Total = len(a.nodes)
 	a.mu.Unlock()

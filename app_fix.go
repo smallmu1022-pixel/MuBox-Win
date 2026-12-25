@@ -363,6 +363,10 @@ func (a *App) PreviewClipboardImport() ImportPreview {
 		if len(res.Errors) > 0 {
 			msg += "：" + strings.Join(res.Errors, "；")
 		}
+		if line := node.SkippedSummaryLine(res.SkippedNodes); line != "" {
+			msg += "；" + line
+		}
+		a.logSkippedNodes("import", "", res.SkippedNodes)
 		return ImportPreview{Errors: []string{msg}}
 	}
 	a.mu.Lock()
@@ -379,8 +383,9 @@ func (a *App) PreviewClipboardImport() ImportPreview {
 	return ImportPreview{
 		Token: token, Kind: "text", Name: "自建节点",
 		NodeCount: len(res.Nodes), Skipped: res.Skipped,
-		Errors: res.Errors, DNSPreResolve: opts.preResolve,
-		AutoUpdate: opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
+		Errors: res.Errors, SkippedLine: node.SkippedSummaryLine(res.SkippedNodes),
+		DNSPreResolve: opts.preResolve,
+		AutoUpdate:    opts.autoUpdate, DNSPreResolveServer: opts.server, DNSOverride: opts.dnsOverride,
 	}
 }
 

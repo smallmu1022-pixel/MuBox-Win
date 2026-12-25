@@ -31,11 +31,21 @@ import (
 // inside each route. HTTP 429 stops everything at once (more
 // attempts only deepen rate limiting).
 //
+// Route memory (Beta3): each subscription group persists its
+// last successful route name; the next update tries that route
+// first and the remaining routes in the original order as
+// fallback, instead of every airport re-waiting through the
+// routes that timed out last time (Liu log 2026-12-25: ~13s per
+// airport, 63s total). A remembered proxy route while the
+// engine is stopped is simply absent from the route list —
+// skipped, never fake-waited. HTTP 429 still stops everything.
+//
 // Timeout allocation: the subscription timeout setting is the
-// TOTAL budget for one group, split direct 40% / doh-direct 30% /
-// proxy 30% (weights renormalised when a route is absent: no
-// proxy -> direct 40/70, doh-direct 30/70; IP-literal host
-// skips doh-direct). A hanging route can
+// TOTAL budget for one group, split by attempt order 40% / 30% /
+// 30% (weights renormalised when a route is absent: two routes
+// -> 40/70, 30/70; IP-literal host skips doh-direct). Without
+// route memory the order is direct/doh-direct/proxy, identical
+// to the original per-route weights. A hanging route can
 // therefore never starve the fallbacks, and a slow-but-working
 // panel still gets its route's full share because the first UA
 // attempt may use the whole route budget (fast failures like 403
@@ -76,6 +86,11 @@ type SubscriptionFetchOptions struct {
 	ProxyPort    int
 	// DoHEndpoints overrides DefaultSubscriptionDoHEndpoints.
 	DoHEndpoints []string
+	// PreferredRoute is the group's remembered last successful
+	// route ("" = no memory, original order). It is tried first
+	// when available; a remembered proxy route with the engine
+	// stopped is skipped outright.
+	PreferredRoute SubscriptionRoute
 
 	// Test hooks (unexported): fake route clients / host resolver.
 	clientForRoute func(route SubscriptionRoute) (*http.Client, error)
@@ -91,6 +106,31 @@ type SubscriptionFetchResult struct {
 	UA     string
 	Route  SubscriptionRoute
 	Client *http.Client
+	// PreferredRoute echoes the route memory fed in;
+	// PreferredAttempted is false when it was unavailable
+	// (proxy remembered but engine stopped, doh-direct for an
+	// IP-literal host) and therefore skipped.
+	PreferredRoute     SubscriptionRoute
+	PreferredAttempted bool
+}
+
+// MemoryOutcome classifies the fetch against route memory for
+// the log line: hit (remembered route succeeded first),
+// updated (no memory yet, or remembered route failed and a
+// fallback succeeded — caller persists Route as new memory),
+// miss (remembered route unavailable and skipped; caller still
+// persists Route as the latest success).
+func (r *SubscriptionFetchResult) MemoryOutcome() string {
+	switch {
+	case r.PreferredRoute == "":
+		return "updated"
+	case !r.PreferredAttempted:
+		return "miss"
+	case r.Route == r.PreferredRoute:
+		return "hit"
+	default:
+		return "updated"
+	}
 }
 
 func (r *SubscriptionFetchResult) Close() {
@@ -148,24 +188,45 @@ func subRoutes(rawURL string, opts SubscriptionFetchOptions) []SubscriptionRoute
 	if opts.ProxyEnabled && opts.ProxyPort > 0 {
 		routes = append(routes, RouteProxy)
 	}
+	// Route memory first, remaining routes keep original order
+	// as fallback. A preferred route that is not available
+	// (proxy while disconnected, doh-direct for IP host) is
+	// simply not in the list: skipped, never waited on.
+	if opts.PreferredRoute != "" {
+		for i, r := range routes {
+			if r == opts.PreferredRoute && i > 0 {
+				routes = append([]SubscriptionRoute{r},
+					append(routes[:i:i], routes[i+1:]...)...)
+				break
+			}
+		}
+	}
 	return routes
 }
 
-// routeBudgets splits total across routes by weight
-// direct:doh-direct:proxy = 40:30:30, renormalised.
+// routeBudgets splits total across routes by attempt order
+// 40:30:30, renormalised when fewer routes run. The first
+// attempted route (the remembered one, when present) gets the
+// largest share; total budget is unchanged.
 func routeBudgets(total time.Duration, routes []SubscriptionRoute) []time.Duration {
-	weights := map[SubscriptionRoute]int{RouteDirect: 40, RouteDoHDirect: 30, RouteProxy: 30}
+	positionWeights := []int{40, 30, 30}
+	weights := make([]int, len(routes))
 	sum := 0
-	for _, r := range routes {
-		sum += weights[r]
+	for i := range routes {
+		w := 30
+		if i < len(positionWeights) {
+			w = positionWeights[i]
+		}
+		weights[i] = w
+		sum += w
 	}
 	out := make([]time.Duration, len(routes))
 	used := time.Duration(0)
-	for i, r := range routes {
+	for i := range routes {
 		if i == len(routes)-1 {
 			out[i] = total - used
 		} else {
-			out[i] = total * time.Duration(weights[r]) / time.Duration(sum)
+			out[i] = total * time.Duration(weights[i]) / time.Duration(sum)
 			used += out[i]
 		}
 	}
@@ -191,6 +252,12 @@ func FetchSubscriptionRouted(rawURL string, opts SubscriptionFetchOptions,
 	}
 	routes := subRoutes(rawURL, opts)
 	budgets := routeBudgets(total, routes)
+	preferredAttempted := false
+	for _, r := range routes {
+		if r == opts.PreferredRoute && opts.PreferredRoute != "" {
+			preferredAttempted = true
+		}
+	}
 	var failures []string
 	var lastErr error
 	for i, route := range routes {
@@ -206,6 +273,8 @@ func FetchSubscriptionRouted(rawURL string, opts SubscriptionFetchOptions,
 		if ferr == nil {
 			return &SubscriptionFetchResult{
 				Body: body, Header: header, UA: ua, Route: route, Client: client,
+				PreferredRoute:     opts.PreferredRoute,
+				PreferredAttempted: preferredAttempted,
 			}, nil
 		}
 		client.CloseIdleConnections()

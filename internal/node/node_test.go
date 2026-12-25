@@ -47,13 +47,17 @@ func TestParseRejectsXHTTP(t *testing.T) {
 			t.Fatalf("error must say Win 版不支持 XHTTP, got %v", err)
 		}
 	}
-	// In a subscription, XHTTP entries surface as errors; other nodes
-	// still import (no silent drop, no fake node).
+	// In a subscription, XHTTP entries surface as structured
+	// skipped nodes (folded into one summary line, itemised in
+	// the log); other nodes still import (no silent drop, no
+	// fake node, no per-entry error lines).
 	res := ParseImport("vless://00000000-1111-2222-3333-444444444444@example.com:9163?security=reality&pbk=PUBKEY&type=xhttp#X\n" +
 		"trojan://secret@example.com:443?sni=example.com#OK\n")
-	if len(res.Nodes) != 1 || len(res.Errors) != 1 ||
-		!strings.Contains(res.Errors[0], "Win 版不支持 XHTTP") {
-		t.Fatalf("import with XHTTP wrong: nodes=%d errors=%v", len(res.Nodes), res.Errors)
+	if len(res.Nodes) != 1 || len(res.Errors) != 0 || len(res.SkippedNodes) != 1 ||
+		res.SkippedNodes[0].Category != "xhttp" ||
+		!strings.Contains(res.SkippedNodes[0].Reason, "Win 版不支持 XHTTP") {
+		t.Fatalf("import with XHTTP wrong: nodes=%d errors=%v skipped=%v",
+			len(res.Nodes), res.Errors, res.SkippedNodes)
 	}
 }
 

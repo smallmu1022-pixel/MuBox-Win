@@ -2138,3 +2138,31 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
 }
+
+/* ---------- 结果汇总对话框（Beta3：玻璃主题，替代原生 alert） ----------
+   复用 .overlay + .card.socksDialog 组件；底色/文字/边框/阴影全走
+   主题变量，浅色 :root 与深色 html[data-theme="dark"] /
+   prefers-color-scheme 两套变量自动跟随，确定按钮 .primaryBtn
+   用 --accent-grad 主题强调色。长行框内换行不溢出。 */
+.resultDialog {
+  width: min(460px, 94vw); padding: 20px 22px 16px;
+  background: var(--surface-strong); color: var(--text);
+  border: 1px solid var(--border); border-radius: 20px;
+  box-shadow: var(--shadow);
+  font-family: inherit;
+}
+.resultDialog h2 {
+  font-size: 17px; font-weight: 700; color: var(--text);
+  margin: 0 0 12px;
+}
+.resultBody {
+  font-size: 14px; line-height: 1.65; color: var(--text);
+  max-height: 62vh; overflow-y: auto;
+  overflow-wrap: anywhere; word-break: break-word;
+}
+.resultBody .resultLine { margin: 0 0 8px; white-space: pre-line; }
+.resultBody .resultLine.warn { color: var(--amber-text); }
+.resultBody .resultLine.mutedLine { color: var(--muted); }
+.resultBody .resultLine.errorLine { color: var(--danger); }
+.resultActions { justify-content: flex-end; margin: 14px 0 0; }
+.resultActions .primaryBtn { min-width: 96px; border-radius: 12px; }
