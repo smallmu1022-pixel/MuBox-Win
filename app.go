@@ -150,6 +150,10 @@ type App struct {
 	lastChainProbeFail  bool
 	lastChainProbeMs    int64
 	lastChainProbeExit  string
+	// lastAdvisorSnapshotLog dedupes the advisor snapshot
+	// evidence log line (dns_strategy/ip_family_known/has_ipv4/
+	// has_ipv6) to one line per change.
+	lastAdvisorSnapshotLog string
 	// Pending verified update installer awaiting the user's
 	// confirm-to-install (download first, disconnect+quit only
 	// after confirmation). Path never comes from the frontend.
@@ -1800,13 +1804,28 @@ func (a *App) migrateIdentityLocked() {
 		if ms, ok := a.delays[n.LegacyID()]; ok {
 			if _, has := a.delays[n.ID()]; !has {
 				a.delays[n.ID()] = ms
+				if a.advisorHist.DelayAt == nil {
+					a.advisorHist.DelayAt = map[string]int64{}
+				}
+				if a.advisorHist.DelayErrKind == nil {
+					a.advisorHist.DelayErrKind = map[string]string{}
+				}
+				if at, hasAt := a.advisorHist.DelayAt[n.LegacyID()]; hasAt {
+					a.advisorHist.DelayAt[n.ID()] = at
+				}
+				if kind, hasKind := a.advisorHist.DelayErrKind[n.LegacyID()]; hasKind {
+					a.advisorHist.DelayErrKind[n.ID()] = kind
+				}
 			}
 			delete(a.delays, n.LegacyID())
+			delete(a.advisorHist.DelayAt, n.LegacyID())
+			delete(a.advisorHist.DelayErrKind, n.LegacyID())
 			changed = true
 		}
 	}
 	if changed {
 		a.saveDelaysLocked()
+		a.saveAdvisorHistoryLocked()
 	}
 }
 
