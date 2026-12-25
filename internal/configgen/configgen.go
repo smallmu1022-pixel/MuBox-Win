@@ -140,16 +140,8 @@ type Options struct {
 	ServerIP map[string]string
 	// ClashAPI enables the local clash_api controller used for traffic
 	// counters and current-front display. Loopback only.
-	ClashAPI    bool
-	MixedListen string // main mixed inbound, always loopback in app use
-	// LAN share inbound (Beta5): separate mixed inbound on
-	// 0.0.0.0:LANPort so auth never applies to local apps using
-	// the main loopback mixed port. LANUsername/LANPassword both
-	// set = auth required on lan-in only; empty = 免密.
-	LANEnabled      bool
-	LANPort         int // 0 = MixedPort+1
-	LANUsername     string
-	LANPassword     string
+	ClashAPI        bool
+	MixedListen     string // default 127.0.0.1; 0.0.0.0 when LAN allowed
 	DefaultRule     string // smart-mode final: direct|proxy|reject
 	BypassLAN       *bool  // nil = true (private IPs direct)
 	LocalDNS        string // DoH URL for direct/bootstrap
@@ -363,25 +355,6 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"type": "mixed", "tag": "mixed-in",
 		"listen": mixedListen(opts), "listen_port": opts.MixedPort, "reuse_addr": true,
 	}}
-	if opts.LANEnabled {
-		lanPort := opts.LANPort
-		if lanPort == 0 {
-			lanPort = opts.MixedPort + 1
-		}
-		if lanPort < 1 || lanPort > 65535 || lanPort == opts.MixedPort {
-			return nil, fmt.Errorf("局域网共享端口无效: %d（不能与代理端口 %d 相同）", lanPort, opts.MixedPort)
-		}
-		lanIn := map[string]any{
-			"type": "mixed", "tag": "lan-in",
-			"listen": "0.0.0.0", "listen_port": lanPort, "reuse_addr": true,
-		}
-		if opts.LANUsername != "" && opts.LANPassword != "" {
-			lanIn["users"] = []map[string]any{{
-				"username": opts.LANUsername, "password": opts.LANPassword,
-			}}
-		}
-		inbounds = append(inbounds, lanIn)
-	}
 	if opts.TUNEnabled {
 		tunIn := map[string]any{
 			"type": "tun", "tag": "tun-in",
@@ -423,7 +396,7 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 	// process/rule-set rules, private direct, final proxy.
 	rules := []map[string]any{
 		{"inbound": []string{"tun-in"}, "port": 53, "action": "hijack-dns"},
-		{"inbound": []string{"tun-in", "mixed-in", "lan-in"}, "action": "sniff", "timeout": "35ms", "sniffer": []string{"tls", "http", "quic"}},
+		{"inbound": []string{"tun-in", "mixed-in"}, "action": "sniff", "timeout": "35ms", "sniffer": []string{"tls", "http", "quic"}},
 		{"protocol": "dns", "action": "hijack-dns"},
 	}
 	if opts.ICMPEcho {
@@ -837,85 +810,6 @@ func delayLogLevel(logOutputPath string) string {
 		return "info"
 	}
 	return "warn"
-}
-
-// Fluency test core ports (Beta5 全机场流畅度推荐): distinct from
-// the delay core (19090/19091) and the main core so a fluency run
-// never collides with a delay sweep or the live connection.
-const (
-	FluencyClashPort = 19092
-	FluencyMixedPort = 19093
-)
-
-// GenerateFluencyTest builds the throwaway core for measuring
-// candidate fronts through the real exit: exit outbound test-0
-// detours through selector test-0-front-sel whose members are the
-// candidate fronts (test-0-front-i), route final is test-0 and
-// the mixed inbound listens on FluencyMixedPort, so an HTTP client
-// via that proxy measures computer -> candidate front -> exit ->
-// target, exactly the browsing path, while the user's live
-// connection and checked set stay untouched. The urltest member
-// from the delay config is removed: it would probe every
-// candidate on its own schedule and pollute the measurement.
-// Stopping this core is the restore step; nothing in the main
-// config ever changes during a fluency run.
-func GenerateFluencyTest(exit *node.Node, candidates []*node.Node, testURL string, serverIP map[string]string) ([]byte, error) {
-	if exit == nil {
-		return nil, fmt.Errorf("流畅度测速没有出口节点")
-	}
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("流畅度测速没有候选前置")
-	}
-	raw, _, err := GenerateDelayTestWithChain(
-		[]*node.Node{exit}, FluencyClashPort, testURL,
-		map[string][]*node.Node{exit.Name: candidates}, serverIP)
-	if err != nil {
-		return nil, err
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, err
-	}
-	// Route everything from the mixed inbound through the chain.
-	if route, ok := cfg["route"].(map[string]any); ok {
-		route["final"] = "test-0"
-	}
-	if inbounds, ok := cfg["inbounds"].([]any); ok {
-		for _, in := range inbounds {
-			if m, ok := in.(map[string]any); ok {
-				m["listen_port"] = FluencyMixedPort
-			}
-		}
-	}
-	// Drop the urltest group and its selector membership; with a
-	// single candidate there is no selector (direct detour) and
-	// nothing to pin.
-	if outbounds, ok := cfg["outbounds"].([]any); ok {
-		kept := outbounds[:0]
-		for _, ob := range outbounds {
-			m, _ := ob.(map[string]any)
-			if m == nil {
-				continue
-			}
-			if m["type"] == "urltest" {
-				continue
-			}
-			if m["tag"] == "test-0-front-sel" {
-				if members, ok := m["outbounds"].([]any); ok {
-					filtered := members[:0]
-					for _, member := range members {
-						if member != "test-0-front" {
-							filtered = append(filtered, member)
-						}
-					}
-					m["outbounds"] = filtered
-				}
-			}
-			kept = append(kept, ob)
-		}
-		cfg["outbounds"] = kept
-	}
-	return json.MarshalIndent(cfg, "", "  ")
 }
 
 // ChainText renders the small chain line under the connect button:

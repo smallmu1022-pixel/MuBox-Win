@@ -79,21 +79,14 @@ type Settings struct {
 	RuleSets          map[string]bool `json:"ruleSets"`
 	RunningLog        bool            `json:"runningLog"` // default off
 	// Android-layout settings (连接与启动/路由设置/DNS 设置/设置组).
-	FollowSystem bool   `json:"followSystem"`
-	HideExitIP   bool   `json:"hideExitIp"`
-	NodeSortMode string `json:"nodeSortMode"` // delay|name|country|default
-	NodeLayout   int    `json:"nodeLayout"`   // node list columns: 1|2|4 (Liu layout button)
-	AutoConnect  bool   `json:"autoConnect"`
-	CloseToTray  bool   `json:"closeToTray"`
-	ProxyPort    int    `json:"proxyPort"`
-	AllowLAN     bool   `json:"allowLan"`
-	// LAN share (Beta5 QR): separate LAN inbound on EffectiveLANPort.
-	// LANAuthMode none|password; credentials are local-only
-	// (settings.json 0600), never logged/reported/backed up.
-	LANAuthMode           string `json:"lanAuthMode"`
-	LANUsername           string `json:"lanUsername,omitempty"`
-	LANPassword           string `json:"lanPassword,omitempty"`
-	LANPort               int    `json:"lanPort,omitempty"` // 0 = ProxyPort+1
+	FollowSystem          bool   `json:"followSystem"`
+	HideExitIP            bool   `json:"hideExitIp"`
+	NodeSortMode          string `json:"nodeSortMode"` // delay|name|country|default
+	NodeLayout            int    `json:"nodeLayout"`   // node list columns: 1|2|4 (Liu layout button)
+	AutoConnect           bool   `json:"autoConnect"`
+	CloseToTray           bool   `json:"closeToTray"`
+	ProxyPort             int    `json:"proxyPort"`
+	AllowLAN              bool   `json:"allowLan"`
 	LatencyConcurrency    int    `json:"latencyConcurrency"`
 	LatencyTimeout        int    `json:"latencyTimeout"` // ms
 	DefaultRule           string `json:"defaultRule"`    // direct|proxy|reject
@@ -229,14 +222,6 @@ func (s *Settings) Normalize() {
 	}
 	if s.ProxyPort < 1 || s.ProxyPort > 65535 {
 		s.ProxyPort = 2080
-	}
-	if s.LANAuthMode != "password" {
-		s.LANAuthMode = "none"
-	}
-	s.LANUsername = strings.TrimSpace(s.LANUsername)
-	s.LANPassword = strings.TrimSpace(s.LANPassword)
-	if s.LANPort < 0 || s.LANPort > 65535 || s.LANPort == s.ProxyPort {
-		s.LANPort = 0
 	}
 	if s.LatencyConcurrency < 1 {
 		s.LatencyConcurrency = 5
@@ -842,16 +827,4 @@ func (s Settings) ResolveProcessExits(nodes []*node.Node) ([]ResolvedExit, error
 		out = append(out, ResolvedExit{Process: e.Process, Node: n})
 	}
 	return out, nil
-}
-
-// EffectiveLANPort is the LAN share inbound port: explicit LANPort,
-// else ProxyPort+1 (the main mixed inbound stays loopback-only).
-func (s Settings) EffectiveLANPort() int {
-	if s.LANPort >= 1 && s.LANPort <= 65535 && s.LANPort != s.ProxyPort {
-		return s.LANPort
-	}
-	if s.ProxyPort >= 1 && s.ProxyPort < 65535 {
-		return s.ProxyPort + 1
-	}
-	return 2081
 }

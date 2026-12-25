@@ -22,7 +22,6 @@ const (
 	MaxFrontFails   = 500
 	MaxChainEvents  = 300
 	MaxSessions     = 50
-	MaxFluencyRuns  = 20
 	MaxDelayStamps  = 2000
 	delayStaleAfter = 24 * 3600 // seconds; older delay = 过期
 )
@@ -107,7 +106,6 @@ type History struct {
 	Ignored      map[string]int64 `json:"ignored,omitempty"` // advice ID -> ignored at
 	LastAdoption *Adoption        `json:"lastAdoption,omitempty"`
 	LastBackupAt int64            `json:"lastBackupAt,omitempty"`
-	Fluency      []FluencyRun     `json:"fluency,omitempty"`
 }
 
 // Trim enforces every cap in place (oldest first). Called by the
@@ -124,9 +122,6 @@ func (h *History) Trim() {
 	}
 	if len(h.Sessions) > MaxSessions {
 		h.Sessions = h.Sessions[len(h.Sessions)-MaxSessions:]
-	}
-	if len(h.Fluency) > MaxFluencyRuns {
-		h.Fluency = h.Fluency[len(h.Fluency)-MaxFluencyRuns:]
 	}
 	if len(h.DelayAt) > MaxDelayStamps {
 		type kv struct {
@@ -347,16 +342,10 @@ func securityAdvices(s Snapshot) []Advice {
 			Action:         gotoAction("nodes", "打开节点列表", "打开节点列表页查看订阅分组，不会自动修改。")})
 	}
 	if s.AllowLAN {
-		evidence := "局域网共享端口免密开放，同网设备扫码或手动填写即可用你的出口上网（消耗机场与出口流量），公共 Wi-Fi 下尤其危险。"
-		recommendation := "不用共享就到设置里关掉「允许来自局域网的连接」；要用也只在自家网络开，或切到账号密码模式。"
-		if s.LANAuthMode == "password" {
-			evidence = "局域网共享已开启且为账号密码模式：同网设备需扫码导入（二维码含账号密码）才能用你的出口上网，公共 Wi-Fi 下仍不建议开启。"
-			recommendation = "二维码别发给外人；怀疑泄露就在连接设置里重置密码。不用共享就关掉「允许来自局域网的连接」。"
-		}
 		out = append(out, Advice{ID: "security_allow_lan", Rule: "SECURITY", Severity: SeverityInfo,
 			Title:          "局域网共享已开启",
-			Evidence:       evidence,
-			Recommendation: recommendation,
+			Evidence:       "混合代理端口对局域网开放，同网设备可直接用你的出口上网（消耗机场与出口流量），公共 Wi-Fi 下尤其危险。",
+			Recommendation: "不用共享就到设置里关掉「允许局域网连接」；要用也只在自家网络开。",
 			Action:         gotoAction("connect", "打开连接设置", "打开连接与启动页查看局域网共享开关，不会自动修改。")})
 	}
 	if s.NowUnix > 0 {

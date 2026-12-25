@@ -135,7 +135,7 @@ const I18N = {
     autoStartNoConnect: "开机自启不连接", autoStartNoConnectSub: "登录后以管理员权限静默驻托盘、不自动连接，打开不再弹授权",
     closeToTray: "关闭窗口最小化到托盘", closeToTraySub: "连接中点关闭隐藏到托盘保连接；未连接点关闭直接退出",
     proxyPort: "代理端口", proxyPortSub: "本地 Mixed 代理端口，改动需重连",
-    allowLan: "允许来自局域网的连接", allowLanSub: "独立局域网端口（代理端口+1），扫码给同网设备用",
+    allowLan: "允许来自局域网的连接", allowLanSub: "代理端口监听局域网地址",
     latencyConcurrency: "延迟测试并发数", latencyConcurrencySub: "一键测速时同时测试的节点数",
     latencyTimeout: "延迟超时时间 (ms)", latencyTimeoutSub: "单个节点测速超时",
     routeMode: "路由模式", routeModeSub: "切换后需重连生效",
@@ -325,7 +325,7 @@ const I18N = {
     autoStartNoConnect: "Start at Logon Without Connecting", autoStartNoConnectSub: "Starts elevated in the tray at logon without connecting; no UAC prompt when opening",
     closeToTray: "Close to Tray", closeToTraySub: "Connected: close hides to tray, connection stays up. Disconnected: close quits",
     proxyPort: "Proxy Port", proxyPortSub: "Local mixed proxy port; reconnect to apply",
-    allowLan: "Allow LAN Connections", allowLanSub: "Separate LAN port (proxy port + 1); scan QR on other devices",
+    allowLan: "Allow LAN Connections", allowLanSub: "Listen on LAN addresses for the proxy port",
     latencyConcurrency: "Delay Test Concurrency", latencyConcurrencySub: "Nodes tested at once in Test All",
     latencyTimeout: "Delay Timeout (ms)", latencyTimeoutSub: "Per-node delay test timeout",
     routeMode: "Routing Mode", routeModeSub: "Reconnect to apply after switching",
@@ -655,10 +655,6 @@ function normalizeSettings(s) {
   s.closeToTray = bool(s.closeToTray, true);
   s.proxyPort = num(s.proxyPort, 2080);
   s.allowLan = bool(s.allowLan, false);
-  s.lanAuthMode = s.lanAuthMode === "password" ? "password" : "none";
-  s.lanUsername = typeof s.lanUsername === "string" ? s.lanUsername : "";
-  s.lanPassword = typeof s.lanPassword === "string" ? s.lanPassword : "";
-  s.lanPort = (typeof s.lanPort === "number" && s.lanPort > 0) ? s.lanPort : 0;
   s.latencyConcurrency = num(s.latencyConcurrency, 5);
   s.latencyTimeout = num(s.latencyTimeout, 5000);
   s.defaultRule = ["direct", "proxy", "block"].includes(s.defaultRule) ? s.defaultRule : "proxy";
@@ -1204,7 +1200,6 @@ function renderAdvisorBadge() {
 function syncAdvisorAnim() {
   document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
 }
-syncAdvisorAnim(); // 启动归一化：trayHidden 初始 false、窗口可见时确保不误暂停
 async function refreshAdvisor() {
   if (agentBusy || document.hidden || trayHidden) return;
   if (!hasMethod("GetAdvisorSuggestions")) return;
@@ -1403,11 +1398,6 @@ async function refreshAdvisorTools() {
     const ex = await App().GetAdvisorExtras();
     if ($("agentPatrolToggle")) $("agentPatrolToggle").checked = !!ex.patrolEnabled;
     if ($("agentPatrolInterval")) $("agentPatrolInterval").value = String(ex.patrolIntervalMin || 10);
-    const fluBtn = $("agentFluencyBtn");
-    if (fluBtn && !fluencyRunning) {
-      fluBtn.disabled = !ex.fluencyAvailable;
-      fluBtn.title = ex.fluencyAvailable ? "测全部机场，推荐最优 6 个前置" : (ex.fluencyReason || "");
-    }
     const undo = $("agentUndoBtn");
     if (undo) {
       undo.hidden = !ex.canUndo;
@@ -1471,124 +1461,6 @@ if ($("agentReportBtn")) $("agentReportBtn").onclick = () => run(async () => {
   if (!hasMethod("ExportAdvisorReport")) return;
   const msg = await App().ExportAdvisorReport();
   if (msg) showToast(msg, String(msg).includes("失败") ? "error" : "success");
-});
-
-/* ---------- 全机场流畅度推荐（Beta5） ----------
-   后端测全部机场->前12整链实测->综合分推荐6；前端只展示
-   进度与推荐卡，用户点确定才调 ApplyAdvisorFluency 替换勾选。 */
-let fluencyRunning = false;
-let fluencyRecommended = [];
-function renderFluencyResult(res) {
-  const box = $("agentFluencyResult");
-  if (!box) return;
-  box.textContent = "";
-  fluencyRecommended = (res && Array.isArray(res.recommended)) ? res.recommended : [];
-  if (!res || !res.ok) {
-    box.hidden = false;
-    const div = document.createElement("div");
-    div.className = "agentExplainResult";
-    div.textContent = (res && res.message) || "流畅度测速失败";
-    box.appendChild(div);
-    return;
-  }
-  box.hidden = false;
-  const card = document.createElement("div");
-  card.className = "card agentCard agentFluencyCard";
-  const head = document.createElement("div"); head.className = "agentCardHead";
-  const tag = document.createElement("span"); tag.className = "agentTag info"; tag.textContent = "推荐";
-  const title = document.createElement("span"); title.className = "agentCardTitle";
-  title.textContent = "流畅度最优 " + fluencyRecommended.length + " 个前置（出口 " + (res.exitName || "") + "）";
-  head.append(tag, title);
-  const ev = document.createElement("p"); ev.className = "agentEvidence";
-  ev.textContent = "综合分 = 吞吐 60% + 抖动 25% + 热延迟 15%（整链实测：电脑→前置→出口→测试服务器下行）；同机场最多 2 个、尽量不同地区。" +
-    (res.currentAvg >= 0
-      ? "当前勾选组合在实测候选中的平均分 " + res.currentAvg.toFixed(1) + "，推荐组合平均分 " + res.recommendAvg.toFixed(1) + "。"
-      : "当前勾选前置不在实测前 12 里，无对比分。") +
-    (res.shortfall ? res.shortfall + "。" : "");
-  card.append(head, ev);
-  const table = document.createElement("table"); table.className = "agentFluencyTable";
-  const thead = document.createElement("tr");
-  ["前置", "机场", "吞吐", "抖动", "热延迟", "综合分"].forEach((h) => {
-    const th = document.createElement("th"); th.textContent = h; thead.appendChild(th);
-  });
-  table.appendChild(thead);
-  const recIDs = new Set(fluencyRecommended.map((c) => c.id));
-  (res.candidates || []).forEach((c) => {
-    const tr = document.createElement("tr");
-    if (recIDs.has(c.id)) tr.className = "agentFluencyPicked";
-    const cells = [
-      (recIDs.has(c.id) ? "✓ " : "") + c.name + (c.checked ? "（当前勾选）" : ""),
-      c.group || "",
-      c.ok ? c.throughputMbps.toFixed(1) + " Mbps" : ("失败：" + (c.errKind || "")),
-      c.ok ? c.jitterMs + " ms" : "—",
-      c.ok ? c.hotMs + " ms" : "—",
-      c.ok ? c.score.toFixed(1) : "—",
-    ];
-    cells.forEach((v) => {
-      const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
-    });
-    table.appendChild(tr);
-  });
-  card.appendChild(table);
-  const btns = document.createElement("div"); btns.className = "agentCardBtns";
-  const apply = document.createElement("button");
-  apply.type = "button"; apply.className = "primaryBtn";
-  apply.textContent = "确定使用这 " + fluencyRecommended.length + " 个";
-  apply.onclick = () => run(async () => {
-    const names = fluencyRecommended.map((c) => c.name).join("、");
-    if (!await showConfirmDialog("猫猫顾问",
-      "把出口「" + (res.exitName || "") + "」的链式前置勾选替换为推荐的 " +
-      fluencyRecommended.length + " 个？\n" + names +
-      "\n已连接时会重连整链（短暂断流），之后内核在这 " + fluencyRecommended.length +
-      " 个里自动选优。采纳后可在顾问页撤销。")) return;
-    apply.disabled = true;
-    try {
-      const r = await App().ApplyAdvisorFluency(fluencyRecommended.map((c) => c.id));
-      if (r && r.status && typeof r.status === "object" && "connected" in r.status) renderStatus(r.status);
-      if (r && r.ok) advisorNod(apply);
-      await showMessageDialog("猫猫顾问", [(r && r.message) || ""],
-        { kind: r && r.ok ? "success" : "error" });
-      if (r && r.ok) {
-        box.hidden = true; box.textContent = ""; fluencyRecommended = [];
-        await refresh(); await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
-      }
-    } finally { apply.disabled = false; }
-  });
-  const dismiss = document.createElement("button");
-  dismiss.type = "button"; dismiss.className = "smallBtn"; dismiss.textContent = "不用，保留当前勾选";
-  dismiss.onclick = () => { box.hidden = true; box.textContent = ""; fluencyRecommended = []; };
-  btns.append(apply, dismiss);
-  card.appendChild(btns);
-  box.appendChild(card);
-}
-if ($("agentFluencyBtn")) $("agentFluencyBtn").onclick = () => run(async () => {
-  if (fluencyRunning || !hasMethod("RunAdvisorFluency")) return;
-  if (!await showConfirmDialog("测流畅度并推荐",
-    "测全部机场节点延迟取前 12，逐个走当前出口整链实测下行吞吐/抖动/热延迟，推荐最优 6 个前置。\n" +
-    "流量约 ≤12MB，约 1–2 分钟；独立测速核心实测，不影响当前连接与勾选，测完你点确定才替换。\n" +
-    "建议不在下载大文件时测（共用带宽会拉低吞吐数值）。开始？")) return;
-  fluencyRunning = true;
-  setAdvisorThinking(1);
-  const btn = $("agentFluencyBtn"), cancelBtn = $("agentFluencyCancelBtn"), prog = $("agentFluencyProgress");
-  btn.disabled = true; cancelBtn.hidden = false;
-  prog.hidden = false; prog.textContent = "准备测速…";
-  try {
-    const res = await App().RunAdvisorFluency();
-    renderFluencyResult(res);
-  } catch (e) {
-    renderFluencyResult({ ok: false, message: "流畅度测速失败：" + errText(e) });
-  } finally {
-    fluencyRunning = false;
-    setAdvisorThinking(-1);
-    cancelBtn.hidden = true;
-    prog.hidden = true;
-    refreshAdvisorTools();
-  }
-});
-if ($("agentFluencyCancelBtn")) $("agentFluencyCancelBtn").onclick = () => run(async () => {
-  if (hasMethod("CancelAdvisorFluency")) await App().CancelAdvisorFluency();
-  const prog = $("agentFluencyProgress");
-  if (prog) prog.textContent = "正在取消…";
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && currentPage === "agent") goBackPage();
@@ -2513,10 +2385,6 @@ try {
     window.runtime.EventsOn("advisor-patrol", (ev) => {
       if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
     });
-    window.runtime.EventsOn("advisor-fluency", (ev) => {
-      const prog = $("agentFluencyProgress");
-      if (prog && ev && ev.message) { prog.hidden = false; prog.textContent = String(ev.message); }
-    });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });
@@ -2762,105 +2630,7 @@ function bindText(id, key) {
 bindSwitch("autoConnect", "autoConnect");
 bindSwitch("closeToTray", "closeToTray");
 bindNumber("proxyPort", "proxyPort", 1, 65535);
-/* Beta5 局域网共享扫码卡：协议/登录方式两种，认证只作用于
-   独立 LAN 入站（代理端口+1），本机混合端口恒免密。 */
-let lanProtocol = "socks5";
-let lanShareInfo = null;
-function lanManualHTML(info) {
-  if (!info || info.protocol !== "http") {
-    return "系统 WiFi 代理只支持 HTTP：请切到上方 HTTP 协议再按手动步骤填，或在手机装代理 APP 扫 SOCKS5 码。";
-  }
-  const auth = info.authMode === "password"
-    ? "<br>账号密码模式：系统弹出认证时填卡片上的账号/密码（部分机型系统代理不支持认证，连不上就改免密或装 APP）。"
-    : "";
-  return "安卓：长按当前 WiFi → 修改网络 → 高级选项 → 代理选「手动」→ 主机名填 " + info.ip + "，端口填 " + info.port + "。"
-    + "<br>iOS：WiFi 详情 → 配置代理 → 手动 → 服务器填 " + info.ip + "，端口填 " + info.port + "。"
-    + auth
-    + "<br>仅当前 WiFi 生效；部分 APP 不走系统代理；UDP/游戏不支持。电脑需保持连接，换 WiFi 后记得改回无代理。";
-}
-async function refreshLANShare() {
-  const card = $("lanShareCard");
-  if (!card) return;
-  const on = !!(settings && settings.allowLan);
-  card.hidden = !on;
-  if (!on) return;
-  if (!hasMethod("GetLANShareInfo")) {
-    $("lanShareError").hidden = false;
-    $("lanShareError").textContent = "此构建不支持局域网扫码。";
-    return;
-  }
-  const info = await App().GetLANShareInfo(lanProtocol, "");
-  lanShareInfo = info;
-  $("lanProtoSocks").classList.toggle("active", lanProtocol === "socks5");
-  $("lanProtoHttp").classList.toggle("active", lanProtocol === "http");
-  $("lanAuthNone").classList.toggle("active", info.authMode !== "password");
-  $("lanAuthPassword").classList.toggle("active", info.authMode === "password");
-  $("lanResetBtn").hidden = info.authMode !== "password";
-  const err = $("lanShareError");
-  err.hidden = !info.error;
-  err.textContent = info.error || "";
-  const img = $("lanQrImg");
-  img.hidden = !info.qrDataUrl;
-  if (info.qrDataUrl) img.src = info.qrDataUrl;
-  let meta = "";
-  if (info.ip) {
-    meta = "地址 " + info.ip + " · 端口 " + info.port + " · 协议 " + (info.protocol === "http" ? "HTTP" : "SOCKS5")
-      + " · " + (info.authMode === "password" ? "账号密码" : "免密");
-    if (info.authMode === "password" && info.username) {
-      meta += "<br>账号 " + info.username + " · 密码 " + info.password;
-    }
-    if (info.ips && info.ips.length > 1) meta += "<br>本机多个局域网地址：" + info.ips.join(" / ") + "（二维码用第一个）";
-  }
-  $("lanShareMeta").innerHTML = meta;
-  $("lanShareLink").textContent = info.link || "";
-  $("lanShareHint").textContent = (info.connected ? "" : "当前未连接：二维码可先扫码导入，电脑连接后才能上网。")
-    + (info.authMode === "password"
-      ? "二维码含账号密码，别发给外人；重置密码后旧码失效（需重连生效）。仅自家网络开启。"
-      : "免密模式：同网谁扫到谁能用你的出口。仅自家网络开启，公共 Wi-Fi 别开。")
-    + "改动需重连生效。";
-  $("lanManualBody").innerHTML = lanManualHTML(info);
-}
-$("allowLan").onchange = () => run(async () => {
-  if (!settings) return;
-  settings.allowLan = $("allowLan").checked;
-  await saveSettings();
-  await refreshLANShare();
-});
-$("lanProtoSocks").onclick = () => run(async () => { lanProtocol = "socks5"; await refreshLANShare(); });
-$("lanProtoHttp").onclick = () => run(async () => { lanProtocol = "http"; await refreshLANShare(); });
-$("lanAuthNone").onclick = () => run(async () => {
-  if (!hasMethod("SetLANAuthMode")) return;
-  const info = await App().SetLANAuthMode("none");
-  if (settings) settings.lanAuthMode = "none";
-  await refreshLANShare();
-  if (info && info.needsReconnect) setMessage("已切免密，重连后生效");
-});
-$("lanAuthPassword").onclick = () => run(async () => {
-  if (!hasMethod("SetLANAuthMode")) return;
-  const info = await App().SetLANAuthMode("password");
-  if (settings) { settings.lanAuthMode = "password"; settings.lanUsername = info.username || settings.lanUsername; settings.lanPassword = info.password || settings.lanPassword; }
-  await refreshLANShare();
-  if (info && info.needsReconnect) setMessage("已切账号密码，重连后生效");
-});
-$("lanResetBtn").onclick = () => run(async () => {
-  if (!hasMethod("ResetLANPassword")) return;
-  const info = await App().ResetLANPassword();
-  if (settings) { settings.lanUsername = info.username || settings.lanUsername; settings.lanPassword = info.password || settings.lanPassword; }
-  await refreshLANShare();
-  setMessage(info && info.needsReconnect ? "密码已重置，旧码失效；重连后新密码生效" : "密码已重置，旧码失效");
-});
-$("lanRefreshBtn").onclick = () => run(async () => { await refreshLANShare(); });
-$("lanCopyBtn").onclick = () => run(async () => {
-  const link = lanShareInfo && lanShareInfo.link;
-  if (!link) { setMessage("暂无可复制的链接"); return; }
-  try { await navigator.clipboard.writeText(link); setMessage("链接已复制"); }
-  catch (e) {
-    const ta = document.createElement("textarea");
-    ta.value = link; document.body.appendChild(ta); ta.select();
-    document.execCommand("copy"); ta.remove();
-    setMessage("链接已复制");
-  }
-});
+bindSwitch("allowLan", "allowLan");
 bindNumber("latencyConcurrency", "latencyConcurrency", 1, 100);
 bindNumber("latencyTimeout", "latencyTimeout", 100);
 bindSwitch("blockQuic", "blockQuic");
@@ -2967,7 +2737,6 @@ function syncSettingsUI() {
   $("closeToTray").checked = settings.closeToTray;
   $("proxyPort").value = settings.proxyPort;
   $("allowLan").checked = settings.allowLan;
-  refreshLANShare();
   $("latencyConcurrency").value = settings.latencyConcurrency;
   $("latencyTimeout").value = settings.latencyTimeout;
   $("blockQuic").checked = settings.blockQuic;

@@ -155,7 +155,6 @@ type Snapshot struct {
 	// scheme only, never the URL or token.
 	Subscriptions []SubInfo `json:"subscriptions,omitempty"`
 	AllowLAN      bool      `json:"allowLan,omitempty"`
-	LANAuthMode   string    `json:"lanAuthMode,omitempty"` // none|password, never credentials
 	// History is the capped local advisor history (tier 1 data
 	// foundation). Empty on first run: trend rules stay silent
 	// instead of inventing a past.

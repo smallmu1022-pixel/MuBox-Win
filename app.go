@@ -135,16 +135,11 @@ type App struct {
 	pinFallbackUsed bool
 	// Advisor three-tier state (app_advisor.go): capped local
 	// history, patrol streak, current connection session.
-	advisorHist agent.History
-	patrolState agent.PatrolState
-	patrolStop  chan struct{}
-	// Fluency recommendation run (app_recommend.go): one at a
-	// time, cancellable; the throwaway test core never touches
-	// the live connection or the checked front set.
-	fluencyRunning bool
-	fluencyCancel  context.CancelFunc
-	curSession     *agent.Session
-	sessionClose   string // reason for next disconnectLocked: manual|restart
+	advisorHist  agent.History
+	patrolState  agent.PatrolState
+	patrolStop   chan struct{}
+	curSession   *agent.Session
+	sessionClose string // reason for next disconnectLocked: manual|restart
 }
 
 func NewApp() *App {
@@ -495,15 +490,6 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	s.ChainFronts = a.settings.ChainFronts
 	s.ChainExit = a.settings.ChainExit
 	s.ChainFrontsByExit = a.settings.ChainFrontsByExit
-	// LAN credentials are backend-owned (generated/reset via
-	// app_lan.go); a stale frontend settings object must not wipe
-	// them. Explicit reset goes through ResetLANPassword.
-	if s.LANUsername == "" {
-		s.LANUsername = a.settings.LANUsername
-	}
-	if s.LANPassword == "" {
-		s.LANPassword = a.settings.LANPassword
-	}
 	if s.AutoDirectVersion < a.settings.AutoDirectVersion {
 		s.AutoDirectVersion = a.settings.AutoDirectVersion
 	}
@@ -749,18 +735,9 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 		// the log page unreadable.
 		capLogFile(p, 8<<20, 1<<20)
 	}
-	// Main mixed inbound is loopback-only always; LAN sharing
-	// gets its own lan-in inbound (ProxyPort+1) so optional LAN
-	// auth never applies to local apps (Beta5).
 	mixedListen := "127.0.0.1"
-	if a.settings.AllowLAN && a.settings.LANAuthMode == "password" {
-		if err := a.ensureLANCredsLocked(); err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	lanUser, lanPass := "", ""
-	if a.settings.LANAuthMode == "password" {
-		lanUser, lanPass = a.settings.LANUsername, a.settings.LANPassword
+	if a.settings.AllowLAN {
+		mixedListen = "0.0.0.0"
 	}
 	interval := "24h"
 	if a.settings.RuleSetAutoUpdate && a.settings.RuleSetUpdateInterval >= 15 {
@@ -782,10 +759,6 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 	cfg, err := configgen.Generate(exit, configgen.Options{
 		MixedPort:       a.settings.ProxyPort,
 		MixedListen:     mixedListen,
-		LANEnabled:      a.settings.AllowLAN,
-		LANPort:         a.settings.EffectiveLANPort(),
-		LANUsername:     lanUser,
-		LANPassword:     lanPass,
 		DefaultRule:     a.settings.DefaultRule,
 		BypassLAN:       &a.settings.BypassLAN,
 		LocalDNS:        a.settings.LocalDNS,
