@@ -647,9 +647,9 @@ func (s *Settings) MigrateChainFrontRefs(nodes []*node.Node) (rewritten, kept, t
 // longer resolves to any node, with the exit it belongs to.
 // Ref is a fingerprint ID or legacy name — never credentials.
 type MissingChainFrontRef struct {
-	Exit  string // exit node name the fronts belong to
-	Combo string // combo name when the ref lives in a combo, else ""
-	Ref   string
+	Exit  string `json:"exit"`            // exit node name the fronts belong to
+	Combo string `json:"combo,omitempty"` // combo name when the ref lives in a combo, else ""
+	Ref   string `json:"ref"`
 }
 
 // MissingChainFrontRefs scans every stored chain-front reference
@@ -694,6 +694,74 @@ func (s Settings) MissingChainFrontRefs(nodes []*node.Node) []MissingChainFrontR
 		scan(c.ExitNode, c.Name, c.Fronts)
 	}
 	return out
+}
+
+// ClearMissingChainFrontRefs removes exactly the requested
+// references, whitelist-validated against the current missing
+// list: every target (exit+combo+ref) must really be a missing
+// reference right now, otherwise nothing is removed and an error
+// is returned — a resolvable (normal checked) front can never be
+// cleared through this path. Beta7: the advisor card / chain
+// picker red rows clear one ref or all of them; normal checks,
+// nodes and subscriptions are untouched. A per-exit ref is
+// removed from the per-exit map and, when it is the legacy
+// mirror's exit, from the mirror too; a combo ref is removed
+// only from that combo. Returns how many references were cleared.
+func (s *Settings) ClearMissingChainFrontRefs(nodes []*node.Node, targets []MissingChainFrontRef) (int, error) {
+	if len(targets) == 0 {
+		return 0, fmt.Errorf("没有要清除的失效引用")
+	}
+	missing := map[string]bool{}
+	for _, m := range s.MissingChainFrontRefs(nodes) {
+		missing[m.Exit+"\x00"+m.Combo+"\x00"+m.Ref] = true
+	}
+	seen := map[string]bool{}
+	var clean []MissingChainFrontRef
+	for _, tgt := range targets {
+		tgt.Exit = strings.TrimSpace(tgt.Exit)
+		tgt.Combo = strings.TrimSpace(tgt.Combo)
+		tgt.Ref = strings.TrimSpace(tgt.Ref)
+		key := tgt.Exit + "\x00" + tgt.Combo + "\x00" + tgt.Ref
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !missing[key] {
+			return 0, fmt.Errorf("引用不是当前失效引用，已拒绝清除: %s → %s", tgt.Exit, tgt.Ref)
+		}
+		clean = append(clean, tgt)
+	}
+	drop := func(refs []string, ref string) []string {
+		out := refs[:0]
+		for _, r := range refs {
+			if strings.TrimSpace(r) != ref {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	for _, tgt := range clean {
+		if tgt.Combo != "" {
+			for i := range s.Combos {
+				if s.Combos[i].Name == tgt.Combo && s.Combos[i].ExitNode == tgt.Exit {
+					s.Combos[i].Fronts = drop(append([]string(nil), s.Combos[i].Fronts...), tgt.Ref)
+				}
+			}
+			continue
+		}
+		if fronts, ok := s.ChainFrontsByExit[tgt.Exit]; ok {
+			fronts = drop(append([]string(nil), fronts...), tgt.Ref)
+			if len(fronts) == 0 {
+				delete(s.ChainFrontsByExit, tgt.Exit)
+			} else {
+				s.ChainFrontsByExit[tgt.Exit] = fronts
+			}
+		}
+		if s.ChainExit == tgt.Exit {
+			s.ChainFronts = drop(append([]string(nil), s.ChainFronts...), tgt.Ref)
+		}
+	}
+	return len(clean), nil
 }
 
 // ResolveFronts resolves chain front references (fingerprint IDs;

@@ -238,6 +238,13 @@ const I18N = {
     fObfs: "混淆类型（obfs）", fObfsPassword: "混淆密码", fUpMbps: "上传速度 Mbps", fDownMbps: "下载速度 Mbps",
     secNone: "无", showSecret: "显示/隐藏", nodeNameLabel: "节点名称",
     chainFrontsLabel: "链式代理前置（可多选，自动测速切换）", chainFrontsTab: "链式前置 · 已选 {n}",
+    missingFrontTitle: "失效前置引用（{n}）", missingFrontBadge: "失效引用",
+    missingFrontDesc: "订阅更新后找不到对应节点，连接时会明确报错。清除只删引用记录，不动正常勾选。",
+    missingFrontCombo: "组合「{name}」", missingFrontClear: "清除", missingFrontClearAll: "清除全部失效引用",
+    missingFrontConfirmTitle: "清除失效引用",
+    missingFrontConfirm: "清除以下失效引用？只删引用记录，正常勾选、节点和订阅不受影响，清除立即生效。\n{list}",
+    missingFrontCleared: "已清除 {n} 个失效前置引用。",
+    missingFrontOtherExits: "其他出口也有失效引用：", missingFrontUnsupported: "此构建不支持清除失效引用。",
     noCandidates: "暂无可选的前置节点。", editSaved: "节点已保存。",
     selectedFrontsCount: "已选 {n} 个 · 连接时自动选延迟最低",
     editUnsupported: "此构建不支持编辑自建节点。", fillNodeName: "请先填写节点名称。",
@@ -426,6 +433,13 @@ const I18N = {
     fObfs: "Obfs Type", fObfsPassword: "Obfs Password", fUpMbps: "Upload Mbps", fDownMbps: "Download Mbps",
     secNone: "None", showSecret: "Show/Hide", nodeNameLabel: "Node Name",
     chainFrontsLabel: "Chain-proxy fronts (multi-select, auto-switch by delay)", chainFrontsTab: "Chain Fronts · {n} selected",
+    missingFrontTitle: "Stale front references ({n})", missingFrontBadge: "Stale reference",
+    missingFrontDesc: "No matching node after the subscription update; connecting reports an explicit error. Clearing removes only the reference record, never normal checks.",
+    missingFrontCombo: "Combo \"{name}\"", missingFrontClear: "Clear", missingFrontClearAll: "Clear all stale references",
+    missingFrontConfirmTitle: "Clear stale references",
+    missingFrontConfirm: "Clear these stale references? Only the reference records are removed; normal checks, nodes and subscriptions are untouched, effective immediately.\n{list}",
+    missingFrontCleared: "Cleared {n} stale front reference(s).",
+    missingFrontOtherExits: "Other exits also have stale references: ", missingFrontUnsupported: "This build cannot clear stale references.",
     noCandidates: "No front nodes available.", editSaved: "Node saved.",
     selectedFrontsCount: "Selected {n} · lowest delay auto-picked on connect",
     editUnsupported: "This build does not support editing My Nodes.",
@@ -1239,6 +1253,17 @@ async function adoptAdvice(advice, btn) {
     }
     if (res && res.ok && action.kind === "goto_page" && action.page) {
       gotoPage(action.page);
+      if (advice.id === "chain_missing_ref" && action.exitName) {
+        // Beta7 直达对应出口链式前置 tab 看红标行；出口节点
+        // 本身已不存在时无页可开，直接给一键清除确认兜底。
+        const exitNode = nodes.find((n) => n.name === action.exitName);
+        if (exitNode) {
+          await openManualEdit(exitNode, "chain");
+        } else if (action.missingRefs && action.missingRefs.length) {
+          await clearMissingFronts(action.missingRefs);
+        }
+        return;
+      }
       if (action.page === "log" && action.search) {
         // 预填搜索词：gotoPage 已触发 loadLog，渲染时读输入框过滤
         $("logSearch").value = action.search;
@@ -2923,6 +2948,8 @@ let editingNodeId = "";
 let creatingNode = false;
 let editingCandidates = [];
 let editingGroup = "";
+let editingMissingFronts = []; // 本出口失效引用（Beta7 红标行）
+let editingOtherMissingExits = [];
 let manualEditTab = "server";
 let manualEditSavedScroll = 0;
 function showManualEditPanel() {
@@ -2960,6 +2987,104 @@ function setManualEditTab(tab) {
   btnChain.setAttribute("aria-selected", String(onChain));
   $("manualEditPanel").scrollTop = 0;
   if (onChain) refreshVirtualLists(true);
+}
+function missingRefShort(ref) {
+  const s = String(ref || "");
+  return s.length > 8 ? s.slice(0, 8) + "…" : s;
+}
+/* Beta7 失效引用区：链式 tab 顶部红标占位行（节点已不存在，
+   候选列表里没有对应行）。逐条清除 + 一键清全部，确认框列明
+   出口 → 指纹短码；后端白名单复核，正常勾选永不动。 */
+function renderMissingFronts() {
+  const wrap = $("manualEditMissing");
+  if (!wrap) return;
+  wrap.textContent = "";
+  const has = editingMissingFronts.length > 0 || editingOtherMissingExits.length > 0;
+  wrap.hidden = !has;
+  if (!has) return;
+  if (editingMissingFronts.length) {
+    const head = document.createElement("div");
+    head.className = "missingFrontHead";
+    const title = document.createElement("span");
+    title.className = "missingFrontTitle";
+    title.textContent = t("missingFrontTitle", { n: editingMissingFronts.length });
+    const clearAll = document.createElement("button");
+    clearAll.type = "button";
+    clearAll.className = "smallBtn missingFrontClearAll";
+    clearAll.textContent = t("missingFrontClearAll");
+    clearAll.onclick = () => run(() => clearMissingFronts(editingMissingFronts.slice()));
+    head.append(title, clearAll);
+    const desc = document.createElement("p");
+    desc.className = "missingFrontDesc";
+    desc.textContent = t("missingFrontDesc");
+    wrap.append(head, desc);
+    editingMissingFronts.forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "missingFrontRow";
+      const badge = document.createElement("span");
+      badge.className = "missingFrontBadge";
+      badge.textContent = t("missingFrontBadge");
+      const ref = document.createElement("span");
+      ref.className = "missingFrontRef";
+      ref.textContent = (m.exit || "") + " → " + missingRefShort(m.ref) +
+        (m.combo ? "（" + t("missingFrontCombo", { name: m.combo }) + "）" : "");
+      ref.title = m.ref || "";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "smallBtn missingFrontClearBtn";
+      btn.textContent = t("missingFrontClear");
+      btn.onclick = () => run(() => clearMissingFronts([m]));
+      row.append(badge, ref, btn);
+      wrap.appendChild(row);
+    });
+  }
+  if (editingOtherMissingExits.length) {
+    const other = document.createElement("div");
+    other.className = "missingFrontOther";
+    const label = document.createElement("span");
+    label.textContent = t("missingFrontOtherExits");
+    other.appendChild(label);
+    editingOtherMissingExits.forEach((exitName) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "smallBtn missingFrontExitBtn";
+      btn.textContent = exitName;
+      btn.onclick = () => run(async () => {
+        const target = nodes.find((n) => n.name === exitName);
+        if (target) await openManualEdit(target, "chain");
+      });
+      other.appendChild(btn);
+    });
+    wrap.appendChild(other);
+  }
+}
+async function clearMissingFronts(targets) {
+  if (!targets || !targets.length) return;
+  const list = targets.map((m) => (m.exit || "") + " → " + missingRefShort(m.ref) +
+    (m.combo ? "（" + t("missingFrontCombo", { name: m.combo }) + "）" : "")).join("\n");
+  if (!await showConfirmDialog(t("missingFrontConfirmTitle"),
+    t("missingFrontConfirm", { list: list }),
+    { confirmLabel: t("missingFrontClear"), danger: true })) return;
+  if (!hasMethod("ClearMissingChainFrontRefs")) {
+    showMessageDialog(t("missingFrontConfirmTitle"), [t("missingFrontUnsupported")], { kind: "error" });
+    return;
+  }
+  const res = await App().ClearMissingChainFrontRefs(targets.map((m) => ({
+    exit: m.exit || "", combo: m.combo || "", ref: m.ref || "",
+  })));
+  if (!res || !res.ok) {
+    showMessageDialog(t("missingFrontConfirmTitle"),
+      [(res && res.message) || t("agentFailed", { err: "" })], { kind: "error" });
+    return;
+  }
+  const gone = new Set(targets.map((m) => (m.exit || "") + "\x00" + (m.combo || "") + "\x00" + (m.ref || "")));
+  editingMissingFronts = editingMissingFronts.filter((m) =>
+    !gone.has((m.exit || "") + "\x00" + (m.combo || "") + "\x00" + (m.ref || "")));
+  renderMissingFronts();
+  showToast(t("missingFrontCleared", { n: res.cleared || targets.length }), "success");
+  // 顾问卡/角标随之更新：清完失效引用严重卡消失
+  await refreshAdvisor();
+  renderAgentPanel();
 }
 function captureCandidateChecks() {
   // 只同步当前渲染出的行，隐藏分组的已选状态保留在 editingCandidates 里
@@ -3331,6 +3456,9 @@ function openCreateNode() {
   editingNodeId = "";
   editingCandidates = [];
   editingGroup = "";
+  editingMissingFronts = [];
+  editingOtherMissingExits = [];
+  renderMissingFronts();
   const protoRow = document.createElement("div");
   protoRow.className = "fieldRow";
   const label = document.createElement("label");
@@ -3357,12 +3485,16 @@ function openCreateNode() {
   showManualEditPanel();
 }
 
-async function openManualEdit(n) {
+async function openManualEdit(n, tab) {
   creatingNode = false;
   if (!hasMethod("GetManualNodeEdit")) { setMessage(t("editUnsupported")); return; }
   try {
     const data = await App().GetManualNodeEdit(n.id);
     editingNodeId = (data && data.id) || n.id;
+    editingMissingFronts = ((data && data.missingFronts) || []).map((m) => ({
+      exit: m.exit || "", combo: m.combo || "", ref: m.ref || "",
+    }));
+    editingOtherMissingExits = (data && data.otherMissingExits) || [];
     renderEditFields((data && data.fields) || { name: n.name || "", protocol: n.protocol || "" });
     editingCandidates = ((data && data.candidates) || []).map((c) => ({
       id: c.id || "",
@@ -3381,10 +3513,13 @@ async function openManualEdit(n) {
       : (checkedCandidate ? (checkedCandidate.groupName || t("selfBuilt")) : "");
     $("manualEditError").textContent = "";
     renderManualCandidates();
-    setManualEditTab("server");
+    renderMissingFronts();
+    setManualEditTab(tab === "chain" ? "chain" : "server");
     showManualEditPanel();
-    const nameInput = $("efName");
-    if (nameInput) nameInput.focus();
+    if (tab !== "chain") {
+      const nameInput = $("efName");
+      if (nameInput) nameInput.focus();
+    }
   } catch (e) {
     setMessage(t("opFailed", { err: errText(e) }));
   }

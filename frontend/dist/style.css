@@ -2208,3 +2208,37 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
 .resultActions button:focus-visible, .socksDialog button:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
+
+/* Beta7 失效前置引用区：链式 tab 顶部红标占位行，主题变量
+   驱动（--danger/--danger-solid/--on-danger 浅深两套齐备） */
+.missingFrontSection {
+  border: 1px solid var(--danger); border-radius: 14px;
+  background: var(--surface-strong); color: var(--text);
+  padding: 10px 12px; margin: 8px 0 10px;
+}
+.missingFrontSection[hidden] { display: none; }
+.missingFrontHead {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.missingFrontTitle { font-weight: 700; color: var(--danger); font-size: 13.5px; }
+.missingFrontClearAll {
+  background: var(--danger-solid); border-color: var(--danger-solid);
+  color: var(--on-danger); font-weight: 600; white-space: nowrap;
+}
+.missingFrontDesc { margin: 6px 0 8px; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+.missingFrontRow {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 2px; border-top: 1px solid var(--border);
+}
+.missingFrontBadge {
+  background: var(--danger-solid); color: var(--on-danger);
+  border-radius: 999px; padding: 2px 9px;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap;
+}
+.missingFrontRef { flex: 1 1 auto; min-width: 0; word-break: break-all; font-size: 13px; color: var(--text); }
+.missingFrontClearBtn { color: var(--danger); border-color: var(--danger); white-space: nowrap; }
+.missingFrontOther {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+  margin-top: 8px; font-size: 12.5px; color: var(--muted);
+}
+.missingFrontExitBtn { color: var(--danger); border-color: var(--danger); }

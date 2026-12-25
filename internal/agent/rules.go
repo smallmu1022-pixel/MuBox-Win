@@ -127,6 +127,7 @@ func Evaluate(s Snapshot) Report {
 	// Beta3: a ref invalidated on a non-selected exit must still
 	// surface here, deduped against the selected-exit list)
 	missingAll := []string{}
+	missingList := []MissingFrontRef{}
 	seenMissing := map[string]bool{}
 	for _, m := range s.MissingFrontRefs {
 		label := m.Ref
@@ -141,18 +142,43 @@ func Evaluate(s Snapshot) Report {
 		}
 		seenMissing[label] = true
 		missingAll = append(missingAll, label)
+		missingList = append(missingList, m)
 	}
 	if len(missingAll) == 0 {
 		// Older snapshots without the all-exit scan: fall back to
 		// the selected exit's unresolved refs.
 		missingAll = missingRefs
+		for _, ref := range missingRefs {
+			missingList = append(missingList, MissingFrontRef{Ref: ref})
+		}
 	}
 	if len(missingAll) > 0 {
+		// Beta7: the button opens the first affected exit's
+		// chain-front tab directly, where missing refs render as
+		// red placeholder rows with per-row / clear-all removal.
+		// The generic node list has no row for a deleted node, so
+		// the old jump left the user hunting by fingerprint.
+		exitName := ""
+		for _, m := range missingList {
+			if m.Exit != "" {
+				exitName = m.Exit
+				break
+			}
+		}
+		label := "打开失效前置"
+		confirm := "打开对应出口的链式前置页，失效引用会红色标记，可逐条或一键清除；不会自动改动正常勾选。"
+		if exitName != "" {
+			label = "打开「" + exitName + "」链式前置"
+			confirm = "打开出口「" + exitName + "」的链式前置页，失效引用会红色标记，可逐条或一键清除；其他出口的失效引用在页内可切换处理。不会自动改动正常勾选。"
+		}
+		action := gotoAction("nodes", label, confirm)
+		action.ExitName = exitName
+		action.MissingRefs = missingList
 		add(Advice{ID: "chain_missing_ref", Rule: "CHAIN_MISSING_REF", Severity: SeverityCritical,
 			Title:          "链式前置引用失效",
 			Evidence:       fmt.Sprintf("已勾选前置中有 %d 个引用找不到对应节点（订阅更新改名/删除后常见），连接时会明确报错、不会静默直连、也不会被自动删除。失效引用（出口 → 引用）：%s。", len(missingAll), strings.Join(missingAll, "、")),
-			Recommendation: "到节点列表打开对应出口节点的链式前置，重新勾选现存节点；或采纳下面的异地推荐组合（如有）。",
-			Action:         gotoAction("nodes", "打开节点列表", "打开节点列表页重新勾选前置，不会自动改动勾选。")})
+			Recommendation: "点下面按钮直达对应出口的链式前置页，失效引用红色标记，可逐条清除或一键清除全部；正常勾选不受影响。",
+			Action:         action})
 	}
 	// 8 前置全同地区 + 异地推荐
 	if resolvedFronts >= 2 && len(frontCountries) == 1 {

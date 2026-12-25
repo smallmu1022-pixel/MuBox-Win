@@ -159,7 +159,13 @@ type Action struct {
 	GroupID     string   `json:"groupId,omitempty"`
 	Page        string   `json:"page,omitempty"`
 	Search      string   `json:"search,omitempty"` // log-page search prefill for goto_page
-	ConfirmText string   `json:"confirmText"`
+	// ExitName/MissingRefs: chain_missing_ref goto carries the
+	// first affected exit plus every missing ref, so the frontend
+	// opens that exit's chain-front tab (red missing rows, Beta7)
+	// instead of the generic node list where no row exists.
+	ExitName    string            `json:"exitName,omitempty"`
+	MissingRefs []MissingFrontRef `json:"missingRefs,omitempty"`
+	ConfirmText string            `json:"confirmText"`
 }
 
 // Advice is one diagnosis card: what, the evidence for it, and

@@ -616,6 +616,14 @@ func TestChainMissingRefOtherExit(t *testing.T) {
 	if a.Severity != SeverityCritical {
 		t.Fatalf("severity = %q, want critical (counts toward badge)", a.Severity)
 	}
+	// Beta7: the button must carry the first affected exit and
+	// every missing ref so the frontend opens that exit's
+	// chain-front tab (red rows) instead of the generic list.
+	if a.Action == nil || a.Action.ExitName != "英国Vision" ||
+		len(a.Action.MissingRefs) != 2 ||
+		!strings.Contains(a.Action.Label, "英国Vision") {
+		t.Fatalf("action must target the affected exit with all refs: %+v", a.Action)
+	}
 }
 
 func TestParseDNSPinFallback(t *testing.T) {
