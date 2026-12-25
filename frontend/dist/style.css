@@ -2114,13 +2114,13 @@ body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
    左边有大片空白）：改窗口左上角空白处 top:14px left:16px。宽度核对：
    内容区 170–786 居中（中心 478），状态胶囊约 95 + 间距 12 + 模式胶囊
    约 188，状态行左边缘约 331px；toast 高约 38px（底 52）与状态行
-   （40–77）纵向重叠，宽 420/360 右缘 436/376 都会压状态行，故收至
-   min(300px, 40vw)，右缘 316px，距状态行左边缘留约 15px 不压字；
-   多行汇总在 300px 内换行展开仍可读。 */
+   （40–77）纵向仅 toast 底边 52px 与胶囊上沿相接，状态行文字在约
+   60px 以下；宽取 min(340px, 42vw)，右缘 356px 与胶囊左上沿相接
+   但不压文字，长汇总在框内换行展开。 */
 .toastStack {
   position: fixed; top: 14px; left: 16px;
   z-index: 300; display: flex; flex-direction: column; gap: 8px;
-  align-items: flex-start; pointer-events: none; width: min(300px, 40vw);
+  align-items: flex-start; pointer-events: none; width: min(340px, 42vw);
 }
 .toast {
   pointer-events: auto; max-width: 100%;
