@@ -276,9 +276,11 @@ func TestTcpAll(ctx context.Context, targets []TcpTarget,
 				if ctx.Err() != nil {
 					r.DelayMs = -1
 					r.Error = fmt.Sprintf("已取消: %v", ctx.Err())
+					r.ErrKind = ErrKindCancelled
 				} else if ms, err := TcpPing(ctx, t.Host, t.Port, timeoutMs); err != nil {
 					r.DelayMs = -1
 					r.Error = err.Error()
+					r.ErrKind = ClassifyDelayError(err)
 				} else {
 					r.DelayMs = ms
 				}

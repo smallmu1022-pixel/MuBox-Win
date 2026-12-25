@@ -106,6 +106,10 @@ type Adoption struct {
 // History is the whole persisted advisor history.
 type History struct {
 	DelayAt      map[string]int64 `json:"delayAt,omitempty"`
+	// DelayErrKind is the failure category of the -1 delay at
+	// DelayAt[id] (dns|timeout|refused|cancelled). Absent on
+	// success and on pre-Beta4 records: unknown, not guessed.
+	DelayErrKind map[string]string `json:"delayErrKind,omitempty"`
 	Subs         []SubEvent       `json:"subs,omitempty"`
 	FrontFails   []FrontFailure   `json:"frontFails,omitempty"`
 	Chain        []ChainEvent     `json:"chain,omitempty"`
@@ -130,6 +134,14 @@ func (h *History) Trim() {
 	if len(h.Sessions) > MaxSessions {
 		h.Sessions = h.Sessions[len(h.Sessions)-MaxSessions:]
 	}
+	// ErrKind rows without a timestamp are orphans (cleared or
+	// pre-Beta4 partial writes): drop them first so the cap below
+	// only ever trims timestamped pairs.
+	for id := range h.DelayErrKind {
+		if _, ok := h.DelayAt[id]; !ok {
+			delete(h.DelayErrKind, id)
+		}
+	}
 	if len(h.DelayAt) > MaxDelayStamps {
 		type kv struct {
 			id string
@@ -142,6 +154,7 @@ func (h *History) Trim() {
 		sort.Slice(all, func(i, j int) bool { return all[i].at < all[j].at })
 		for _, e := range all[:len(all)-MaxDelayStamps] {
 			delete(h.DelayAt, e.id)
+			delete(h.DelayErrKind, e.id)
 		}
 	}
 }
