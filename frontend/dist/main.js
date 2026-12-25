@@ -2021,8 +2021,9 @@ function renderNodes() {
   wrap.textContent = "";
   // 节点页内左右分栏（Liu 2026-12-25 确认预览）：左列机场订阅竖排
   // （不进左侧栏，侧栏原样），右列展开该组节点；两列各自内部
-  // 下拉滚动、互不带动。顶部横排分组胶囊取消，胶囊的点选/···
-  // 菜单/右键/折叠/拖拽排序逻辑原样复用，只换容器与排向。
+  // 下拉滚动、互不带动。顶部横排分组胶囊取消；交互（Liu）：
+  // 左键点分组=选中并自动展开该组节点，右键点分组=编辑菜单，
+  // 不再放 ··· 按钮；折叠箭头/拖拽排序逻辑原样复用。
   const layout = document.createElement("div");
   layout.className = "nodesLayout";
   const rail = document.createElement("div");
@@ -2124,14 +2125,20 @@ function renderNodes() {
       cap.appendChild(badge);
     }
     if (grp) {
-      // 原配置管理分组菜单搬到胶囊：更新/启停/编辑/选项/改名/删除
-      const menuBtn = document.createElement("span");
-      menuBtn.className = "groupCapsuleMenu";
-      menuBtn.textContent = "···";
-      menuBtn.title = t("groupMenuAria");
-      menuBtn.setAttribute("aria-label", t("groupMenuAria"));
-      menuBtn.onclick = (ev) => { ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
-      cap.appendChild(menuBtn);
+      // 编辑菜单只走右键（Liu：移除 ··· 按钮）：更新/启停/编辑/
+      // 选项/改名/删除全在 showGroupMenu，手动组/合并机场按原规则。
+      // 右键按下先关拖拽，防右键拖动误触发换位；松开恢复。
+      // 右键不走 onclick，不会切换选中分组。
+      cap.setAttribute("aria-label", name + "，" + t("groupMenuAria"));
+      cap.onmousedown = (ev) => {
+        if (ev.button !== 2) return;
+        cap.draggable = false;
+        const restore = () => {
+          cap.draggable = !query;
+          window.removeEventListener("mouseup", restore, true);
+        };
+        window.addEventListener("mouseup", restore, true);
+      };
       cap.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
     }
     const collapsed = settings && (settings.collapsedGroups || []).includes(grp ? grp.id : name);
@@ -2147,7 +2154,21 @@ function renderNodes() {
       else { expandedNodeGroups.has(name) ? expandedNodeGroups.delete(name) : expandedNodeGroups.add(name); renderNodes(); }
     };
     cap.appendChild(fold);
-    cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
+    cap.onclick = () => {
+      // 左键点分组自动展开（Liu）：选中该组且折叠态一并解除，
+      // 右侧立即展开节点；折叠解除写回设置持久化，重启不回折叠。
+      selectedNodeGroup = name;
+      $("nodeSearch").value = "";
+      expandedNodeGroups.add(name);
+      const collapseKey = grp ? grp.id : name;
+      if (settings && (settings.collapsedGroups || []).includes(collapseKey)) {
+        settings.collapsedGroups = settings.collapsedGroups.filter((id) => id !== collapseKey);
+        const persist = settings.collapsedGroups.slice();
+        if (hasMethod("SetCollapsedGroups")) run(async () => { await App().SetCollapsedGroups(persist); });
+        else run(async () => { await saveSettings(); });
+      }
+      renderNodes();
+    };
     if (grp && !query) {
       // 分组自由排序：竖列里拖拽项上下换位（Liu：可拖拽自由更换
       // 位置），按指针落在目标项上/下半决定插到其前/后；点击切换
