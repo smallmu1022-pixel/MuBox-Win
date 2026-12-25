@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mubox-win/internal/ruleset"
 )
 
 // ---------- DoH probe / backup DNS switching ----------
@@ -501,6 +503,13 @@ func applyUpdateVerdict(res *UpdateResult, current, latest string) {
 	}
 }
 
+func hostOf(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil {
+		return u.Hostname()
+	}
+	return ""
+}
+
 // CheckUpdate queries a GitHub "latest release" API endpoint. A 404
 // means no formal release exists yet and is reported as such with
 // the current version; network/HTTP failures are reported verbatim
@@ -512,14 +521,14 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 	}
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
 	if err != nil {
-		res.Message = "检查更新失败: " + err.Error()
+		res.Message = "检查更新失败：" + ruleset.ClassifyNetError(err, hostOf(apiURL)).Label
 		return res
 	}
 	req.Header.Set("User-Agent", "MuBox-Win/"+current)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
-		res.Message = "检查更新失败: " + err.Error()
+		res.Message = "检查更新失败：" + ruleset.ClassifyNetError(err, hostOf(apiURL)).Label
 		return res
 	}
 	defer resp.Body.Close()
@@ -542,7 +551,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		res.Message = "检查更新失败: 响应解析失败: " + err.Error()
+		res.Message = "检查更新失败：响应解析失败"
 		return res
 	}
 	latest := strings.TrimPrefix(strings.TrimSpace(payload.TagName), "v")

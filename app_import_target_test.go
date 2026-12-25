@@ -3,8 +3,10 @@ package main
 import (
 	"testing"
 
+	"mubox-win/internal/core"
 	"mubox-win/internal/group"
 	"mubox-win/internal/node"
+	"mubox-win/internal/traffic"
 )
 
 // Import confirm dialog target-group choice (Liu screenshot: the
@@ -16,7 +18,7 @@ func testAppWithGroups(t *testing.T) *App {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("APPDATA", dir)
 	return &App{
-		selected: -1,
+		selected: -1, traffic: traffic.New(), engine: core.New(),
 		groups: []group.Group{
 			group.ManualGroup(),
 			{ID: "sub-a", Name: "良心云", Kind: group.KindSubscription, URL: "https://a.example/sub", Enabled: true},

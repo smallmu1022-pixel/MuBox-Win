@@ -20,7 +20,7 @@ var AllowedActionKinds = map[string]bool{
 // AllowedPages limits goto_page to existing app pages.
 var AllowedPages = map[string]bool{
 	"dashboard": true, "nodes": true, "connect": true, "route": true,
-	"dns": true, "perapp": true, "diagnose": true, "log": true,
+	"dns": true, "perapp": true, "agent-diagnose": true, "agent-log": true,
 	"backup": true, "about": true,
 }
 

@@ -35,10 +35,6 @@
       <button class="navItem" data-page="dns" type="button" data-i18n="navDns">DNS 设置</button>
       <button class="navItem" data-page="perapp" type="button" data-i18n="navPerApp">分应用代理</button>
 
-      <div class="navGroup" data-i18n="navGroupTools">工具</div>
-      <button class="navItem" data-page="diagnose" type="button" data-i18n="navDiagnose">网络诊断</button>
-      <button class="navItem" data-page="log" type="button" data-i18n="navLog">运行日志</button>
-
       <div class="navGroup" data-i18n="navGroupSettings">设置</div>
       <div class="navRow">
         <span data-i18n="followSystem">跟随系统</span>
@@ -93,9 +89,9 @@
           </svg>
           <span id="catDot" class="catDot" aria-hidden="true"></span>
         </button>
-        <button id="advisorCatBtn" class="advisorCat" type="button" data-i18n-title="agentCatTitle" title="猫猫顾问：本地诊断与建议">
+        <button id="advisorCatBtn" class="advisorCat" data-state="idle" type="button" data-i18n-title="agentCatTitle" title="猫猫顾问：本地诊断与建议">
           <span id="advisorBubble" class="advisorBubble" hidden></span>
-          <img id="advisorCatImg" class="advisorCatImg" alt="" draggable="false" />
+          <span class="advisorCatFace"><img id="advisorCatImg" class="advisorCatImg" alt="" draggable="false" /><span id="advisorCatMood" class="advisorCatMood" aria-hidden="true"></span></span>
           <span id="advisorBadge" class="advisorBadge" hidden>0</span>
           <span class="advisorCatLabel" data-i18n="agentTitle">猫猫顾问</span>
         </button>
@@ -157,6 +153,12 @@
         <button id="agentChainTestBtn" class="smallBtn" type="button" data-i18n="agentChainTest" disabled>测整链</button>
         <button id="agentRefreshBtn" class="primaryBtn" type="button" data-i18n="agentRefresh">重新诊断</button>
       </div>
+      <div class="agentTabs" role="tablist">
+        <button class="agentTab active" type="button" role="tab" data-agent-tab="advice" data-i18n="agentTabAdvice">诊断建议</button>
+        <button class="agentTab" type="button" role="tab" data-agent-tab="diagnose" data-i18n="navDiagnose">网络诊断</button>
+        <button class="agentTab" type="button" role="tab" data-agent-tab="log" data-i18n="navLog">运行日志</button>
+      </div>
+      <div class="agentTabPanel" id="agentPanel-advice">
       <div class="card agentStatusCard">
         <div class="agentStatusGrid">
           <div><div class="agentStatusKey" data-i18n="agentStatusState">状态</div><div id="agentState" class="agentStatusVal">—</div></div>
@@ -165,8 +167,88 @@
           <div><div class="agentStatusKey" data-i18n="agentDiagResult">诊断结果</div><div id="agentSummary" class="agentStatusVal">—</div></div>
         </div>
       </div>
+      <div class="card agentToolsCard">
+        <div class="agentToolRow">
+          <label class="agentToolLabel"><input type="checkbox" id="agentPatrolToggle"> 主动巡检</label>
+          <select id="agentPatrolInterval" class="agentToolSelect">
+            <option value="5">每 5 分钟</option>
+            <option value="10" selected>每 10 分钟</option>
+            <option value="30">每 30 分钟</option>
+          </select>
+          <span class="hint agentToolHint">默认关；连接时测整链，连续 2 次失败托盘通知，只通知不自动切换</span>
+        </div>
+        <div class="agentToolRow">
+          <input type="text" id="agentExplainInput" class="agentToolInput" placeholder="路由解释：输入域名或进程名，如 youtube.com / chrome.exe">
+          <button id="agentExplainBtn" class="smallBtn" type="button">查走哪条路</button>
+          <button id="agentUndoBtn" class="smallBtn" type="button" hidden>撤销上次采纳</button>
+          <button id="agentReportBtn" class="smallBtn" type="button">导出脱敏报告</button>
+        </div>
+        <div id="agentExplainResult" class="agentExplainResult" hidden></div>
+        <div id="agentIgnoredBox" class="agentIgnoredBox" hidden></div>
+      </div>
       <div id="agentCards" class="agentCards"></div>
-      <p class="hint" data-i18n="agentFoot">所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略仅本次运行有效 · 诊断与动作记录可在运行日志查看</p>
+      <p class="hint" data-i18n="agentFoot">所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略跨重启生效（上方工具区可恢复）· 历史趋势只存本地 · 诊断与动作记录可在运行日志查看</p>
+      </div>
+      <div class="agentTabPanel" id="agentPanel-diagnose" hidden>
+      <div class="card formCard">
+        <div class="diagRow">
+          <span class="rowText"><span data-i18n="diagConn">连通性检查</span><span class="rowSub" data-i18n="diagConnSub">查询当前出口 IP</span></span>
+          <button id="diagConnBtn" type="button" data-i18n="check">检查</button>
+        </div>
+        <div id="diagConnResult" class="diagResult muted"></div>
+        <div class="diagRow">
+          <span class="rowText"><span data-i18n="dnsLeak">DNS 泄露检测</span><span class="rowSub" data-i18n="dnsLeakSub">检测解析服务器是否与出口一致，泄露时给出判定</span></span>
+          <button id="dnsLeakBtn" type="button" data-i18n="dnsLeakBtn">开始检测</button>
+        </div>
+        <div id="dnsLeakResult" class="diagResult muted" style="white-space:pre-line"></div>
+        <div class="diagRow">
+          <span class="rowText"><span data-i18n="routeTest">路由测试</span><span class="rowSub" data-i18n="routeTestSub">输入域名或 IP（可选进程名），查看命中的规则与出口</span></span>
+          <button id="diagRouteBtn" type="button" data-i18n="test">测试</button>
+        </div>
+        <div class="row">
+          <input id="routeTestTarget" type="text" placeholder="域名或 IP，如 www.google.com" data-i18n-ph="routeTestTargetPh" />
+          <input id="routeTestProcess" type="text" placeholder="进程名（可选），如 chrome.exe" data-i18n-ph="routeTestProcessPh" />
+        </div>
+        <div id="diagRouteResult" class="diagResult muted" style="white-space:pre-line"></div>
+        <div class="diagRow">
+          <span class="rowText"><span>DNS 查询</span><span class="rowSub">解析域名并显示结果与耗时</span></span>
+          <button id="dnsQueryBtn" type="button">查询</button>
+        </div>
+        <div class="row"><input id="dnsQueryHost" type="text" placeholder="域名，如 www.google.com" /></div>
+        <div id="dnsQueryResult" class="diagResult muted" style="white-space:pre-line"></div>
+        <div class="diagRow">
+          <span class="rowText"><span>流量明细排行（今日）</span><span class="rowSub">按进程 / 域名聚合今日流量</span></span>
+          <span class="diagBtns">
+            <button id="trafficRankBtn" type="button">查看排行</button>
+            <button id="trafficRankToggleBtn" type="button" aria-expanded="true" aria-controls="trafficRankResult" hidden>折叠</button>
+          </span>
+        </div>
+        <div id="trafficRankResult" class="diagResult muted" style="white-space:pre-line" hidden></div>
+        <div class="diagRow">
+          <span class="rowText"><span>查看运行配置</span><span class="rowSub">当前生成的 sing-box 配置（凭据已打码）</span></span>
+          <span class="diagBtns">
+            <button id="exportConfigBtn" type="button">查看</button>
+            <button id="exportConfigToggleBtn" type="button" aria-expanded="true" aria-controls="exportConfigResult" hidden>折叠</button>
+          </span>
+        </div>
+        <pre id="exportConfigResult" class="logView" hidden></pre>
+      </div>
+      </div>
+      <div class="agentTabPanel" id="agentPanel-log" hidden>
+      <div class="card formCard">
+        <label class="switchRow">
+          <span class="rowText"><span data-i18n="debugMode">调试模式</span><span class="rowSub" data-i18n="debugModeSub">开启后记录详细日志</span></span>
+          <span class="switch"><input type="checkbox" id="runningLog" /><span class="track"></span></span>
+        </label>
+        <div class="row">
+          <button id="showLog" type="button" data-i18n="viewLog">查看</button>
+          <button id="clearLog" type="button" data-i18n="clearLog">清空</button>
+          <button id="exportLog" type="button">导出日志</button>
+          <input id="logSearch" class="searchInput" type="text" placeholder="搜索日志" data-i18n-ph="logSearchPh" />
+        </div>
+        <pre id="logView" class="logView"></pre>
+      </div>
+      </div>
     </section>
 
     <!-- 节点列表 -->
@@ -344,10 +426,6 @@
           <span class="rowText"><span data-i18n="tunMtu">TUN MTU</span><span class="rowSub" data-i18n="tunMtuSub">吞吐对比档位，修改后断开重连生效</span></span>
           <select id="tunMtu"><option value="1280">1280</option><option value="1400">1400</option><option value="1500">1500</option></select>
         </div>
-        <label class="switchRow">
-          <span class="rowText"><span data-i18n="frontMultiplex">前置复用（multiplex）</span><span class="rowSub" data-i18n="frontMultiplexSub">链式前置 VLESS/Trojan 启用 smux 复用，修改后断开重连生效</span></span>
-          <span class="switch"><input type="checkbox" id="frontMultiplex" /><span class="track"></span></span>
-        </label>
       </div>
 
       <div class="card formCard">
@@ -539,78 +617,14 @@
       </div>
     </section>
 
-    <!-- 网络诊断 -->
-    <section class="page" id="page-diagnose">
-      <h1 class="pageTitle" data-i18n="navDiagnose">网络诊断</h1>
-      <div class="card formCard">
-        <div class="diagRow">
-          <span class="rowText"><span data-i18n="diagConn">连通性检查</span><span class="rowSub" data-i18n="diagConnSub">查询当前出口 IP</span></span>
-          <button id="diagConnBtn" type="button" data-i18n="check">检查</button>
-        </div>
-        <div id="diagConnResult" class="diagResult muted"></div>
-        <div class="diagRow">
-          <span class="rowText"><span data-i18n="dnsLeak">DNS 泄露检测</span><span class="rowSub" data-i18n="dnsLeakSub">检测解析服务器是否与出口一致，泄露时给出判定</span></span>
-          <button id="dnsLeakBtn" type="button" data-i18n="dnsLeakBtn">开始检测</button>
-        </div>
-        <div id="dnsLeakResult" class="diagResult muted" style="white-space:pre-line"></div>
-        <div class="diagRow">
-          <span class="rowText"><span data-i18n="routeTest">路由测试</span><span class="rowSub" data-i18n="routeTestSub">输入域名或 IP（可选进程名），查看命中的规则与出口</span></span>
-          <button id="diagRouteBtn" type="button" data-i18n="test">测试</button>
-        </div>
-        <div class="row">
-          <input id="routeTestTarget" type="text" placeholder="域名或 IP，如 www.google.com" data-i18n-ph="routeTestTargetPh" />
-          <input id="routeTestProcess" type="text" placeholder="进程名（可选），如 chrome.exe" data-i18n-ph="routeTestProcessPh" />
-        </div>
-        <div id="diagRouteResult" class="diagResult muted" style="white-space:pre-line"></div>
-        <div class="diagRow">
-          <span class="rowText"><span>DNS 查询</span><span class="rowSub">解析域名并显示结果与耗时</span></span>
-          <button id="dnsQueryBtn" type="button">查询</button>
-        </div>
-        <div class="row"><input id="dnsQueryHost" type="text" placeholder="域名，如 www.google.com" /></div>
-        <div id="dnsQueryResult" class="diagResult muted" style="white-space:pre-line"></div>
-        <div class="diagRow">
-          <span class="rowText"><span>流量明细排行（今日）</span><span class="rowSub">按进程 / 域名聚合今日流量</span></span>
-          <span class="diagBtns">
-            <button id="trafficRankBtn" type="button">查看排行</button>
-            <button id="trafficRankToggleBtn" type="button" aria-expanded="true" aria-controls="trafficRankResult" hidden>折叠</button>
-          </span>
-        </div>
-        <div id="trafficRankResult" class="diagResult muted" style="white-space:pre-line" hidden></div>
-        <div class="diagRow">
-          <span class="rowText"><span>查看运行配置</span><span class="rowSub">当前生成的 sing-box 配置（凭据已打码）</span></span>
-          <span class="diagBtns">
-            <button id="exportConfigBtn" type="button">查看</button>
-            <button id="exportConfigToggleBtn" type="button" aria-expanded="true" aria-controls="exportConfigResult" hidden>折叠</button>
-          </span>
-        </div>
-        <pre id="exportConfigResult" class="logView" hidden></pre>
-      </div>
-    </section>
 
-    <!-- 运行日志 -->
-    <section class="page" id="page-log">
-      <h1 class="pageTitle" data-i18n="navLog">运行日志</h1>
-      <div class="card formCard">
-        <label class="switchRow">
-          <span class="rowText"><span data-i18n="debugMode">调试模式</span><span class="rowSub" data-i18n="debugModeSub">开启后记录详细日志</span></span>
-          <span class="switch"><input type="checkbox" id="runningLog" /><span class="track"></span></span>
-        </label>
-        <div class="row">
-          <button id="showLog" type="button" data-i18n="viewLog">查看</button>
-          <button id="clearLog" type="button" data-i18n="clearLog">清空</button>
-          <button id="exportLog" type="button">导出日志</button>
-          <input id="logSearch" class="searchInput" type="text" placeholder="搜索日志" data-i18n-ph="logSearchPh" />
-        </div>
-        <pre id="logView" class="logView"></pre>
-      </div>
-    </section>
 
     <!-- 备份与恢复 -->
     <section class="page" id="page-backup">
       <h1 class="pageTitle" data-i18n="navBackup">备份与恢复</h1>
       <div class="card formCard">
         <h2 data-i18n="exportBackup">导出备份</h2>
-        <p class="hint" data-i18n="exportBackupHint">只含节点与订阅，设置 / 规则 / 主题不受影响。</p>
+        <p class="hint" data-i18n="exportBackupHint">含订阅与全部自建分组节点；设置 / 规则 / 主题 / 链式勾选不在备份内。</p>
         <div class="row">
           <button id="exportBackupFile" class="primaryBtn" type="button">导出为文件</button>
         </div>
@@ -636,7 +650,6 @@
         <div class="infoRow"><span data-i18n="kernelVersion">内核版本</span><span class="muted" id="aboutKernel">sing-box 1.15.0-beta.4</span></div>
         <div class="infoRow"><span data-i18n="aboutDescLabel">说明</span><span class="muted" data-i18n="aboutDesc">基于 Sing-box 内核构建</span></div>
         <div class="infoRow"><span data-i18n="aboutAddrLabel">地址</span><a class="muted" href="https://github.com/smallmu1022-pixel/MuBox-Win" target="_blank" rel="noreferrer">github.com/smallmu1022-pixel/MuBox-Win</a></div>
-        <div class="infoRow"><span data-i18n="telegramGroup">Telegram 群组</span><a class="muted" id="aboutTelegramLink" href="https://t.me/MuBox_Slim" target="_blank" rel="noreferrer">t.me/MuBox_Slim</a></div>
         <div class="infoRow"><span data-i18n="checkUpdate">检查更新</span><button id="checkUpdateBtn" class="smallBtn" type="button" data-i18n="checkUpdate">检查更新</button>
         <button id="downloadUpdateBtn" class="smallBtn" type="button" hidden>下载并安装更新</button></div>
         <div id="checkUpdateResult" class="diagResult muted" style="white-space:pre-line"></div>

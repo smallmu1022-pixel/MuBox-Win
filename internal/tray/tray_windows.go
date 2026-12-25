@@ -41,6 +41,10 @@ var (
 const (
 	wmTrayCallback  = 0x8000 + 1 // WM_APP+1
 	wmTraySetIcon   = 0x8000 + 2 // WM_APP+2: apply SetConnected state
+	wmTrayNotify    = 0x8000 + 3 // WM_APP+3: show pending balloon
+	ninBalloonClick = 0x0405     // NIN_BALLOONUSERCLICK
+	nifInfo         = 0x00000010
+	niifInfo        = 0x00000001
 	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
 	nimAdd          = 0x00000000
@@ -112,6 +116,7 @@ var activeCallbacks Callbacks
 // happens on the tray message loop via wmTraySetIcon.
 var trayMu sync.Mutex
 var trayHwnd uintptr
+var pendingBalloonTitle, pendingBalloonBody string
 var catIcons = map[bool]uintptr{}
 
 // notifyConnected marshals a SetConnected call onto the tray window.
@@ -236,8 +241,18 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		applyIcon(hwnd)
 		return 0
 	}
+	if message == wmTrayNotify {
+		showBalloon(hwnd)
+		return 0
+	}
 	if message == wmTrayCallback {
 		switch uint32(lParam) {
+		case ninBalloonClick:
+			if activeCallbacks.OnBalloonClick != nil {
+				activeCallbacks.OnBalloonClick()
+			} else if activeCallbacks.OnDoubleClick != nil {
+				activeCallbacks.OnDoubleClick()
+			}
 		case wmLButtonDblClk:
 			if activeCallbacks.OnDoubleClick != nil {
 				activeCallbacks.OnDoubleClick()
@@ -351,4 +366,43 @@ func Run(cb Callbacks) error {
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	return nil
+}
+
+// notifyBalloon queues a balloon for the tray message loop.
+// Before Run creates the window it is dropped (patrol only runs
+// while connected, long after startup).
+func notifyBalloon(title, body string) {
+	trayMu.Lock()
+	pendingBalloonTitle, pendingBalloonBody = title, body
+	hwnd := trayHwnd
+	trayMu.Unlock()
+	if hwnd != 0 {
+		procPostMessageW.Call(hwnd, wmTrayNotify, 0, 0)
+	}
+}
+
+// showBalloon displays the queued balloon via NIM_MODIFY+NIF_INFO.
+// Runs on the tray message loop only.
+func showBalloon(hwnd uintptr) {
+	trayMu.Lock()
+	title, body := pendingBalloonTitle, pendingBalloonBody
+	pendingBalloonTitle, pendingBalloonBody = "", ""
+	trayMu.Unlock()
+	if title == "" && body == "" {
+		return
+	}
+	nid := notifyIconData{
+		cbSize:      uint32(unsafe.Sizeof(notifyIconData{})),
+		hWnd:        hwnd,
+		uID:         1,
+		uFlags:      nifInfo,
+		dwInfoFlags: niifInfo,
+	}
+	if t, err := syscall.UTF16FromString(title); err == nil {
+		copy(nid.szInfoTitle[:], t)
+	}
+	if b, err := syscall.UTF16FromString(body); err == nil {
+		copy(nid.szInfo[:], b)
+	}
+	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
 }

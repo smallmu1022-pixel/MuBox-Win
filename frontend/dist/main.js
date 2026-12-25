@@ -79,7 +79,7 @@ const I18N = {
   "zh-CN": {
     mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
-    navPerApp: "分应用代理", navGroupTools: "工具", navDiagnose: "网络诊断", navLog: "运行日志",
+    navPerApp: "分应用代理", navDiagnose: "网络诊断", navLog: "运行日志", agentTabAdvice: "诊断建议",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
     appLanguage: "应用语言", navBackup: "备份与恢复",     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
     agentTitle: "猫猫顾问", agentCatTitle: "猫猫顾问：本地诊断与建议",
@@ -87,13 +87,13 @@ const I18N = {
     agentChainTestConfirm: "立即测整链（当前前置 → 出口，连测两次：冷连接含全套握手，热连接接近日常浏览）？只测量并记录日志，不会自动换前置、不改勾选、不重连。",
     agentStatusState: "状态", agentStatusExit: "出口", agentStatusFront: "当前前置",
     agentDiagResult: "诊断结果", agentSummary: "需注意 {w} 项 · 正常 {i} 项",
-    agentFoot: "所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略仅本次运行有效 · 诊断与动作记录可在运行日志查看",
+    agentFoot: "所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略跨重启生效（顾问页可恢复） · 诊断与动作记录可在运行日志查看",
     agentBack: "← 返回主界面", agentBubble: "有 {n} 条建议，点我看看",
     agentAdopt: "采纳", agentIgnore: "忽略", agentEmpty: "没有建议，一切正常",
     agentLoading: "诊断中…", agentUnsupported: "此构建不支持猫猫顾问",
     agentConfirmTitle: "确认执行猫猫顾问建议？",
     agentDone: "已执行", agentFailed: "执行失败：{err}",
-    agentSeverityCritical: "严重", agentSeverityWarning: "需注意", agentSeverityInfo: "正常",
+    agentSeverityCritical: "严重", agentSeverityWarning: "需注意", agentSeverityInfo: "提醒",
     agentStateConnected: "已连接", agentStateDisconnected: "未连接",
     agentNoFront: "无（直连出口）", agentUnknown: "未知",
     modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
@@ -145,7 +145,6 @@ const I18N = {
     tunStack: "TUN 协议栈", tunStackSub: "吞吐对比档位，修改后断开重连生效",
     tunStackDefault: "默认新栈（推荐）", tunStackSystem: "system 旧栈",
     tunMtu: "TUN MTU", tunMtuSub: "吞吐对比档位，修改后断开重连生效",
-    frontMultiplex: "前置复用（multiplex）", frontMultiplexSub: "链式前置 VLESS/Trojan 启用 smux 复用，修改后断开重连生效",
     blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
     bypassLan: "绕过局域网", bypassLanSub: "局域网 / 私有地址直连",
     icmpEcho: "ICMP Echo 分流", icmpEchoSub: "处理 Ping（ICMP Echo）流量，改动需重连生效",
@@ -198,7 +197,7 @@ const I18N = {
     logEmpty: "（日志为空；调试模式默认关，打开开关后重新连接再看）",
     logNoMatch: "（没有匹配的日志行）", logCleared: "运行日志已清空。",
     logClearedLocal: "显示已清空（此构建后端不支持清空日志，点「查看」可能重新读到旧日志）。",
-    exportBackup: "导出备份", exportBackupHint: "只含节点与订阅，设置 / 规则 / 主题不受影响。",
+    exportBackup: "导出备份", exportBackupHint: "含订阅与全部自建分组节点；设置 / 规则 / 主题 / 链式勾选不在备份内。",
     importBackup: "导入备份", importBackupHint: "选择备份文件恢复节点与订阅。",
     backupExported: "备份已导出（仅节点与订阅）",
     appProduct: "产品", appVersion: "应用版本", appCompany: "公司", appLicense: "许可证", kernelVersion: "内核版本",
@@ -263,7 +262,7 @@ const I18N = {
   "en-US": {
     mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
-    navPerApp: "Per-App Proxy", navGroupTools: "Tools", navDiagnose: "Diagnostics", navLog: "Log",
+    navPerApp: "Per-App Proxy", navDiagnose: "Diagnostics", navLog: "Log", agentTabAdvice: "Advice",
     navGroupSettings: "Settings", followSystem: "Follow System",
     followSystemTitle: "Follow system light/dark; off means fixed light",
     appLanguage: "Language", navBackup: "Backup & Restore",     appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
@@ -272,13 +271,13 @@ const I18N = {
     agentChainTestConfirm: "Measure the whole chain (current front → exit, twice: cold includes full handshakes, hot is close to everyday browsing)? Measurement and logging only: no front switching, no check changes, no reconnect.",
     agentStatusState: "Status", agentStatusExit: "Exit", agentStatusFront: "Current front",
     agentDiagResult: "Result", agentSummary: "{w} to check · {i} OK",
-    agentFoot: "Suggestions run only after you adopt and confirm · credentials never leave this PC · ignore lasts this session · records are in the running log",
+    agentFoot: "Suggestions run only after you adopt and confirm · credentials never leave this PC · ignore persists across restarts (restorable in advisor) · records are in the running log",
     agentBack: "← Back to dashboard", agentBubble: "{n} suggestions, tap me",
     agentAdopt: "Adopt", agentIgnore: "Ignore", agentEmpty: "No suggestions, all good",
     agentLoading: "Diagnosing…", agentUnsupported: "This build has no advisor",
     agentConfirmTitle: "Run this advisor suggestion?",
     agentDone: "Done", agentFailed: "Failed: {err}",
-    agentSeverityCritical: "Critical", agentSeverityWarning: "Attention", agentSeverityInfo: "OK",
+    agentSeverityCritical: "Critical", agentSeverityWarning: "Attention", agentSeverityInfo: "Notice",
     agentStateConnected: "Connected", agentStateDisconnected: "Disconnected",
     agentNoFront: "None (direct exit)", agentUnknown: "Unknown",
     modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
@@ -336,7 +335,6 @@ const I18N = {
     tunStack: "TUN Stack", tunStackSub: "Throughput A/B option; disconnect and reconnect to apply",
     tunStackDefault: "Default new stack (recommended)", tunStackSystem: "system (old stack)",
     tunMtu: "TUN MTU", tunMtuSub: "Throughput A/B option; disconnect and reconnect to apply",
-    frontMultiplex: "Front Multiplex", frontMultiplexSub: "Enable smux on VLESS/Trojan chain fronts; disconnect and reconnect to apply",
     blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
     bypassLan: "Bypass LAN", bypassLanSub: "LAN / private addresses go direct",
     icmpEcho: "ICMP Echo Routing", icmpEchoSub: "Handle Ping (ICMP Echo) traffic; reconnect to apply",
@@ -390,7 +388,7 @@ const I18N = {
     logEmpty: "(Log is empty; debug mode is off by default — turn it on and reconnect, then view again)",
     logNoMatch: "(No matching log lines)", logCleared: "Running log cleared.",
     logClearedLocal: "Display cleared (this build's backend cannot clear the log; View may read the old log again).",
-    exportBackup: "Export Backup", exportBackupHint: "Nodes and subscriptions only; settings / rules / theme are unaffected.",
+    exportBackup: "Export Backup", exportBackupHint: "Subscriptions and all manual-group nodes; settings / rules / theme / chain selections are not backed up.",
     importBackup: "Import Backup", importBackupHint: "Choose a backup file to restore nodes and subscriptions.",
     backupExported: "Backup exported (nodes and subscriptions only)",
     appProduct: "Product", appVersion: "App Version", appCompany: "Company", appLicense: "License", kernelVersion: "Core Version",
@@ -680,7 +678,6 @@ function normalizeSettings(s) {
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
   s.tunStack = ["default","system"].includes(s.tunStack) ? s.tunStack : "default";
   s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
-  s.frontMultiplex = bool(s.frontMultiplex, false);
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
   s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
@@ -740,8 +737,24 @@ function resetDiagnosePage() {
   const content = document.querySelector(".content");
   if (content) content.scrollTop = 0;
 }
+let agentTab = "advice";
+function switchAgentTab(tab) {
+  agentTab = tab;
+  document.querySelectorAll(".agentTab").forEach((b) =>
+    b.classList.toggle("active", b.dataset.agentTab === tab));
+  ["advice", "diagnose", "log"].forEach((name) => {
+    const panel = $("agentPanel-" + name);
+    if (panel) panel.hidden = name !== tab;
+  });
+  if (tab === "log") loadLog(); // 进日志页签自动读取，不用再点查看
+}
+document.querySelectorAll(".agentTab").forEach((btn) => {
+  btn.onclick = () => switchAgentTab(btn.dataset.agentTab);
+});
 function gotoPage(page, isBack) {
-  if (currentPage === "diagnose" && page !== "diagnose") resetDiagnosePage();
+  // 网络诊断已并入顾问页签：离开顾问页整体重置诊断结果，
+  // 页签内切换保留（日志搜索词/诊断结果不丢）。
+  if (currentPage === "agent" && page !== "agent") resetDiagnosePage();
   if (!isBack && page !== currentPage) pageHistory.push(currentPage);
   currentPage = page;
   document.querySelectorAll(".navItem").forEach((b) =>
@@ -750,7 +763,6 @@ function gotoPage(page, isBack) {
     p.classList.toggle("active", p.id === "page-" + page));
   if (page === "dashboard" && typeof refreshAdvisor === "function") refreshAdvisor();
   if (page === "nodes") scheduleVirtualUpdate();
-  if (page === "log") loadLog(); // 进日志页自动读取，不用再点查看（Liu: 日志读取不了）
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
     const mep = $("manualEditPanel");
@@ -1000,6 +1012,21 @@ $("catBtn").onclick = () => run(async () => {
   connecting = true;
   renderStatus(status || {});
   try {
+    if (!(status && status.connected) && hasMethod("PrecheckConnect")) {
+      // 连接前预检：严重问题弹主题确认（仍要连接/取消），
+      // 只有警告也一并列明；无问题静默直连，行为与以前一致。
+      try {
+        const pre = await App().PrecheckConnect();
+        const issues = (pre && pre.issues) || [];
+        const warnings = (pre && pre.warnings) || [];
+        if (issues.length || warnings.length) {
+          const lines = [...issues.map((x) => "✕ " + x), ...warnings.map((x) => "⚠ " + x)];
+          const go = await showConfirmDialog("连接前预检发现问题", lines.join("\n"),
+            { confirmLabel: "仍要连接", cancelLabel: "取消", danger: !!pre.severe });
+          if (!go) { connecting = false; renderStatus(status || {}); return; }
+        }
+      } catch (e) { /* 预检本身失败不拦连接 */ }
+    }
     const op = (status && status.connected) ? App().Disconnect() : App().Connect();
     const st = await Promise.race([op, new Promise((_, rej) => setTimeout(() => rej(new Error("连接超时，请重试")), 20000))]);
     connecting = false;
@@ -1120,10 +1147,45 @@ $("homeDelayTestBtn").onclick = () => {
 let agentReport = null;
 let agentBusy = false;
 let agentLastConnected = null;
-const agentIgnored = new Set(); // 忽略仅本次运行有效，不动 settings
+const agentIgnored = new Set(); // 忽略跨重启生效（顾问页可恢复），不动 settings
 function agentVisibleAdvices() {
   if (!agentReport || !Array.isArray(agentReport.advices)) return [];
   return agentReport.advices.filter((a) => !agentIgnored.has(a.id));
+}
+/* Beta4 A克制灵动：状态全由真实诊断/测量驱动，不随机。
+   thinking 深度计数（诊断刷新/测整链/巡检事件），其余按
+   需注意数 alert / 全正常 happy / 尚无报告 idle。动画在 CSS，
+   无 rAF/定时器；隐藏暂停与 reduced-motion 在 CSS 侧。 */
+let advisorThinkingDepth = 0;
+let advisorLastWarnCount = 0;
+function syncAdvisorCatState() {
+  const btn = $("advisorCatBtn"), mood = $("advisorCatMood");
+  if (!btn) return;
+  const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
+  const state = advisorThinkingDepth > 0 ? "thinking"
+    : !agentReport ? "idle" : count > 0 ? "alert" : "happy";
+  if (btn.dataset.state !== state) btn.dataset.state = state;
+  if (mood) mood.textContent = state === "thinking" ? "…" : state === "happy" ? "✓" : "";
+  const bubble = $("advisorBubble");
+  if (bubble && count > advisorLastWarnCount && count > 0) {
+    bubble.classList.remove("advisorBubblePop");
+    void bubble.offsetWidth;
+    bubble.classList.add("advisorBubblePop");
+  }
+  advisorLastWarnCount = count;
+}
+function setAdvisorThinking(delta) {
+  advisorThinkingDepth = Math.max(0, advisorThinkingDepth + delta);
+  syncAdvisorCatState();
+}
+function advisorNod(btn) {
+  [btn, $("advisorCatBtn")].forEach((el) => {
+    if (!el) return;
+    el.classList.remove("advisorNod");
+    void el.offsetWidth;
+    el.classList.add("advisorNod");
+    el.addEventListener("animationend", () => el.classList.remove("advisorNod"), { once: true });
+  });
 }
 function renderAdvisorBadge() {
   const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
@@ -1133,6 +1195,7 @@ function renderAdvisorBadge() {
   badge.textContent = String(count);
   bubble.hidden = count === 0;
   bubble.textContent = count ? t("agentBubble", { n: count }) : "";
+  syncAdvisorCatState();
 }
 function syncAdvisorAnim() {
   document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
@@ -1141,12 +1204,13 @@ async function refreshAdvisor() {
   if (agentBusy || document.hidden || trayHidden) return;
   if (!hasMethod("GetAdvisorSuggestions")) return;
   agentBusy = true;
+  setAdvisorThinking(1);
   try {
     agentReport = await App().GetAdvisorSuggestions();
     renderAdvisorBadge();
     if (currentPage === "agent") renderAgentPanel();
   } catch (e) { /* 顾问失败不打扰主界面 */ }
-  finally { agentBusy = false; }
+  finally { agentBusy = false; setAdvisorThinking(-1); }
 }
 function renderAgentPanel() {
   const wrap = $("agentCards");
@@ -1176,6 +1240,7 @@ function renderAgentPanel() {
   const summaryEl = $("agentSummary");
   summaryEl.textContent = t("agentSummary", { w: warnCount, i: infoCount });
   summaryEl.className = "agentStatusVal " + (warnCount ? "agentSummaryWarn" : "agentSummaryGood");
+  refreshAdvisorTools();
   const chainBtn = $("agentChainTestBtn");
   if (chainBtn) {
     chainBtn.disabled = !r.chainTestAvailable;
@@ -1189,9 +1254,10 @@ function renderAgentPanel() {
     wrap.appendChild(empty);
     return;
   }
-  advices.forEach((a) => {
+  advices.forEach((a, i) => {
     const card = document.createElement("div");
-    card.className = "card agentCard";
+    card.className = "card agentCard" + (a.severity === "critical" ? " agentCardCritical" : "");
+    card.style.animationDelay = (Math.min(i, 8) * 40) + "ms";
     const head = document.createElement("div"); head.className = "agentCardHead";
     const tag = document.createElement("span");
     tag.className = "agentTag " + a.severity;
@@ -1223,11 +1289,16 @@ function renderAgentPanel() {
     const ignore = document.createElement("button");
     ignore.type = "button"; ignore.className = "smallBtn";
     ignore.textContent = t("agentIgnore");
-    ignore.onclick = () => {
+    ignore.onclick = () => run(async () => {
       agentIgnored.add(a.id);
       renderAdvisorBadge();
       renderAgentPanel();
-    };
+      if (hasMethod("SetAdvisorIgnored")) {
+        await App().SetAdvisorIgnored(a.id, true);
+        await refreshAdvisor();
+        renderAgentPanel();
+      }
+    });
     btns.appendChild(ignore);
     card.appendChild(btns);
     wrap.appendChild(card);
@@ -1239,6 +1310,7 @@ async function adoptAdvice(advice, btn) {
   if (!await showConfirmDialog(t("agentConfirmTitle"), action.confirmText || action.label || "")) return;
   if (!hasMethod("RequestAgentAction")) { showMessageDialog(t("agentTitle"), [t("agentUnsupported")]); return; }
   btn.disabled = true;
+  if (action.kind === "test_chain") setAdvisorThinking(1);
   const dismissProgress = (action.kind === "refresh_subs" || action.kind === "test_chain")
     ? showToast(action.kind === "refresh_subs" ? t("updatingAllSubs") : t("agentChainTest") + "…", "progress", true)
     : null;
@@ -1251,8 +1323,14 @@ async function adoptAdvice(advice, btn) {
     if (res && res.status && typeof res.status === "object" && "connected" in res.status) {
       renderStatus(res.status);
     }
+    if (res && res.ok) advisorNod(btn);
     if (res && res.ok && action.kind === "goto_page" && action.page) {
-      gotoPage(action.page);
+      if (action.page === "agent-diagnose" || action.page === "agent-log") {
+        gotoPage("agent");
+        switchAgentTab(action.page === "agent-log" ? "log" : "diagnose");
+      } else {
+        gotoPage(action.page);
+      }
       if (advice.id === "chain_missing_ref" && action.exitName) {
         // Beta7 直达对应出口链式前置 tab 看红标行；出口节点
         // 本身已不存在时无页可开，直接给一键清除确认兜底。
@@ -1264,8 +1342,8 @@ async function adoptAdvice(advice, btn) {
         }
         return;
       }
-      if (action.page === "log" && action.search) {
-        // 预填搜索词：gotoPage 已触发 loadLog，渲染时读输入框过滤
+      if (action.page === "agent-log" && action.search) {
+        // 预填搜索词：switchAgentTab 已触发 loadLog，渲染时读输入框过滤
         $("logSearch").value = action.search;
         if (fullLog) renderLog();
       }
@@ -1287,6 +1365,7 @@ async function adoptAdvice(advice, btn) {
   } catch (e) {
     showMessageDialog(t("agentTitle"), [t("agentFailed", { err: errText(e) })], { kind: "error" });
   } finally {
+    if (action.kind === "test_chain") setAdvisorThinking(-1);
     if (dismissProgress) dismissProgress();
     btn.disabled = false;
   }
@@ -1294,6 +1373,7 @@ async function adoptAdvice(advice, btn) {
 if ($("advisorCatBtn")) {
   $("advisorCatBtn").onclick = () => {
     gotoPage("agent");
+    switchAgentTab("advice");
     renderAgentPanel();
     refreshAdvisor();
   };
@@ -1306,11 +1386,82 @@ if ($("agentChainTestBtn")) {
 }
 if ($("agentRefreshBtn")) {
   $("agentRefreshBtn").onclick = () => run(async () => {
-    agentIgnored.clear();
+    agentIgnored.clear(); // 本地即时隐藏清掉，持久忽略以后端为准
     await refreshAdvisor();
     renderAgentPanel();
   });
 }
+/* ---------- 猫猫顾问三梯队工具区 ---------- */
+async function refreshAdvisorTools() {
+  if (!hasMethod("GetAdvisorExtras")) return;
+  try {
+    const ex = await App().GetAdvisorExtras();
+    if ($("agentPatrolToggle")) $("agentPatrolToggle").checked = !!ex.patrolEnabled;
+    if ($("agentPatrolInterval")) $("agentPatrolInterval").value = String(ex.patrolIntervalMin || 10);
+    const undo = $("agentUndoBtn");
+    if (undo) {
+      undo.hidden = !ex.canUndo;
+      undo.textContent = ex.canUndo ? ("撤销上次采纳：" + (ex.undoLabel || "")) : "撤销上次采纳";
+    }
+  } catch (e) { /* 工具区失败不打扰诊断 */ }
+  renderIgnoredBox();
+}
+function renderIgnoredBox() {
+  const box = $("agentIgnoredBox");
+  if (!box) return;
+  const ignored = (agentReport && Array.isArray(agentReport.ignored)) ? agentReport.ignored : [];
+  box.hidden = ignored.length === 0;
+  box.textContent = "";
+  if (!ignored.length) return;
+  const head = document.createElement("div");
+  head.textContent = "已忽略的建议（跨重启生效）：";
+  box.appendChild(head);
+  ignored.forEach((ig) => {
+    const row = document.createElement("div"); row.className = "agentIgnoredRow";
+    const label = document.createElement("span"); label.textContent = ig.title || ig.id;
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "smallBtn"; btn.textContent = "恢复";
+    btn.onclick = () => run(async () => {
+      if (hasMethod("SetAdvisorIgnored")) await App().SetAdvisorIgnored(ig.id, false);
+      agentIgnored.delete(ig.id);
+      await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
+    });
+    row.append(label, btn);
+    box.appendChild(row);
+  });
+}
+async function applyPatrolSetting() {
+  if (!hasMethod("SetAdvisorPatrol")) return;
+  const msg = await App().SetAdvisorPatrol(
+    !!$("agentPatrolToggle").checked, Number($("agentPatrolInterval").value || 10));
+  if (msg) showToast(msg, "success");
+}
+if ($("agentPatrolToggle")) $("agentPatrolToggle").onchange = () => run(applyPatrolSetting);
+if ($("agentPatrolInterval")) $("agentPatrolInterval").onchange = () => run(applyPatrolSetting);
+if ($("agentUndoBtn")) $("agentUndoBtn").onclick = () => run(async () => {
+  if (!hasMethod("UndoAdvisorAdoption")) return;
+  if (!await showConfirmDialog(t("agentTitle"), "撤销上次采纳，恢复采纳前的选中节点与链式前置勾选？已连接时会重连（短暂断流）。")) return;
+  const res = await App().UndoAdvisorAdoption();
+  if (res && res.status && typeof res.status === "object" && "connected" in res.status) renderStatus(res.status);
+  await showMessageDialog(t("agentTitle"), [(res && res.message) || ""],
+    { kind: res && res.ok ? "success" : "error" });
+  await refresh(); await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
+});
+if ($("agentExplainBtn")) $("agentExplainBtn").onclick = () => run(async () => {
+  const out = $("agentExplainResult");
+  if (!hasMethod("ExplainRoute")) { out.hidden = false; out.textContent = t("agentUnsupported"); return; }
+  const ex = await App().ExplainRoute($("agentExplainInput").value || "");
+  out.hidden = false;
+  out.textContent = (ex.title || "") + "\n" + (ex.detail || "");
+});
+if ($("agentExplainInput")) $("agentExplainInput").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") $("agentExplainBtn").click();
+});
+if ($("agentReportBtn")) $("agentReportBtn").onclick = () => run(async () => {
+  if (!hasMethod("ExportAdvisorReport")) return;
+  const msg = await App().ExportAdvisorReport();
+  if (msg) showToast(msg, String(msg).includes("失败") ? "error" : "success");
+});
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && currentPage === "agent") goBackPage();
 });
@@ -2218,12 +2369,25 @@ try {
         liveEls.forEach((el) => { if (n) setDelayEl(el, n); });
       }
     });
+    window.runtime.EventsOn("update-download-progress", (ev) => {
+      if (!ev || !ev.message) return;
+      const st = document.getElementById("updatePopupStatus");
+      if (st) st.textContent = String(ev.message);
+      const about = $("checkUpdateResult");
+      if (about && updateDownloading) about.textContent = String(ev.message);
+    });
     window.runtime.EventsOn("update-check", (ev) => {
       // 启动自动检查：有新版才弹窗，无新版不打扰（安卓流程）。
       if (ev && pick(ev, "hasUpdate") === true) showUpdatePopup(ev);
     });
     // Backend tray hide/show: stop/start polling deterministically
     // instead of trusting document.hidden in WebView2.
+    window.runtime.EventsOn("advisor-patrol", (ev) => {
+      if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
+    });
+    window.runtime.EventsOn("open-advisor", () => {
+      gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
+    });
     window.runtime.EventsOn("window-visibility", (hidden) => {
       trayHidden = !!hidden;
       if (typeof syncAdvisorAnim === "function") syncAdvisorAnim();
@@ -2494,7 +2658,6 @@ bindSwitch("startMinimized", "startMinimized");
 $("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
 $("tunStack").onchange = () => run(async () => { if (!settings) return; settings.tunStack = $("tunStack").value; await saveSettings(); });
 $("tunMtu").onchange = () => run(async () => { if (!settings) return; settings.tunMtu = parseInt($("tunMtu").value, 10); await saveSettings(); });
-bindSwitch("frontMultiplex", "frontMultiplex");
 $("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
 $("saveCustomRules").onclick = () => run(async () => {
   if (!settings) return;
@@ -2604,7 +2767,6 @@ function syncSettingsUI() {
   $("takeoverMode").value = settings.takeoverMode;
   $("tunStack").value = settings.tunStack;
   $("tunMtu").value = String(settings.tunMtu);
-  $("frontMultiplex").checked = !!settings.frontMultiplex;
   $("autoStart").checked = settings.autoStart;
   $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;
@@ -2818,12 +2980,24 @@ $("dnsLeakBtn").onclick = () => run(async () => {
     $("dnsLeakBtn").disabled = false;
   }
 });
+let updateDownloading = false;
+// 内置下载安装（经代理路线），弹窗与关于页共用；不再开浏览器
+// 直达 downloadUrl（直连 GitHub 被重置时浏览器同样下不了）。
+async function startUpdateDownload(setStatus) {
+  if (updateDownloading) return null;
+  if (!hasMethod("DownloadAndInstallUpdate")) { setStatus(t("updateUnsupported")); return null; }
+  updateDownloading = true;
+  setStatus("正在下载更新…");
+  try {
+    const res = await App().DownloadAndInstallUpdate();
+    setStatus((res && res.message) || "");
+    return res;
+  } finally { updateDownloading = false; }
+}
 function showUpdatePopup(res) {
   const latest = pick(res, "latestVersion", "latest");
   const current = pick(res, "currentVersion", "current");
   const notes = pick(res, "notes", "body");
-  const downloadUrl = pick(res, "downloadUrl", "downloadURL");
-  const releaseUrl = pick(res, "releaseUrl", "releaseURL", "url");
   const old = document.getElementById("updatePopupOverlay");
   if (old) old.remove();
   const overlay = document.createElement("div");
@@ -2851,15 +3025,18 @@ function showUpdatePopup(res) {
   later.onclick = () => overlay.remove();
   const dl = document.createElement("button");
   dl.type = "button"; dl.className = "smallBtn primaryBtn"; dl.textContent = t("updateDownload");
-  dl.onclick = () => {
-    const url = downloadUrl || releaseUrl;
-    if (url && window.runtime && typeof window.runtime.BrowserOpenURL === "function") {
-      window.runtime.BrowserOpenURL(String(url));
-    } else if (url) { window.open(String(url), "_blank"); }
-    overlay.remove();
-  };
+  const status = document.createElement("div");
+  status.id = "updatePopupStatus";
+  status.className = "updatePopupSub";
+  dl.onclick = () => run(async () => {
+    dl.disabled = true; later.disabled = true;
+    const res = await startUpdateDownload((msg) => { status.textContent = msg; });
+    if (res && res.started) { /* 安装程序已启动，当前进程将被安装器关闭 */ }
+    else { dl.disabled = false; later.disabled = false; }
+  });
   row.appendChild(later); row.appendChild(dl);
   card.appendChild(row);
+  card.appendChild(status);
   overlay.appendChild(card);
   document.body.appendChild(overlay);
 }
@@ -4179,11 +4356,8 @@ if ($("trafficRankBtn")) $("trafficRankBtn").onclick = () => run(async () => {
     : "今日暂无流量明细（连接后产生流量再看）";
 });
 if ($("downloadUpdateBtn")) $("downloadUpdateBtn").onclick = () => run(async () => {
-  if (!hasMethod("DownloadAndInstallUpdate")) { $("checkUpdateResult").textContent = "不支持"; return; }
   $("downloadUpdateBtn").disabled = true;
-  $("checkUpdateResult").textContent = "正在下载更新…";
   try {
-    const res = await App().DownloadAndInstallUpdate();
-    $("checkUpdateResult").textContent = (res && res.message) || "";
+    await startUpdateDownload((msg) => { $("checkUpdateResult").textContent = msg; });
   } finally { $("downloadUpdateBtn").disabled = false; }
 });

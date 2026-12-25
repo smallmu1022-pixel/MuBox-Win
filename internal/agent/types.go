@@ -44,6 +44,10 @@ type NodeInfo struct {
 	Subscription bool   `json:"subscription"`
 	DelayMs      int    `json:"delayMs"`
 	DelayKnown   bool   `json:"delayKnown"`
+	// DelayAt is when DelayMs was measured (unix seconds), 0 =
+	// measured before timestamps existed. Trend rules may only
+	// call a delay stale when DelayAt > 0.
+	DelayAt int64 `json:"delayAt,omitempty"`
 }
 
 // FrontInfo is one checked chain front for the selected exit.
@@ -145,6 +149,16 @@ type Snapshot struct {
 	LogHasData bool `json:"logHasData"`
 
 	GeneratedAt string `json:"generatedAt"`
+	// NowUnix anchors every age/trend judgement (tests pin it).
+	NowUnix int64 `json:"nowUnix,omitempty"`
+	// Subscriptions is the masked per-airport health snapshot:
+	// scheme only, never the URL or token.
+	Subscriptions []SubInfo `json:"subscriptions,omitempty"`
+	AllowLAN      bool      `json:"allowLan,omitempty"`
+	// History is the capped local advisor history (tier 1 data
+	// foundation). Empty on first run: trend rules stay silent
+	// instead of inventing a past.
+	History History `json:"-"`
 }
 
 // Action is a proposed manual-adoption step. The frontend shows
@@ -199,4 +213,18 @@ type Report struct {
 	// front -> exit; otherwise disabled with the reason shown.
 	ChainTestAvailable bool   `json:"chainTestAvailable"`
 	ChainTestReason    string `json:"chainTestReason,omitempty"`
+	// Ignored lists advice cards the user persistently ignored
+	// (filtered out of Advices/badge), so the panel can offer
+	// restore. Titles are captured before filtering.
+	Ignored []IgnoredAdvice `json:"ignored,omitempty"`
+	// CanUndo/UndoLabel drive the panel 撤销上次采纳 button.
+	CanUndo   bool   `json:"canUndo,omitempty"`
+	UndoLabel string `json:"undoLabel,omitempty"`
+}
+
+// IgnoredAdvice is one persistently ignored card.
+type IgnoredAdvice struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	At    int64  `json:"at"`
 }

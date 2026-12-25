@@ -607,9 +607,13 @@ var ruleSetUpdateMu sync.Mutex
 
 // updateRuleSet really downloads one rule set (through the
 // configured GitHub mirror) and installs it atomically; failures
-// keep the previous file. The app lock is not held during the
-// download, so the UI stays responsive for the 30s timeout.
-func (a *App) updateRuleSet(key string) error {
+// keep the previous file. While the engine runs the download goes
+// through the mixed inbound proxy first — the app process itself
+// is direct-routed by TUN self-rules, so a plain download bypasses
+// the chain and raw GitHub resets it — with direct as fallback;
+// while disconnected it is direct only. The app lock is not held
+// during the download, so the UI stays responsive.
+func (a *App) updateRuleSet(key string) (ruleset.Route, error) {
 	var target *configgen.RuleSet
 	for _, rs := range ruleSetCatalog() {
 		if rs.Key == key {
@@ -619,43 +623,71 @@ func (a *App) updateRuleSet(key string) error {
 		}
 	}
 	if target == nil {
-		return fmt.Errorf("规则集不存在: %s", key)
+		return ruleset.RouteDirect, fmt.Errorf("规则集不存在: %s", key)
 	}
 	path, err := ruleSetFilePath(target.Tag)
 	if err != nil {
-		return err
+		return ruleset.RouteDirect, err
 	}
 	a.mu.Lock()
 	mirror := a.settings.GitHubMirror
+	proxyPort := a.settings.ProxyPort
+	running := a.engine.Running()
 	a.mu.Unlock()
 	downloadURL := configgen.MirrorRuleSetURL(target.URL, mirror)
 	ruleSetUpdateMu.Lock()
-	defer ruleSetUpdateMu.Unlock()
-	return ruleset.Download(downloadURL, path, ruleset.Options{
+	route, err := ruleset.DownloadRouted(downloadURL, path, ruleset.Options{
 		Timeout: 30 * time.Second,
-	})
+	}, running, proxyPort)
+	ruleSetUpdateMu.Unlock()
+	a.logRuleSetResult(key, route, err)
+	return route, err
 }
 
-// UpdateRuleSet downloads one rule set now. While connected the new
-// file applies on reconnect (the running kernel keeps its loaded
-// rules), and the message says so.
+// logRuleSetResult writes the sanitised per-set outcome line:
+// name, route and error category/domain only — never the URL,
+// IP, port or raw error text.
+func (a *App) logRuleSetResult(name string, route ruleset.Route, err error) {
+	if err == nil {
+		a.appendLogLine(fmt.Sprintf("ruleset updated name=%s route=%s", name, route))
+		return
+	}
+	fe := ruleset.Classify(err)
+	a.appendLogLine(fmt.Sprintf("ruleset failed name=%s route=%s err=%s host=%s",
+		name, route, fe.Category, fe.Host))
+}
+
+// UpdateRuleSet downloads one rule set now.
 func (a *App) UpdateRuleSet(key string) Status {
-	if err := a.updateRuleSet(key); err != nil {
+	if _, err := a.updateRuleSet(key); err != nil {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		return a.statusLocked("规则集「" + key + "」更新失败: " + err.Error())
+		return a.statusLocked(a.ruleSetFailMessageLocked(key, err))
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.engine.Running() {
-		return a.statusLocked("规则集已更新")
-	}
 	return a.statusLocked("规则集已更新")
+}
+
+// ruleSetFailMessageLocked is ruleSetFailMessage for callers
+// already holding a.mu.
+func (a *App) ruleSetFailMessageLocked(name string, err error) string {
+	msg := "规则集「" + name + "」更新失败：" + ruleset.Classify(err).Label + "，已保留旧规则集"
+	if !a.engine.Running() {
+		msg += "；直连下载失败，可连接代理后重试"
+	}
+	return msg
 }
 
 // UpdateAllRuleSets downloads every enabled rule set and summarises
 // successes and failures (failed sets keep their previous file).
+// The advisor refresh action shares this exact path and summary.
 func (a *App) UpdateAllRuleSets() Status {
+	st, _, _ := a.updateAllRuleSets()
+	return st
+}
+
+func (a *App) updateAllRuleSets() (Status, int, int) {
 	a.mu.Lock()
 	var keys []string
 	for _, rs := range ruleSetCatalog() {
@@ -663,29 +695,23 @@ func (a *App) UpdateAllRuleSets() Status {
 			keys = append(keys, rs.Key)
 		}
 	}
+	running := a.engine.Running()
 	a.mu.Unlock()
 	if len(keys) == 0 {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		return a.statusLocked("没有已启用的规则集")
+		return a.statusLocked("没有已启用的规则集"), 0, 0
 	}
+	var results []ruleset.Result
 	succeeded := 0
-	var failures []string
 	for _, key := range keys {
-		if err := a.updateRuleSet(key); err != nil {
-			failures = append(failures, key+"（"+err.Error()+"）")
-		} else {
+		route, err := a.updateRuleSet(key)
+		results = append(results, ruleset.Result{Name: key, Route: route, Err: err})
+		if err == nil {
 			succeeded++
 		}
 	}
-	msg := fmt.Sprintf("规则集更新完成：成功 %d 个，失败 %d 个", succeeded, len(failures))
-	if len(failures) > 0 {
-		msg += "；失败：" + strings.Join(failures, "；")
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.engine.Running() && succeeded > 0 {
-
-	}
-	return a.statusLocked(msg)
+	return a.statusLocked(ruleset.Summarize(results, running)), succeeded, len(keys) - succeeded
 }

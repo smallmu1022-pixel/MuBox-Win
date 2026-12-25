@@ -17,6 +17,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"mubox-win/internal/agent"
 	"mubox-win/internal/appinfo"
 	"mubox-win/internal/backup"
 	"mubox-win/internal/configgen"
@@ -132,6 +133,13 @@ type App struct {
 	connectGen      uint64
 	pinnedHosts     []string
 	pinFallbackUsed bool
+	// Advisor three-tier state (app_advisor.go): capped local
+	// history, patrol streak, current connection session.
+	advisorHist  agent.History
+	patrolState  agent.PatrolState
+	patrolStop   chan struct{}
+	curSession   *agent.Session
+	sessionClose string // reason for next disconnectLocked: manual|restart
 }
 
 func NewApp() *App {
@@ -785,7 +793,6 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 		DNSTimeoutSec:      a.settings.DNSTimeoutSec,
 		TunStack:           a.settings.EffectiveTunStack(),
 		TunMTU:             a.settings.EffectiveTunMTU(),
-		FrontMultiplex:     a.settings.FrontMultiplex,
 	})
 	return cfg, frontNames, pinnedHosts, err
 }
@@ -828,6 +835,7 @@ func (a *App) restartLocked() Status {
 		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
+	a.sessionClose = "restart"
 	_ = a.disconnectLocked()
 	return a.startLocked(cfg, frontNames, pinnedHosts, false, connectStart)
 }
@@ -874,19 +882,17 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
+	a.sessionStartLocked(frontNames)
+	a.patrolStartLocked()
 	a.exitIP = "" // frontend auto-fetches the new exit IP after connect
 	a.startTrafficPollLocked()
 	modeName := "全局"
 	if a.activeMode == settings.ModeSmart {
 		modeName = "智能分流"
 	}
-	frontMux := "off"
-	if a.settings.FrontMultiplex {
-		frontMux = "on"
-	}
 	// Throughput A/B档位 in the connect line so Liu's speed-test
-	// runs can be matched to the exact stack/MTU/mux档位.
-	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d tun_stack=%s tun_mtu=%d front_mux=%s", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds(), a.settings.EffectiveTunStack(), a.settings.EffectiveTunMTU(), frontMux))
+	// runs can be matched to the exact stack/MTU档位.
+	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d tun_stack=%s tun_mtu=%d", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds(), a.settings.EffectiveTunStack(), a.settings.EffectiveTunMTU()))
 	if a.settings.TakeoverMode == "proxy" {
 		// Pure proxy only listens on the mixed port: browsers
 		// show no traffic in core.log until pointed at it.
@@ -942,6 +948,8 @@ func (a *App) Disconnect() Status {
 }
 
 func (a *App) disconnectLocked() Status {
+	a.patrolStopLocked()
+	a.sessionEndLocked()
 	a.stopTrafficPoll()
 	if a.settings.TakeoverMode == "system" {
 		_ = winreg.ClearSystemProxy()
@@ -1118,30 +1126,36 @@ func (a *App) ExitIP() string {
 // ---------- backup (nodes/subscriptions only) ----------
 
 // ExportBackup returns the nodes-only backup JSON (v2, grouping
-// preserved) for download. Settings/rules/theme are never included.
+// preserved) for download: subscription groups, custom manual
+// groups (e.g. a hand-made 「英国」 exit group) and the built-in
+// manual nodes. Settings/rules/theme and chain-front selections
+// are never included.
 func (a *App) ExportBackup() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var manual []string
-	var groups []backup.GroupBackup
+	var groups, manualGroups []backup.GroupBackup
 	for _, g := range a.groups {
-		if g.Kind != group.KindSubscription {
-			continue
-		}
 		gb := backup.GroupBackup{Name: g.Name, URL: g.URL}
 		for _, n := range a.nodes {
 			if n.GroupID == g.ID {
 				gb.Nodes = append(gb.Nodes, n.Raw)
 			}
 		}
-		groups = append(groups, gb)
+		switch {
+		case g.Kind == group.KindSubscription:
+			groups = append(groups, gb)
+		case g.Kind == group.KindManual && g.ID != group.ManualGroupID:
+			gb.URL = ""
+			manualGroups = append(manualGroups, gb)
+		}
 	}
 	for _, n := range a.nodes {
 		if n.GroupID == group.ManualGroupID || n.GroupID == "" {
 			manual = append(manual, n.Raw)
 		}
 	}
-	data, err := backup.ExportGroups(manual, groups)
+	data, err := backup.ExportAll(manual, manualGroups, groups)
 	if err != nil {
 		return ""
 	}
@@ -1165,6 +1179,24 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	for _, n := range res.Nodes {
 		n.GroupID = group.ManualGroupID
 		a.nodes = append(a.nodes, n)
+	}
+	// Custom manual groups restore as manual groups with their
+	// nodes; a group named like the built-in merges into it.
+	manualName := group.ManualGroup().Name
+	for _, gr := range res.ManualGroups {
+		gid := group.ManualGroupID
+		if gr.Name != "" && gr.Name != manualName {
+			g := group.Group{ID: group.NewID(), Name: gr.Name, Kind: group.KindManual, Enabled: true}
+			a.groups = append(a.groups, g)
+			gid = g.ID
+		}
+		for _, n := range gr.Nodes {
+			n.GroupID = gid
+			if gid != group.ManualGroupID {
+				n.Source = gr.Name
+			}
+			a.nodes = append(a.nodes, n)
+		}
 	}
 	seenURL := map[string]bool{}
 	for _, gr := range res.Groups {
@@ -1204,7 +1236,7 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	return ImportSummary{
 		Added: len(a.nodes), Skipped: res.Skipped,
 		Errors: res.Errors, Total: len(a.nodes),
-		Message: "备份已恢复（仅节点与订阅分组）",
+		Message: "备份已恢复（节点与全部分组；设置与链式勾选不在备份内）",
 	}
 }
 
@@ -1502,6 +1534,13 @@ func (a *App) runTray() {
 		OnDoubleClick: func() {
 			a.showWindow()
 		},
+		OnBalloonClick: func() {
+			// Patrol balloon click: show window + open advisor page.
+			a.showWindow()
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "open-advisor", true)
+			}
+		},
 	})
 }
 
@@ -1722,6 +1761,7 @@ func (a *App) loadState() {
 		}
 	}
 	a.loadDelays()
+	a.loadAdvisorHistory()
 	a.migrateIdentityLocked()
 }
 

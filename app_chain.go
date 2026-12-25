@@ -24,6 +24,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"mubox-win/internal/agent"
 )
 
 const chainFrontPinWindow = 10 * time.Minute
@@ -149,6 +151,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		return
 	}
 	frontName, frontMode := currentChainFront(frontNames)
+	a.recordChainEvent(agent.ChainEvent{Exit: exitName, Front: frontName, HotMs: time.Since(start).Milliseconds(), OK: err == nil, Source: "connect"})
 	if err == nil {
 		a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
 			exitName, label(frontName), frontMode, time.Since(start).Milliseconds())
@@ -181,6 +184,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		}
 		probeStart := time.Now()
 		if perr := probeViaProxyErrTimeout(port, testURL, 5*time.Second); perr == nil {
+			a.recordFrontSwitch()
 			a.chainLog("chain front switched exit=%s front=%s ms=%d (pinned %s, then auto)",
 				exitName, label(name), time.Since(probeStart).Milliseconds(), chainFrontPinWindow)
 			if pinFallback {
@@ -200,6 +204,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 			return
 		} else {
 			lastErr = perr
+			a.recordFrontFailure(name, exitName, "probe_failed")
 			a.chainLog("chain front failed exit=%s front=%s err=%v", exitName, label(name), perr)
 		}
 	}

@@ -18,10 +18,15 @@ type File struct {
 	Nodes         []string      `json:"nodes"`
 	Subscriptions []string      `json:"subscriptions"`
 	Groups        []GroupBackup `json:"groups,omitempty"`
+	// ManualGroups preserves custom manual groups (name + nodes,
+	// URL empty). Absent in older backups: their flat Nodes list
+	// restores into the built-in manual group as before.
+	ManualGroups []GroupBackup `json:"manualGroups,omitempty"`
 }
 
-// GroupBackup preserves subscription grouping (name/URL/its nodes).
-// Still nodes/subscriptions only: no settings, rules or theme.
+// GroupBackup preserves grouping (name/URL/its nodes; URL empty
+// for manual groups). Still nodes/subscriptions only: no
+// settings, rules or theme, and no chain-front selections.
 type GroupBackup struct {
 	Name  string   `json:"name"`
 	URL   string   `json:"url"`
@@ -45,11 +50,13 @@ type Result struct {
 	Nodes         []*node.Node
 	Subscriptions []string
 	Groups        []GroupResult
+	ManualGroups  []GroupResult
 	Skipped       int
 	Errors        []string
 }
 
-// GroupResult is one restored subscription group with its nodes.
+// GroupResult is one restored group with its nodes (subscription
+// group, or custom manual group in ManualGroups).
 type GroupResult struct {
 	Name  string
 	URL   string
@@ -97,6 +104,22 @@ func Import(data []byte) (*Result, error) {
 		}
 		res.Groups = append(res.Groups, gr)
 	}
+	for _, gb := range f.ManualGroups {
+		gr := GroupResult{Name: gb.Name}
+		for _, raw := range gb.Nodes {
+			n, err := node.ParseLink(raw)
+			if err != nil {
+				res.Errors = append(res.Errors, err.Error())
+				continue
+			}
+			if node.IsInfoNode(n) {
+				res.Skipped++
+				continue
+			}
+			gr.Nodes = append(gr.Nodes, n)
+		}
+		res.ManualGroups = append(res.ManualGroups, gr)
+	}
 	for _, u := range f.Subscriptions {
 		u = strings.TrimSpace(u)
 		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
@@ -109,9 +132,17 @@ func Import(data []byte) (*Result, error) {
 }
 
 // ExportGroups renders a v2 backup preserving subscription groups;
-// manual nodes stay in the flat Nodes list.
+// built-in manual nodes stay in the flat Nodes list.
 func ExportGroups(manualNodes []string, groups []GroupBackup) ([]byte, error) {
-	f := File{Version: 2, Nodes: manualNodes, Groups: groups}
+	return ExportAll(manualNodes, nil, groups)
+}
+
+// ExportAll renders a v2 backup with every group kind: built-in
+// manual nodes flat, custom manual groups (name + nodes) in
+// ManualGroups, subscription groups in Groups. Settings and
+// chain-front selections are never included.
+func ExportAll(manualNodes []string, manualGroups, groups []GroupBackup) ([]byte, error) {
+	f := File{Version: 2, Nodes: manualNodes, Groups: groups, ManualGroups: manualGroups}
 	if f.Nodes == nil {
 		f.Nodes = []string{}
 	}

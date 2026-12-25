@@ -9,8 +9,10 @@ package ruleset
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,9 +35,158 @@ var Magic = []byte("SRS")
 // Options tunes Download; zero values take the defaults.
 type Options struct {
 	Client    *http.Client  // nil = http.DefaultClient
-	Timeout   time.Duration // <=0 = DefaultTimeout
+	Timeout   time.Duration // <=0 = DefaultTimeout; total budget across routes in DownloadRouted
 	MaxBytes  int64         // <=0 = DefaultMaxBytes
 	AllowJSON bool          // source-format .json rule set instead of .srs
+
+	// clientForRoute overrides per-route clients in tests.
+	clientForRoute func(Route) *http.Client
+}
+
+// Route is one download path for a rule set.
+type Route string
+
+const (
+	RouteProxy  Route = "proxy"
+	RouteDirect Route = "direct"
+)
+
+// Routes is the attempt order: while the engine runs, the mixed
+// inbound proxy first (the app's own process is direct-routed by
+// TUN self-rules, so a plain download bypasses the chain and raw
+// GitHub gets reset on direct connections), direct as fallback;
+// while disconnected, direct only.
+func Routes(engineRunning bool, proxyPort int) []Route {
+	if engineRunning && proxyPort > 0 && proxyPort <= 65535 {
+		return []Route{RouteProxy, RouteDirect}
+	}
+	return []Route{RouteDirect}
+}
+
+// FetchError is a classified, sanitised download failure: category
+// and a short Chinese label, never the URL, IP, port or raw
+// English error text. Host (domain only) is kept for logs.
+type FetchError struct {
+	Category string // reset|timeout|dns|http|invalid|io|network
+	Label    string
+	Host     string
+}
+
+func (e *FetchError) Error() string { return "规则集下载失败：" + e.Label }
+
+// Classify maps any Download error to its FetchError (wrapping
+// unknown errors as network with a generic label).
+func Classify(err error) *FetchError {
+	var fe *FetchError
+	if errors.As(err, &fe) {
+		return fe
+	}
+	return &FetchError{Category: "network", Label: "网络错误"}
+}
+
+// ClassifyNetError maps a raw network error to a sanitised
+// FetchError (category + Chinese label, host domain only).
+func ClassifyNetError(err error, host string) *FetchError {
+	return classifyNetErr(err, host)
+}
+
+func classifyNetErr(err error, host string) *FetchError {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return &FetchError{Category: "dns", Label: "域名解析失败（DNS）", Host: host}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &FetchError{Category: "timeout", Label: "下载超时", Host: host}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &FetchError{Category: "timeout", Label: "下载超时", Host: host}
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"forcibly closed", "connection reset", "broken pipe",
+		"connection aborted", "unexpected eof", "eof",
+	} {
+		if strings.Contains(msg, marker) {
+			return &FetchError{Category: "reset", Label: "连接被重置", Host: host}
+		}
+	}
+	return &FetchError{Category: "network", Label: "网络错误", Host: host}
+}
+
+// Result is one rule set's update outcome for Summarize.
+type Result struct {
+	Name  string
+	Route Route
+	Err   error
+}
+
+// Summarize renders the user-facing update summary: counts plus
+// failed names with classified reasons only — no URLs, IPs, ports
+// or raw error text. Failed sets keep their previous file.
+func Summarize(results []Result, engineRunning bool) string {
+	succeeded := 0
+	var failures []string
+	for _, r := range results {
+		if r.Err == nil {
+			succeeded++
+		} else {
+			failures = append(failures, r.Name+"（"+Classify(r.Err).Label+"）")
+		}
+	}
+	msg := fmt.Sprintf("规则集更新完成：成功 %d 个，失败 %d 个", succeeded, len(failures))
+	if len(failures) > 0 {
+		msg += "；失败：" + strings.Join(failures, "；")
+		msg += "。失败项已保留旧规则集"
+		if !engineRunning {
+			msg += "；直连下载失败，可连接代理后重试"
+		}
+	}
+	return msg
+}
+
+// ClientForRoute builds the HTTP client for one download route:
+// proxy goes through the mixed inbound, direct never honours
+// env/system proxy. Shared by rule-set, subscription-adjacent and
+// update downloads so route behaviour cannot drift.
+func ClientForRoute(route Route, proxyPort int) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil // direct never honours env/system proxy
+	if route == RouteProxy {
+		if proxyURL, err := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", proxyPort)); err == nil {
+			tr.Proxy = http.ProxyURL(proxyURL)
+		}
+	}
+	return &http.Client{Transport: tr}
+}
+
+// DownloadRouted downloads via Routes(engineRunning, proxyPort)
+// in order, falling back to the next route on failure. It returns
+// the route that succeeded, or the last route attempted with the
+// classified error. Each attempt shares the total timeout budget.
+func DownloadRouted(rawURL, destPath string, opts Options, engineRunning bool, proxyPort int) (Route, error) {
+	routes := Routes(engineRunning, proxyPort)
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	perAttempt := timeout / time.Duration(len(routes))
+	var lastErr error
+	for _, route := range routes {
+		attempt := opts
+		attempt.Timeout = perAttempt
+		if opts.clientForRoute != nil {
+			attempt.Client = opts.clientForRoute(route)
+		} else if opts.Client == nil {
+			attempt.Client = ClientForRoute(route, proxyPort)
+		}
+		if err := Download(rawURL, destPath, attempt); err != nil {
+			lastErr = err
+			continue
+		}
+		return route, nil
+	}
+	return routes[len(routes)-1], lastErr
 }
 
 // Download fetches rawURL and atomically installs it at destPath
@@ -48,11 +199,12 @@ func Download(rawURL, destPath string, opts Options) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" ||
 		(!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
-		return fmt.Errorf("规则集下载地址无效: %s", rawURL)
+		return &FetchError{Category: "invalid", Label: "下载地址无效"}
 	}
 	if strings.TrimSpace(destPath) == "" {
-		return fmt.Errorf("规则集保存路径为空")
+		return &FetchError{Category: "io", Label: "本地保存路径为空"}
 	}
+	host := u.Hostname()
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -69,39 +221,48 @@ func Download(rawURL, destPath string, opts Options) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return fmt.Errorf("规则集下载失败: %w", err)
+		return &FetchError{Category: "invalid", Label: "下载地址无效", Host: host}
 	}
 	req.Header.Set("User-Agent", appinfo.UserAgent())
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("规则集下载超时（约%.1f秒）: %w", timeout.Seconds(), err)
+			return &FetchError{Category: "timeout", Host: host,
+				Label: fmt.Sprintf("下载超时（约%.1f秒）", timeout.Seconds())}
 		}
-		return fmt.Errorf("规则集下载失败: %w", err)
+		return classifyNetErr(err, host)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("规则集下载失败: HTTP %d", resp.StatusCode)
+		return &FetchError{Category: "http", Host: host,
+			Label: fmt.Sprintf("HTTP %d 状态", resp.StatusCode)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("规则集下载超时（约%.1f秒）: %w", timeout.Seconds(), err)
+			return &FetchError{Category: "timeout", Host: host,
+				Label: fmt.Sprintf("下载超时（约%.1f秒）", timeout.Seconds())}
 		}
-		return fmt.Errorf("规则集读取失败: %w", err)
+		return classifyNetErr(err, host)
 	}
 	if int64(len(body)) > maxBytes {
-		return fmt.Errorf("规则集文件过大（超过 %d MB 上限），已拒绝保存", maxBytes>>20)
+		return &FetchError{Category: "invalid", Host: host,
+			Label: fmt.Sprintf("文件过大（超过 %d MB 上限），已拒绝保存", maxBytes>>20)}
 	}
 	if opts.AllowJSON {
 		trimmed := bytes.TrimSpace(body)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
-			return fmt.Errorf("下载内容不是有效的 JSON 规则集，已保留旧文件")
+			return &FetchError{Category: "invalid", Host: host,
+				Label: "下载内容不是有效的 JSON 规则集"}
 		}
 	} else if !bytes.HasPrefix(body, Magic) {
-		return fmt.Errorf("下载内容不是有效的规则集（缺少 SRS 头，可能是镜像返回了错误页面），已保留旧文件")
+		return &FetchError{Category: "invalid", Host: host,
+			Label: "下载内容不是有效的规则集（缺少 SRS 头）"}
 	}
-	return writeAtomic(destPath, body)
+	if err := writeAtomic(destPath, body); err != nil {
+		return &FetchError{Category: "io", Host: host, Label: "本地保存失败"}
+	}
+	return nil
 }
 
 // writeAtomic writes data to a temp file in the destination

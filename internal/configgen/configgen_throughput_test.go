@@ -6,9 +6,11 @@ import (
 	"mubox-win/internal/node"
 )
 
-// Beta5 throughput A/B knobs: TUN stack/MTU档位 and front multiplex
-// injection. Defaults must equal the previous hard-coded behaviour
-// (no stack field = new sing-tun stack, MTU 1400, no multiplex).
+// Beta5 throughput A/B knobs: TUN stack/MTU档位. Defaults must
+// equal the previous hard-coded behaviour (no stack field = new
+// sing-tun stack, MTU 1400). The front-multiplex switch was
+// removed in Beta3: chain fronts are never injected, while a
+// node's own multiplex config still passes through untouched.
 
 func tunInbound(t *testing.T, opts Options) map[string]any {
 	t.Helper()
@@ -53,79 +55,27 @@ func TestTunStackAndMTUMatrix(t *testing.T) {
 	}
 }
 
-func frontOutbound(t *testing.T, front *node.Node, mux bool) (frontOut, proxyOut map[string]any) {
-	t.Helper()
-	raw, err := Generate(testNode(t), Options{
-		TUNEnabled: true, FrontMultiplex: mux,
-		Fronts: []*node.Node{front},
-	})
+func TestChainFrontNodeOwnMultiplexPreserved(t *testing.T) {
+	// No injection switch anymore: a plain VLESS front gets no
+	// multiplex block, and a node-supplied block is kept as-is.
+	plain := chainNode(t, "vless", "front-plain")
+	raw, err := Generate(testNode(t), Options{TUNEnabled: true, Fronts: []*node.Node{plain}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	outs := decode(t, raw)["outbounds"].([]any)
-	frontOut, _ = outs[0].(map[string]any)
-	proxyOut, _ = outs[1].(map[string]any)
-	if frontOut["tag"] != "front-0" || proxyOut["tag"] != "proxy" {
-		t.Fatalf("unexpected outbound order: %v / %v", frontOut, proxyOut)
+	if _, has := outs[0].(map[string]any)["multiplex"]; has {
+		t.Fatalf("plain front must not be injected: %v", outs[0])
 	}
-	return frontOut, proxyOut
-}
-
-func TestFrontMultiplexInjectionMatrix(t *testing.T) {
-	// VLESS/Trojan fronts get the smux block when the switch is on.
-	for _, proto := range []string{"vless", "trojan"} {
-		frontOut, proxyOut := frontOutbound(t, chainNode(t, proto, "front-"+proto), true)
-		mux, ok := frontOut["multiplex"].(map[string]any)
-		if !ok || mux["enabled"] != true || mux["protocol"] != "smux" || mux["max_connections"] != float64(4) {
-			t.Fatalf("%s front must get smux max_connections=4: %v", proto, frontOut)
-		}
-		// The exit itself is never injected.
-		if _, has := proxyOut["multiplex"]; has {
-			t.Fatalf("exit outbound must not be injected: %v", proxyOut)
-		}
-	}
-	// AnyTLS/HY2/SOCKS/HTTP fronts have no sing-mux field: no injection.
-	for _, proto := range []string{"anytls", "hysteria2", "socks", "http"} {
-		frontOut, _ := frontOutbound(t, chainNode(t, proto, "front-"+proto), true)
-		if _, has := frontOut["multiplex"]; has {
-			t.Fatalf("%s front must not get multiplex: %v", proto, frontOut)
-		}
-	}
-	// Switch off: nothing injected (previous behaviour).
-	frontOut, _ := frontOutbound(t, chainNode(t, "vless", "front-off"), false)
-	if _, has := frontOut["multiplex"]; has {
-		t.Fatalf("switch off must not inject: %v", frontOut)
-	}
-}
-
-func TestFrontMultiplexNodeConfigWins(t *testing.T) {
-	// Node-supplied multiplex (yamux, max_connections 8) is kept.
-	front := chainNode(t, "vless", "front-own")
-	front.Multiplex = &node.Multiplex{Enabled: true, Protocol: "yamux", MaxConnections: 8}
-	frontOut, _ := frontOutbound(t, front, true)
-	mux, ok := frontOut["multiplex"].(map[string]any)
-	if !ok || mux["protocol"] != "yamux" || mux["max_connections"] != float64(8) {
-		t.Fatalf("node multiplex must win over injection: %v", frontOut)
-	}
-	// Node-supplied disabled multiplex is also respected: the A/B
-	// switch must not silently re-enable it.
-	front.Multiplex = &node.Multiplex{Enabled: false, Protocol: "smux"}
-	frontOut, _ = frontOutbound(t, front, true)
-	if _, has := frontOut["multiplex"]; has {
-		t.Fatalf("node-disabled multiplex must stay off: %v", frontOut)
-	}
-}
-
-func TestFrontMultiplexSingleNodeNotInjected(t *testing.T) {
-	// No chain: the single exit node is not a front, never injected.
-	raw, err := Generate(testNode(t), Options{TUNEnabled: true, FrontMultiplex: true})
+	own := chainNode(t, "vless", "front-own")
+	own.Multiplex = &node.Multiplex{Enabled: true, Protocol: "yamux", MaxConnections: 8}
+	raw, err = Generate(testNode(t), Options{TUNEnabled: true, Fronts: []*node.Node{own}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, o := range decode(t, raw)["outbounds"].([]any) {
-		out, _ := o.(map[string]any)
-		if _, has := out["multiplex"]; has {
-			t.Fatalf("single-node outbound must not be injected: %v", out)
-		}
+	outs = decode(t, raw)["outbounds"].([]any)
+	mux, ok := outs[0].(map[string]any)["multiplex"].(map[string]any)
+	if !ok || mux["protocol"] != "yamux" || mux["max_connections"] != float64(8) {
+		t.Fatalf("node own multiplex must be preserved: %v", outs[0])
 	}
 }

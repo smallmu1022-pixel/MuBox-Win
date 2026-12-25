@@ -24,6 +24,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"mubox-win/internal/agent"
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
 	"mubox-win/internal/delay"
@@ -706,6 +707,7 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	}
 	fetched, err := a.fetchSubscription(g.URL, diag.SubscriptionRoute(g.LastRoute))
 	if err != nil {
+		a.recordSubEvent(agent.SubEvent{GroupID: id, Name: g.Name, OK: false, ErrKind: diag.ClassifySubscriptionError(err)})
 		a.appendLogLine(fmt.Sprintf("subscription update failed group=%s err=%s: %s",
 			g.Name, diag.ClassifySubscriptionError(err), err.Error()))
 		line := "订阅「" + g.Name + "」更新失败：" + err.Error()
@@ -722,6 +724,11 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 			// legacy name/ID refs and report 勾选保留数.
 			_, kept, total := a.settings.MigrateChainFrontRefs(a.nodes)
 			a.saveSettingsLocked()
+			a.advisorHist.Subs = append(a.advisorHist.Subs, agent.SubEvent{
+				GroupID: id, Name: a.groups[i].Name, At: time.Now().Unix(), OK: true,
+				Nodes: len(fetched.nodes), Route: string(fetched.route), Changed: changed,
+			})
+			a.saveAdvisorHistoryLocked()
 			a.appendLogLine(fmt.Sprintf(
 				"subscription updated group=%s route=%s route_memory=%s nodes=%d changed=%v chain_fronts_kept=%d/%d",
 				a.groups[i].Name, fetched.route, fetched.routeMemory, len(fetched.nodes), changed, kept, total))
@@ -1492,10 +1499,13 @@ func (a *App) recordDelays(results []delay.Result) {
 	if a.delays == nil {
 		a.delays = map[string]int{}
 	}
+	ids := make([]string, 0, len(results))
 	for _, r := range results {
 		a.delays[r.ID] = r.DelayMs
+		ids = append(ids, r.ID)
 	}
 	a.saveDelaysLocked()
+	a.recordDelayStampsLocked(ids)
 }
 
 // ClearDelays forgets all measured delays （清空延迟） and deletes

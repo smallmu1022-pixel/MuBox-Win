@@ -764,3 +764,33 @@ func TestProbeWhoamiConcurrentAndTimeout(t *testing.T) {
 		t.Fatalf("google check = %+v", checks[1])
 	}
 }
+
+// Beta3 on formal base 1.0.3: online 1.0.3 is a preview notice
+// (no update, no download link); online 1.0.4 is a real update
+// with the download link kept — Beta upgrades to formal.
+func TestCheckUpdateBeta3ToFormal(t *testing.T) {
+	mk := func(version string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"version":"` + version + `","downloadUrl":"https://example.com/MuBox-Slim-Setup.exe","releaseUrl":"https://example.com/r"}`))
+		}))
+	}
+	v103 := mk("1.0.3")
+	defer v103.Close()
+	res := CheckUpdateWithFallback(nil, v103.URL, v103.URL, "1.0.3Beta3")
+	if res.HasUpdate || res.DownloadURL != "" ||
+		res.Message != "当前为预览版 v1.0.3Beta3，线上最新正式版 v1.0.3" {
+		t.Fatalf("Beta3 vs 1.0.3 = %+v", res)
+	}
+	v104 := mk("1.0.4")
+	defer v104.Close()
+	res = CheckUpdateWithFallback(nil, v104.URL, v104.URL, "1.0.3Beta3")
+	if !res.HasUpdate || res.DownloadURL == "" || res.LatestVersion != "1.0.4" {
+		t.Fatalf("Beta3 vs 1.0.4 = %+v", res)
+	}
+	if cmp, _ := CompareVersions("1.0.3", "1.0.3Beta3"); cmp >= 0 {
+		t.Fatalf("1.0.3 must rank below 1.0.3Beta3, cmp=%d", cmp)
+	}
+	if cmp, _ := CompareVersions("1.0.3Beta3", "1.0.4"); cmp >= 0 {
+		t.Fatalf("1.0.3Beta3 must rank below 1.0.4, cmp=%d", cmp)
+	}
+}

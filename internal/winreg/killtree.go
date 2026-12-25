@@ -16,6 +16,12 @@ type ProcInfo struct {
 // in the job. Kept platform-neutral so the value is testable.
 const JobLimitKillOnJobClose uint32 = 0x00002000
 
+// JobLimitBreakawayOK is JOB_OBJECT_LIMIT_BREAKAWAY_OK: a child
+// launched with CREATE_BREAKAWAY_FROM_JOB leaves the job. Only
+// the update installer asks (it must outlive MuBox, which it
+// taskkills before overwriting); the WebView2 group never does.
+const JobLimitBreakawayOK uint32 = 0x00000800
+
 // KillOrder reverses a breadth-first descendant list so leaf
 // processes (renderer/GPU/utility) die before the WebView2 browser
 // process that could respawn them.

@@ -300,7 +300,7 @@ func TestLogErrorClassification(t *testing.T) {
 		t.Fatal("secret leaked into evidence")
 	}
 	if !strings.Contains(a.Evidence, "脱敏示例：") || a.Action == nil ||
-		a.Action.Kind != ActionGotoPage || a.Action.Page != "log" || a.Action.Search != "timeout" {
+		a.Action.Kind != ActionGotoPage || a.Action.Page != "agent-log" || a.Action.Search != "timeout" {
 		t.Fatalf("log card must carry masked sample + log search action: %+v", a)
 	}
 	// Single transient timeout: quiet.
@@ -471,7 +471,7 @@ func TestLogInsufficientEvidenceCard(t *testing.T) {
 	s.LogLines = []string{"i/o timeout", "i/o timeout", "i/o timeout"}
 	r := Evaluate(s)
 	a := findAdvice(r, "log_insufficient")
-	if a == nil || a.Severity != SeverityInfo || a.Action == nil || a.Action.Page != "log" {
+	if a == nil || a.Severity != SeverityInfo || a.Action == nil || a.Action.Page != "agent-log" {
 		t.Fatalf("log-off must show info insufficient card: %+v", a)
 	}
 	if findAdvice(r, "log_repeated_errors") != nil {
