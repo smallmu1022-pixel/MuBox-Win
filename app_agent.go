@@ -83,6 +83,12 @@ func (a *App) agentSnapshot() agent.Snapshot {
 	if a.selected >= 0 && a.selected < len(a.nodes) {
 		selected = a.nodes[a.selected]
 		snap.SelectedID = selected.ID()
+		// In-memory node probe failure, unless a newer successful
+		// speed test (DelayAt after the failure) superseded it.
+		if a.lastNodeProbeFailID == selected.ID() &&
+			a.advisorHist.DelayAt[selected.ID()] <= a.lastNodeProbeFailAt {
+			snap.SelectedProbeFailed = true
+		}
 		for _, ref := range a.settings.FrontNamesFor(selected.Name) {
 			front := agent.FrontInfo{Ref: ref}
 			if fn, err := settings.FindNodeRef(a.nodes, ref); err == nil {
@@ -122,6 +128,12 @@ func (a *App) agentSnapshot() agent.Snapshot {
 			snap.CurrentFront = a.frontNameCache
 		}
 	}
+	memChainKnown, memChainFail := a.lastChainProbeKnown, a.lastChainProbeFail
+	memChainMs, memChainExit := a.lastChainProbeMs, a.lastChainProbeExit
+	selectedName := ""
+	if selected != nil {
+		selectedName = selected.Name
+	}
 	a.mu.Unlock()
 
 	// Log tail (masked, capped) for probe + repeated-error rules.
@@ -148,14 +160,57 @@ func (a *App) agentSnapshot() agent.Snapshot {
 	}
 	snap.ChainProbeKnown, snap.ChainProbeFailed, snap.ChainProbeMs, snap.FrontFailCount =
 		agent.ParseChainProbe(lines)
+	// In-memory verdict wins over the log (which is off by
+	// default); a verdict for a different exit suppresses the
+	// stale log line instead of blaming the current chain.
+	if memChainKnown {
+		if memChainExit == selectedName {
+			snap.ChainProbeKnown = true
+			snap.ChainProbeFailed = memChainFail
+			snap.ChainProbeMs = int(memChainMs)
+		} else {
+			snap.ChainProbeKnown, snap.ChainProbeFailed, snap.ChainProbeMs = false, false, 0
+		}
+	}
 	snap.DNSPinFallback = agent.ParseDNSPinFallback(lines)
 
 	snap.IPFamilyKnown, snap.HasIPv4, snap.HasIPv6 = localIPFamilies()
 	return snap
 }
 
-// localIPFamilies reports usable (non-loopback, non-link-local)
-// IPv4/IPv6 presence from interface addresses. No network traffic.
+// ipFamilyEvidence classifies one interface address as usable
+// IPv4/IPv6 evidence for the DNS-strategy rule. Pure function
+// (unit-tested): MuBox's own TUN interface never counts — its
+// config hardcodes 172.19.0.1 + fd00::1, so counting it made
+// HasIPv6 permanently true while connected and the mismatch
+// card could never fire on a v4-only network (Liu 2026-12-25).
+// IPv6 counts only global unicast non-private addresses: ULA
+// (fc00::/7, incl. fd00::1), link-local and loopback are not
+// evidence of a v6-capable network. IPv4 private LAN addresses
+// do count (usable behind NAT), except the TUN address itself.
+func ipFamilyEvidence(ifaceName string, ip net.IP) (counts4, counts6 bool) {
+	if strings.EqualFold(ifaceName, "MuBox") || ip == nil ||
+		ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return false, false
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		if ip4.Equal(net.IPv4(172, 19, 0, 1)) {
+			return false, false // TUN address on a renamed interface
+		}
+		return true, false
+	}
+	// 2001:db8::/32 is the documentation prefix: Go reports it
+	// global-unicast and not private, but it is never a real
+	// interface address on a v6-capable network.
+	docNet := net.IPNet{IP: net.ParseIP("2001:db8::"), Mask: net.CIDRMask(32, 128)}
+	if ip.IsGlobalUnicast() && !ip.IsPrivate() && !docNet.Contains(ip) {
+		return false, true
+	}
+	return false, false
+}
+
+// localIPFamilies reports usable IPv4/IPv6 presence from
+// physical interface addresses. No network traffic.
 func localIPFamilies() (known, has4, has6 bool) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -172,14 +227,12 @@ func localIPFamilies() (known, has4, has6 bool) {
 		}
 		for _, addr := range addrs {
 			ipnet, ok := addr.(*net.IPNet)
-			if !ok || ipnet.IP.IsLoopback() || ipnet.IP.IsLinkLocalUnicast() {
+			if !ok {
 				continue
 			}
-			if ipnet.IP.To4() != nil {
-				has4 = true
-			} else {
-				has6 = true
-			}
+			c4, c6 := ipFamilyEvidence(iface.Name, ipnet.IP)
+			has4 = has4 || c4
+			has6 = has6 || c6
 		}
 	}
 	return known, has4, has6
@@ -399,9 +452,12 @@ func (a *App) agentTestChain(req AgentActionRequest) AgentActionResult {
 	coldMs, hotMs, err := diag.ProbeTwiceViaProxy(port, testURL, 8*time.Second)
 	frontName, frontMode := currentChainFront(frontNames)
 	frontName0, _ := currentChainFront(frontNames)
+	a.recordChainProbeResult(exitName, err != nil, hotMs)
 	a.recordChainEvent(agent.ChainEvent{Exit: exitName, Front: frontName0, ColdMs: coldMs, HotMs: hotMs, OK: err == nil, Source: "manual"})
 	if err != nil {
-		a.recordFrontFailure(frontName0, exitName, "probe_failed")
+		if !a.frontsAllMeasuredOK(frontNames) {
+			a.recordFrontFailure(frontName0, exitName, "probe_failed")
+		}
 		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s cold_ms=%d err=%v",
 			exitName, label(frontName), frontMode, coldMs, err)
 		msg := agent.ChainTestMessageColdHot(coldMs, hotMs, frontName, err.Error())

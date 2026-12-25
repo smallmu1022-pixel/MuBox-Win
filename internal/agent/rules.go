@@ -54,15 +54,20 @@ func Evaluate(s Snapshot) Report {
 				Recommendation: "启用该分组，或改选一个可用节点。",
 				Action:         act})
 		}
-		// 1 当前节点不可达（测速失败）
-		if sel.DelayKnown && sel.DelayMs < 0 && !sel.Disabled {
+		// 1 当前节点不可达（测速失败，或连接后内存探测失败：
+		// 旧延迟为正但节点已失效时只有后者能证明）
+		if ((sel.DelayKnown && sel.DelayMs < 0) || s.SelectedProbeFailed) && !sel.Disabled {
 			act := testAction(s, "立即测速")
 			if alt := fastestEnabled(s, sel.ID); alt != nil {
 				act = selectAction(alt, fmt.Sprintf("切换到 %s（%d ms）？当前节点测速失败，切换后出口变为该节点%s。", alt.Name, alt.DelayMs, reconnectNote(s)))
 			}
+			ev := fmt.Sprintf("已选节点「%s」最近一次测速为超时/失败。注意：TCP 测速失败不等于协议一定不可用，但继续用它连接大概率失败。", sel.Name)
+			if s.SelectedProbeFailed && !(sel.DelayKnown && sel.DelayMs < 0) {
+				ev = fmt.Sprintf("已选节点「%s」连接后整链/节点探测失败（内存证据，不依赖日志开关）；它存的延迟可能是旧值，节点可能已失效。", sel.Name)
+			}
 			add(Advice{ID: "selected_unreachable", Rule: "NODE_UNREACHABLE", Severity: SeverityCritical,
-				Title:          "当前节点测速失败",
-				Evidence:       fmt.Sprintf("已选节点「%s」最近一次测速为超时/失败。注意：TCP 测速失败不等于协议一定不可用，但继续用它连接大概率失败。", sel.Name),
+				Title:          "当前节点不可达",
+				Evidence:       ev,
 				Recommendation: "重新测速确认，或切换到已测通的备选节点。",
 				Action:         act})
 		}
@@ -99,12 +104,20 @@ func Evaluate(s Snapshot) Report {
 
 	// 5 故障切换候选
 	if s.FailoverEnabled {
-		effective, detail := effectiveFailover(s, sel)
-		if effective == 0 {
+		effective, untested, detail := effectiveFailover(s, sel)
+		if effective == 0 && untested > 0 {
+			// Candidates exist but none has a measured delay:
+			// availability is unconfirmed, not proven usable.
+			add(Advice{ID: "failover_candidates_untested", Rule: "NODE_NO_CANDIDATE", Severity: SeverityWarning,
+				Title:          "故障切换候选未测速，可用性未确认",
+				Evidence:       detail,
+				Recommendation: "先对候选所在分组测速；测通的候选才算可用兜底，未测速不等于可用。",
+				Action:         testAction(s, "立即测速")})
+		} else if effective == 0 {
 			add(Advice{ID: "failover_no_candidate", Rule: "NODE_NO_CANDIDATE", Severity: SeverityWarning,
 				Title:          "故障切换没有可用候选",
 				Evidence:       detail,
-				Recommendation: "补充故障切换候选，或确保当前分组内有其他启用节点；否则当前节点故障时无处可切。",
+				Recommendation: "补充故障切换候选，或确保当前分组内有其他启用且测通的节点；否则当前节点故障时无处可切。",
 				Action:         gotoAction("route", "打开路由设置", "打开路由设置页检查故障切换候选，不会自动修改。")})
 		}
 	}
@@ -179,6 +192,29 @@ func Evaluate(s Snapshot) Report {
 			Evidence:       fmt.Sprintf("已勾选前置中有 %d 个引用找不到对应节点（订阅更新改名/删除后常见），连接时会明确报错、不会静默直连、也不会被自动删除。失效引用（出口 → 引用）：%s。", len(missingAll), strings.Join(missingAll, "、")),
 			Recommendation: "点下面按钮直达对应出口的链式前置页，失效引用红色标记，可逐条清除或一键清除全部；正常勾选不受影响。",
 			Action:         action})
+	}
+	// 前置被禁用：勾选前置所在分组禁用时连接会被拒/跳过，
+	// 此前规则从不检查 FrontInfo.Disabled，顾问静默。
+	{
+		var disabledFronts []string
+		for _, f := range s.Fronts {
+			if f.Resolved && f.Disabled {
+				disabledFronts = append(disabledFronts, f.Name)
+			}
+		}
+		if len(disabledFronts) > 0 {
+			sev := SeverityWarning
+			ev := fmt.Sprintf("已勾选前置中有 %d 个所在分组已禁用：%s。这些前置不可用，链式实际只剩其余前置。", len(disabledFronts), strings.Join(disabledFronts, "、"))
+			if len(disabledFronts) == resolvedFronts {
+				sev = SeverityCritical
+				ev = fmt.Sprintf("已勾选的 %d 个前置所在分组全部已禁用：%s。链式代理无可用前置，连接会被拒绝（不会静默直连）。", len(disabledFronts), strings.Join(disabledFronts, "、"))
+			}
+			add(Advice{ID: "chain_front_disabled", Rule: "CHAIN_FRONT_DISABLED", Severity: sev,
+				Title:          "勾选前置所在分组已禁用",
+				Evidence:       ev,
+				Recommendation: "启用对应机场分组，或在链式前置页改勾其他可用前置。自建分组不可禁用，禁用只针对订阅分组。",
+				Action:         gotoAction("nodes", "打开节点列表", "打开节点列表页启用分组或改勾前置，不会自动修改勾选。")})
+		}
 	}
 	// 8 前置全同地区 + 异地推荐
 	if resolvedFronts >= 2 && len(frontCountries) == 1 {
@@ -287,13 +323,13 @@ func Evaluate(s Snapshot) Report {
 		if s.DNSStrategy == "ipv6_only" && !s.HasIPv6 {
 			add(Advice{ID: "dns_strategy_mismatch", Rule: "DNS_STRATEGY_MISMATCH", Severity: SeverityWarning,
 				Title:          "DNS 解析策略与网络不匹配",
-				Evidence:       "解析策略设为「仅 IPv6」，但本机网卡没有可用的 IPv6 地址，域名解析会大面积失败。",
+				Evidence:       "解析策略设为「仅 IPv6」，但本机物理网卡没有全局 IPv6 地址（MuBox TUN 与私有 ULA 地址不算）。经代理的远程解析未必全挂，但直连解析与直连流量会受影响。",
 				Recommendation: "把解析策略改回「仅 IPv4」或「自动」，重连后生效。",
 				Action:         gotoAction("dns", "打开 DNS 设置", "打开 DNS 设置页修改解析策略，不会自动修改。")})
 		} else if s.DNSStrategy == "ipv4_only" && !s.HasIPv4 {
 			add(Advice{ID: "dns_strategy_mismatch", Rule: "DNS_STRATEGY_MISMATCH", Severity: SeverityWarning,
 				Title:          "DNS 解析策略与网络不匹配",
-				Evidence:       "解析策略设为「仅 IPv4」，但本机网卡没有可用的 IPv4 地址，域名解析会大面积失败。",
+				Evidence:       "解析策略设为「仅 IPv4」，但本机物理网卡没有可用的 IPv4 地址（MuBox TUN 地址不算）。经代理的远程解析未必全挂，但直连解析与直连流量会受影响。",
 				Recommendation: "把解析策略改回「自动」或「仅 IPv6」，重连后生效。",
 				Action:         gotoAction("dns", "打开 DNS 设置", "打开 DNS 设置页修改解析策略，不会自动修改。")})
 		}
@@ -496,29 +532,53 @@ func bestAlternative(s Snapshot, sel *NodeInfo) *NodeInfo {
 	return best
 }
 
-// effectiveFailover mirrors failoverNow: configured candidates if
-// any, else same-group enabled nodes. Returns usable count and a
-// plain-language detail for the evidence line.
-func effectiveFailover(s Snapshot, sel *NodeInfo) (int, string) {
+// effectiveFailover mirrors failoverNow's candidate scope
+// (configured candidates if any, else same group) and counts proven-usable candidates (resolved,
+// enabled, measured delay > 0) separately from untested ones
+// (resolved, enabled, no measurement). Known-dead (delay -1),
+// disabled and unresolvable candidates count as neither: the
+// old same-group fallback ignored delay entirely, so a group of
+// timed-out nodes still looked like a safety net, and untested
+// configured candidates silently counted as usable.
+func effectiveFailover(s Snapshot, sel *NodeInfo) (usable, untested int, detail string) {
 	if len(s.FailoverCandidates) > 0 {
-		usable := 0
 		for _, c := range s.FailoverCandidates {
-			if c.Resolved && !c.Disabled && !(c.DelayKnown && c.DelayMs < 0) {
+			if !c.Resolved || c.Disabled {
+				continue
+			}
+			switch {
+			case c.DelayKnown && c.DelayMs > 0:
 				usable++
+			case c.DelayKnown && c.DelayMs < 0:
+				// known dead: neither usable nor untested
+			default:
+				untested++
 			}
 		}
-		return usable, fmt.Sprintf("故障切换已开启，配置了 %d 个候选，但全部失效（引用不存在、分组禁用或测速失败），当前节点故障时无处可切。", len(s.FailoverCandidates))
+		if usable == 0 && untested > 0 {
+			return usable, untested, fmt.Sprintf("故障切换已开启，配置了 %d 个候选，其中 %d 个从未测速、其余失效（引用不存在、分组禁用或测速失败），没有一个被证明可用。", len(s.FailoverCandidates), untested)
+		}
+		return usable, untested, fmt.Sprintf("故障切换已开启，配置了 %d 个候选，但全部失效（引用不存在、分组禁用或测速失败），当前节点故障时无处可切。", len(s.FailoverCandidates))
 	}
 	if sel == nil {
-		return 0, "故障切换已开启但未配置候选，且当前没有选中节点，同组兜底也无从谈起。"
+		return 0, 0, "故障切换已开启但未配置候选，且当前没有选中节点，同组兜底也无从谈起。"
 	}
-	usable := 0
 	for _, n := range s.Nodes {
-		if n.ID != sel.ID && n.GroupID == sel.GroupID && !n.Disabled {
+		if n.ID == sel.ID || n.GroupID != sel.GroupID || n.Disabled {
+			continue
+		}
+		switch {
+		case n.DelayKnown && n.DelayMs > 0:
 			usable++
+		case n.DelayKnown && n.DelayMs < 0:
+		default:
+			untested++
 		}
 	}
-	return usable, fmt.Sprintf("故障切换已开启但未配置候选，同组「%s」也没有其他启用节点兜底，当前节点故障时无处可切。", sel.GroupName)
+	if usable == 0 && untested > 0 {
+		return usable, untested, fmt.Sprintf("故障切换已开启但未配置候选，同组「%s」其余启用节点 %d 个从未测速、其余测速失败，没有一个被证明可用。", sel.GroupName, untested)
+	}
+	return usable, untested, fmt.Sprintf("故障切换已开启但未配置候选，同组「%s」也没有其他启用且测通的节点兜底（测速超时的不算），当前节点故障时无处可切。", sel.GroupName)
 }
 
 // recommendDiverseFronts picks up to 3 enabled, measured nodes from

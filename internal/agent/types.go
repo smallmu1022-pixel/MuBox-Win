@@ -104,9 +104,15 @@ type Snapshot struct {
 	ActiveFrontCount int    `json:"activeFrontCount"`
 	DefaultRule      string `json:"defaultRule"` // smart-mode final: direct|proxy|reject
 
-	// Chain probe evidence parsed from the running log (most recent
-	// probe line). ChainProbeKnown=false means no probe line was
-	// found — rules must say "evidence insufficient", not guess.
+	// SelectedProbeFailed is in-memory evidence that the most
+	// recent post-connect probe through the selected node failed
+	// (app layer, independent of the running-log switch and of
+	// the stored delay, which may be an old positive value).
+	SelectedProbeFailed bool `json:"selectedProbeFailed"`
+	// Chain probe evidence: in-memory verdict from the app layer
+	// first (connect probe / manual 测整链 / patrol), running-log
+	// parse only as fallback. ChainProbeKnown=false means no
+	// verdict exists — rules must say "evidence insufficient".
 	ChainProbeKnown  bool `json:"chainProbeKnown"`
 	ChainProbeFailed bool `json:"chainProbeFailed"`
 	ChainProbeMs     int  `json:"chainProbeMs"`

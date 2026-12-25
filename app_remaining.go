@@ -350,7 +350,11 @@ func (a *App) failoverNow() {
 	var candidates []int
 	if len(a.settings.FailoverCandidates) > 0 {
 		for _, name := range a.settings.FailoverCandidates {
-			if n, err := settings.FindNodeRef(a.nodes, name); err == nil && n != current {
+			// Disabled-group and known-dead (delay -1) candidates
+			// are not candidates: advisor and runtime must agree,
+			// otherwise failover switches into a disabled group.
+			if n, err := settings.FindNodeRef(a.nodes, name); err == nil && n != current &&
+				!a.nodeDisabledLocked(n) && a.delays[n.ID()] >= 0 {
 				for i, x := range a.nodes {
 					if x == n {
 						candidates = append(candidates, i)
@@ -360,7 +364,8 @@ func (a *App) failoverNow() {
 		}
 	} else {
 		for i, n := range a.nodes {
-			if n.GroupID == current.GroupID && n != current && !a.nodeDisabledLocked(n) {
+			if n.GroupID == current.GroupID && n != current && !a.nodeDisabledLocked(n) &&
+				a.delays[n.ID()] >= 0 {
 				candidates = append(candidates, i)
 			}
 		}

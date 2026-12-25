@@ -675,3 +675,86 @@ func TestDNSPinFallbackCards(t *testing.T) {
 		t.Fatalf("chain_broken evidence must note both failed: %+v", broken)
 	}
 }
+
+// v1.0.4Beta1: in-memory probe failure must surface even when the
+// stored delay is an old positive value (Liu device test: timed-out
+// node selected while connected, advisor silent).
+func TestSelectedProbeFailedEvidence(t *testing.T) {
+	s := baseSnapshot()
+	s.SelectedProbeFailed = true
+	a := findAdvice(Evaluate(s), "selected_unreachable")
+	if a == nil || a.Severity != SeverityCritical {
+		t.Fatalf("probe-failed evidence must raise unreachable card: %+v", a)
+	}
+	if !strings.Contains(a.Evidence, "探测失败") {
+		t.Fatalf("evidence must cite probe failure, not stale delay: %+v", a)
+	}
+	// Disabled selected node: disabled card wins, no double card.
+	s.Nodes[0].Disabled = true
+	if findAdvice(Evaluate(s), "selected_unreachable") != nil {
+		t.Fatal("disabled node must not also raise unreachable")
+	}
+}
+
+// v1.0.4Beta1: checked fronts in disabled groups were invisible.
+func TestChainFrontDisabled(t *testing.T) {
+	s := baseSnapshot()
+	s.Fronts = []FrontInfo{
+		{Ref: "hk1", Resolved: true, ID: "hk1", Name: "香港高速01", Country: "HK", Disabled: true, DelayMs: 40, DelayKnown: true},
+		{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速04", Country: "JP", DelayMs: 70, DelayKnown: true},
+	}
+	a := findAdvice(Evaluate(s), "chain_front_disabled")
+	if a == nil || a.Severity != SeverityWarning {
+		t.Fatalf("partial disabled fronts must warn: %+v", a)
+	}
+	s.Fronts[1].Disabled = true
+	a = findAdvice(Evaluate(s), "chain_front_disabled")
+	if a == nil || a.Severity != SeverityCritical {
+		t.Fatalf("all fronts disabled must be critical: %+v", a)
+	}
+	s.Fronts[0].Disabled, s.Fronts[1].Disabled = false, false
+	if findAdvice(Evaluate(s), "chain_front_disabled") != nil {
+		t.Fatal("enabled fronts must not warn")
+	}
+}
+
+// v1.0.4Beta1: same-group fallback excludes known-dead nodes and
+// untested candidates are "unconfirmed", never silently usable.
+func TestFailoverDelayAware(t *testing.T) {
+	// Same group, every other node timed out: no candidate.
+	s := baseSnapshot()
+	s.FailoverEnabled = true
+	s.Nodes[0].GroupID = "airport"
+	for i := 1; i < len(s.Nodes); i++ {
+		s.Nodes[i].DelayMs, s.Nodes[i].DelayKnown = -1, true
+	}
+	if findAdvice(Evaluate(s), "failover_no_candidate") == nil {
+		t.Fatal("same-group all timed out must warn no candidate")
+	}
+	// Same group, others untested: unconfirmed card, not silence.
+	for i := 1; i < len(s.Nodes); i++ {
+		s.Nodes[i].DelayMs, s.Nodes[i].DelayKnown = 0, false
+	}
+	r := Evaluate(s)
+	if findAdvice(r, "failover_candidates_untested") == nil ||
+		findAdvice(r, "failover_no_candidate") != nil {
+		t.Fatalf("untested same-group fallback must be unconfirmed card: %+v", r.Advices)
+	}
+	// One measured-usable same-group node: quiet.
+	s.Nodes[1].DelayMs, s.Nodes[1].DelayKnown = 40, true
+	r = Evaluate(s)
+	if findAdvice(r, "failover_candidates_untested") != nil ||
+		findAdvice(r, "failover_no_candidate") != nil {
+		t.Fatal("one proven candidate must be quiet")
+	}
+	// Configured candidates all untested: unconfirmed.
+	s = baseSnapshot()
+	s.FailoverEnabled = true
+	s.FailoverCandidates = []CandidateInfo{
+		{Ref: "hk1", Resolved: true},
+		{Ref: "jp1", Resolved: true, Disabled: true, DelayMs: 70, DelayKnown: true},
+	}
+	if findAdvice(Evaluate(s), "failover_candidates_untested") == nil {
+		t.Fatal("configured untested candidates must be unconfirmed")
+	}
+}

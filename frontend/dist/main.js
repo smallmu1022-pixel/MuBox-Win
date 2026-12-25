@@ -1200,8 +1200,10 @@ function renderAdvisorBadge() {
 function syncAdvisorAnim() {
   document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
 }
+let agentRefreshPending = false;
 async function refreshAdvisor() {
-  if (agentBusy || document.hidden || trayHidden) return;
+  if (document.hidden || trayHidden) return;
+  if (agentBusy) { agentRefreshPending = true; return; }
   if (!hasMethod("GetAdvisorSuggestions")) return;
   agentBusy = true;
   setAdvisorThinking(1);
@@ -1210,7 +1212,10 @@ async function refreshAdvisor() {
     renderAdvisorBadge();
     if (currentPage === "agent") renderAgentPanel();
   } catch (e) { /* 顾问失败不打扰主界面 */ }
-  finally { agentBusy = false; setAdvisorThinking(-1); }
+  finally {
+    agentBusy = false; setAdvisorThinking(-1);
+    if (agentRefreshPending) { agentRefreshPending = false; refreshAdvisor(); }
+  }
 }
 function renderAgentPanel() {
   const wrap = $("agentCards");
@@ -1974,6 +1979,9 @@ function buildNodeCard(n, groupName, mergedOn) {
         pendingSwitchNode = null;
         connecting = false;
         renderStatus(await App().GetStatus().catch(() => status || {}));
+        // Selection changed (possibly while connected, no state
+        // flip): advisor must re-diagnose the new node at once.
+        if (typeof refreshAdvisor === "function") refreshAdvisor();
       }
     });
   };
@@ -2385,6 +2393,10 @@ try {
     window.runtime.EventsOn("advisor-patrol", (ev) => {
       if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
     });
+    // Probe verdict landed in backend memory (connect probe /
+    // 测整链 / patrol): refresh badge+cards immediately instead
+    // of waiting for the user to reopen the panel.
+    window.runtime.EventsOn("advisor-refresh", () => { refreshAdvisor(); });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });
@@ -2392,7 +2404,7 @@ try {
       trayHidden = !!hidden;
       if (typeof syncAdvisorAnim === "function") syncAdvisorAnim();
       if (trayHidden) releaseVirtualDom();
-      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }
+      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); refreshAdvisor(); }
     });
   }
 } catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
@@ -2555,6 +2567,7 @@ function showGroupMenu(g, x, y) {
       if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
       renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));
       await refresh();
+      if (typeof refreshAdvisor === "function") refreshAdvisor();
     }) });
     items.push({ label: t("menuEdit"), fn: () => openGroupEdit(g) });
     items.push({ label: t("subOptions"), fn: () => openGroupOptions(g) });
@@ -2696,6 +2709,9 @@ $("dnsStrategy").onchange = () => run(async () => {
   if (!settings) return;
   settings.dnsStrategy = $("dnsStrategy").value;
   await saveSettings();
+  // Strategy mismatch card must appear/disappear immediately,
+  // not only after reopening the advisor panel.
+  if (typeof refreshAdvisor === "function") refreshAdvisor();
 });
 $("languageSelect").onchange = () => run(async () => {
   const sel = $("languageSelect").value;
@@ -2990,6 +3006,26 @@ async function startUpdateDownload(setStatus) {
   setStatus("正在下载更新…");
   try {
     const res = await App().DownloadAndInstallUpdate();
+    if (res && res.ready) {
+      // Stage two needs explicit consent: installing disconnects
+      // the proxy and quits MuBox (incl. tray) so the installer
+      // never fights a resident process for locked files.
+      const go = await showConfirmDialog("安装包已就绪",
+        "新版本 v" + (res.version || "") + " 安装包已下载并校验完成。点确定将断开代理并退出 MuBox，然后启动安装程序；取消则继续使用当前版本，代理不断开。",
+        { confirmLabel: "断开并安装" });
+      if (!go) {
+        if (hasMethod("CancelUpdateInstall")) {
+          const c = await App().CancelUpdateInstall();
+          setStatus((c && c.message) || "已取消安装，代理未断开");
+        } else setStatus("已取消安装，代理未断开");
+        return res;
+      }
+      if (!hasMethod("ConfirmUpdateInstall")) { setStatus("当前版本不支持确认安装，请手动运行安装包"); return res; }
+      setStatus("正在断开代理并启动安装程序…");
+      const done = await App().ConfirmUpdateInstall();
+      setStatus((done && done.message) || "");
+      return done;
+    }
     setStatus((res && res.message) || "");
     return res;
   } finally { updateDownloading = false; }
@@ -3031,7 +3067,7 @@ function showUpdatePopup(res) {
   dl.onclick = () => run(async () => {
     dl.disabled = true; later.disabled = true;
     const res = await startUpdateDownload((msg) => { status.textContent = msg; });
-    if (res && res.started) { /* 安装程序已启动，当前进程将被安装器关闭 */ }
+    if (res && res.started) { /* 安装程序已启动，MuBox 已断开并退出 */ }
     else { dl.disabled = false; later.disabled = false; }
   });
   row.appendChild(later); row.appendChild(dl);

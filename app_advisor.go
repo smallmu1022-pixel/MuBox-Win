@@ -111,6 +111,93 @@ func (a *App) recordFrontSwitch() {
 	}
 }
 
+// emitAdvisorRefresh tells the frontend a probe verdict landed so
+// the badge/cards update without the user reopening the panel
+// (the old flow refreshed 600ms after connect, before the probe
+// finished, then never again — failures were invisible).
+func (a *App) emitAdvisorRefresh() {
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "advisor-refresh", true)
+	}
+}
+
+// recordNodeProbeResult stores the latest single-node probe
+// verdict in memory (log-switch independent). Success clears a
+// previous failure for the same node; failure is timestamped so
+// a newer successful speed test supersedes it in the snapshot.
+func (a *App) recordNodeProbeResult(nodeID string, ok bool) {
+	if nodeID == "" {
+		return
+	}
+	a.mu.Lock()
+	if ok {
+		if a.lastNodeProbeFailID == nodeID {
+			a.lastNodeProbeFailID, a.lastNodeProbeFailAt = "", 0
+		}
+	} else {
+		a.lastNodeProbeFailID, a.lastNodeProbeFailAt = nodeID, time.Now().Unix()
+	}
+	a.mu.Unlock()
+	a.emitAdvisorRefresh()
+}
+
+// recordNodeProbeByName resolves the probed exit name to a node
+// id (selected node preferred on duplicate names) and records.
+func (a *App) recordNodeProbeByName(exitName string, ok bool) {
+	a.mu.Lock()
+	id := ""
+	if a.selected >= 0 && a.selected < len(a.nodes) && a.nodes[a.selected].Name == exitName {
+		id = a.nodes[a.selected].ID()
+	} else {
+		for _, n := range a.nodes {
+			if n.Name == exitName {
+				id = n.ID()
+				break
+			}
+		}
+	}
+	a.mu.Unlock()
+	a.recordNodeProbeResult(id, ok)
+}
+
+// recordChainProbeResult stores the latest whole-chain verdict
+// (connect probe / manual 测整链 / patrol) in memory.
+func (a *App) recordChainProbeResult(exitName string, failed bool, ms int64) {
+	a.mu.Lock()
+	a.lastChainProbeKnown = true
+	a.lastChainProbeFail = failed
+	a.lastChainProbeMs = ms
+	a.lastChainProbeExit = exitName
+	a.mu.Unlock()
+	a.emitAdvisorRefresh()
+}
+
+// frontsAllMeasuredOK reports whether every named front has a
+// measured positive delay. When the whole chain still fails,
+// the exit layer is the suspect and fronts must not collect
+// failure history for it (Liu log 2026-12-25: exit port typo
+// blamed every front).
+func (a *App) frontsAllMeasuredOK(frontNames []string) bool {
+	if len(frontNames) == 0 {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, name := range frontNames {
+		ok := false
+		for _, n := range a.nodes {
+			if n.Name == name && a.delays[n.ID()] > 0 {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // recordBackupDone stamps a successful backup export so the
 // security reminder can age it. Called from ExportBackupToFile.
 func (a *App) recordBackupDone() {
@@ -223,6 +310,7 @@ func (a *App) patrolProbeOnce() {
 	}
 	frontName, _ := currentChainFront(frontNames)
 	ok := err == nil
+	a.recordChainProbeResult(exitName, !ok, hotMs)
 	a.recordChainEvent(agent.ChainEvent{
 		Exit: exitName, Front: frontName, ColdMs: coldMs, HotMs: hotMs,
 		OK: ok, Source: "patrol",
