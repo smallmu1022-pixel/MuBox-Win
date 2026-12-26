@@ -72,6 +72,11 @@ type UpdateInstallResult struct {
 	Message string `json:"message"`
 	Path    string `json:"path"`
 	Started bool   `json:"started"`
+	// Ready: installer downloaded + verified, waiting for the
+	// user's confirm-to-install. Nothing has been disconnected
+	// or launched yet (v1.0.4Beta1 two-stage install).
+	Ready   bool   `json:"ready"`
+	Version string `json:"version"`
 }
 
 // emitUpdateProgress reports the download stage to the frontend
@@ -263,11 +268,14 @@ func (a *App) downloadUpdateAssetRoute(assetURL string, assetSize int64, destPat
 }
 
 // DownloadAndInstallUpdate checks for an update on the routed
-// clients, downloads the installer the same way, verifies it,
-// and launches it detached from the kill-on-close job (the
-// installer taskkills the running MuBox before overwriting; a
-// plain child would die with the job at that moment). The user
-// still confirms in the installer/UAC.
+// clients, downloads the installer the same way and verifies it.
+// v1.0.4Beta1 two-stage: it does NOT launch yet. The verified
+// installer is parked as pending and Ready=true returns so the
+// frontend can ask "断开代理并退出 MuBox 开始安装？"; only
+// ConfirmUpdateInstall disconnects, launches (breakaway from
+// the kill-on-close job) and quits, so the installer never
+// fights a resident MuBox/TUN for locked files. Cancelling
+// leaves the proxy untouched.
 func (a *App) DownloadAndInstallUpdate() UpdateInstallResult {
 	res := a.CheckUpdate()
 	if !res.HasUpdate {
@@ -289,16 +297,88 @@ func (a *App) DownloadAndInstallUpdate() UpdateInstallResult {
 	if fe != nil {
 		return UpdateInstallResult{Message: updateFailMessage(fe.Label, routes)}
 	}
-	a.appendLogLine(fmt.Sprintf("update download route=%s result=ok version=%s", route, res.LatestVersion))
+	a.appendLogLine(fmt.Sprintf("update download route=%s result=ok version=%s stage=ready", route, res.LatestVersion))
 	if runtime.GOOS != "windows" {
-		return UpdateInstallResult{Message: "安装包已下载（非 Windows 环境未启动）", Path: path}
+		return UpdateInstallResult{Message: "安装包已下载（非 Windows 环境未启动）", Path: path, Version: res.LatestVersion}
 	}
-	a.emitUpdateProgress("launching", "正在启动安装程序…", 100)
-	if err := launchInstaller(path); err != nil {
-		return UpdateInstallResult{Message: "启动安装程序失败，请手动运行已下载的安装包", Path: path}
-	}
+	a.mu.Lock()
+	a.pendingUpdatePath, a.pendingUpdateVersion = path, res.LatestVersion
+	a.mu.Unlock()
+	a.emitUpdateProgress("ready", "安装包已就绪，等待确认安装…", 100)
 	return UpdateInstallResult{
-		Message: "新版本 v" + res.LatestVersion + " 安装程序已启动，请按提示完成安装（配置保留）；安装时当前 MuBox 会自动关闭",
-		Path:    path, Started: true,
+		Message: "新版本 v" + res.LatestVersion + " 安装包已下载并校验完成",
+		Path:    path, Ready: true, Version: res.LatestVersion,
 	}
+}
+
+// CancelUpdateInstall drops the pending installer without
+// touching the connection or quitting.
+func (a *App) CancelUpdateInstall() UpdateInstallResult {
+	a.mu.Lock()
+	version := a.pendingUpdateVersion
+	a.pendingUpdatePath, a.pendingUpdateVersion = "", ""
+	a.mu.Unlock()
+	a.appendLogLine(fmt.Sprintf("update install result=cancelled version=%s", version))
+	return UpdateInstallResult{Message: "已取消安装，代理未断开，安装包保留在临时目录", Version: version}
+}
+
+// ConfirmUpdateInstall is stage two, called only after the user
+// confirms in the frontend dialog: stop the engine (releases
+// TUN/ports/system proxy), launch the verified installer
+// detached from the kill-on-close job, then quit MuBox
+// including the tray process so no resident process locks the
+// files being overwritten.
+func (a *App) ConfirmUpdateInstall() UpdateInstallResult {
+	a.mu.Lock()
+	path, version := a.pendingUpdatePath, a.pendingUpdateVersion
+	a.pendingUpdatePath, a.pendingUpdateVersion = "", ""
+	a.mu.Unlock()
+	if path == "" {
+		return UpdateInstallResult{Message: "没有待安装的更新包，请重新下载"}
+	}
+	// Re-verify the parked file before disconnecting anything:
+	// a vanished/truncated temp file must not cost the user
+	// their connection.
+	if !validInstallerFile(path) {
+		a.appendLogLine(fmt.Sprintf("update install result=failed err=invalid_installer version=%s", version))
+		return UpdateInstallResult{Message: "已下载的安装包已失效，请重新下载", Version: version}
+	}
+	a.appendLogLine(fmt.Sprintf("update install result=confirmed version=%s stage=disconnect", version))
+	a.emitUpdateProgress("launching", "正在断开代理并启动安装程序…", 100)
+	a.Disconnect()
+	if err := launchInstaller(path); err != nil {
+		a.appendLogLine(fmt.Sprintf("update install result=failed err=launch version=%s", version))
+		return UpdateInstallResult{Message: "启动安装程序失败，代理已断开；请手动运行已下载的安装包", Path: path, Version: version}
+	}
+	a.appendLogLine(fmt.Sprintf("update install result=launched version=%s stage=quit", version))
+	// Installer is breakaway-detached and survives us; quit now
+	// (tray icon removed, process group terminated) so the
+	// overwrite never waits on a resident MuBox.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		a.requestQuit()
+	}()
+	return UpdateInstallResult{
+		Message: "安装程序已启动，MuBox 正在退出；请按安装程序提示完成安装（配置保留）",
+		Path:    path, Started: true, Version: version,
+	}
+}
+
+// validInstallerFile is the cheap re-check for the parked
+// installer: exists, at least 1 MiB, MZ header.
+func validInstallerFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() < 1<<20 {
+		return false
+	}
+	head := make([]byte, 2)
+	if _, err := f.Read(head); err != nil {
+		return false
+	}
+	return head[0] == 'M' && head[1] == 'Z'
 }

@@ -140,6 +140,25 @@ type App struct {
 	patrolStop   chan struct{}
 	curSession   *agent.Session
 	sessionClose string // reason for next disconnectLocked: manual|restart
+	// In-memory probe evidence for the advisor (v1.0.4Beta1):
+	// the running log is off by default, so log-parsed evidence
+	// alone meant chain/node failures never surfaced. These hold
+	// only the latest verdict; snapshot prefers them over the log.
+	lastNodeProbeFailID string
+	lastNodeProbeFailAt int64 // unix seconds
+	lastChainProbeKnown bool
+	lastChainProbeFail  bool
+	lastChainProbeMs    int64
+	lastChainProbeExit  string
+	// lastAdvisorSnapshotLog dedupes the advisor snapshot
+	// evidence log line (dns_strategy/ip_family_known/has_ipv4/
+	// has_ipv6) to one line per change.
+	lastAdvisorSnapshotLog string
+	// Pending verified update installer awaiting the user's
+	// confirm-to-install (download first, disconnect+quit only
+	// after confirmation). Path never comes from the frontend.
+	pendingUpdatePath    string
+	pendingUpdateVersion string
 }
 
 func NewApp() *App {
@@ -912,9 +931,13 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	// smart-default-direct, where the mixed-inbound probe still
 	// traverses the node): a blocked/wrong pinned IP must be
 	// caught here so it can fall back to domain dialing once.
-	// pinned=0 single-node keeps the old no-probe behaviour.
-	if (len(frontNames) > 0 &&
-		(a.activeMode != settings.ModeSmart || a.settings.DefaultRule == "proxy")) ||
+	// v1.0.4Beta1: single-node connections probe too (same
+	// final-is-proxy gate) — otherwise a node whose stored delay
+	// is an old positive value but which has since died produced
+	// no failure evidence and the advisor stayed silent. One
+	// small request per connect; smart-default-direct unpinned
+	// still skips (probe would not reflect real traffic).
+	if (a.activeMode != settings.ModeSmart || a.settings.DefaultRule == "proxy") ||
 		len(pinnedHosts) > 0 || pinFallback {
 		port, testURL, exitName := a.settings.ProxyPort, a.settings.DelayTestURL, ""
 		if a.selected >= 0 && a.selected < len(a.nodes) {
@@ -969,6 +992,8 @@ func (a *App) disconnectLocked() Status {
 	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = ""
 	a.activeChain = nil
+	a.lastChainProbeKnown, a.lastChainProbeFail = false, false
+	a.lastChainProbeMs, a.lastChainProbeExit = 0, ""
 	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}
 	a.connectedAt = 0
 	a.exitIP = ""
@@ -1779,13 +1804,28 @@ func (a *App) migrateIdentityLocked() {
 		if ms, ok := a.delays[n.LegacyID()]; ok {
 			if _, has := a.delays[n.ID()]; !has {
 				a.delays[n.ID()] = ms
+				if a.advisorHist.DelayAt == nil {
+					a.advisorHist.DelayAt = map[string]int64{}
+				}
+				if a.advisorHist.DelayErrKind == nil {
+					a.advisorHist.DelayErrKind = map[string]string{}
+				}
+				if at, hasAt := a.advisorHist.DelayAt[n.LegacyID()]; hasAt {
+					a.advisorHist.DelayAt[n.ID()] = at
+				}
+				if kind, hasKind := a.advisorHist.DelayErrKind[n.LegacyID()]; hasKind {
+					a.advisorHist.DelayErrKind[n.ID()] = kind
+				}
 			}
 			delete(a.delays, n.LegacyID())
+			delete(a.advisorHist.DelayAt, n.LegacyID())
+			delete(a.advisorHist.DelayErrKind, n.LegacyID())
 			changed = true
 		}
 	}
 	if changed {
 		a.saveDelaysLocked()
+		a.saveAdvisorHistoryLocked()
 	}
 }
 

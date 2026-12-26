@@ -22,7 +22,7 @@ let exitIpFetchToken = 0;
 let lastExitNodeKey = "";
 const collapsedGroups = new Set();
 let selectedNodeGroup = "";
-let groupCapsuleScrollLeft = 0; // 分组胶囊栏横向位置：重绘后恢复，不回最初（Liu）
+let groupRailScrollTop = 0; // 节点页订阅竖列滚动位置：重绘后恢复，不回最初（Liu）
 const expandedNodeGroups = new Set(); // 未选中分组展开显示节点（Liu）
 const delayEls = new Map(); // node id -> 延迟文本元素（测速进度实时更新）
 
@@ -77,7 +77,7 @@ function hasMethod(name) {
 /* ---------- i18n：zh-CN / en-US，静态文案 data-i18n，动态文案 t() ---------- */
 const I18N = {
   "zh-CN": {
-    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场",
+    mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场", airportSubs: "机场订阅",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
     navPerApp: "分应用代理", navDiagnose: "网络诊断", navLog: "运行日志", agentTabAdvice: "诊断建议",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
@@ -260,7 +260,7 @@ const I18N = {
     ruleSetUpdated: "规则集已更新。", ruleSetsUpdatedAll: "全部规则集已更新。",
   },
   "en-US": {
-    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged",
+    mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged", airportSubs: "Subscriptions",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
     navPerApp: "Per-App Proxy", navDiagnose: "Diagnostics", navLog: "Log", agentTabAdvice: "Advice",
     navGroupSettings: "Settings", followSystem: "Follow System",
@@ -1152,6 +1152,15 @@ function agentVisibleAdvices() {
   if (!agentReport || !Array.isArray(agentReport.advices)) return [];
   return agentReport.advices.filter((a) => !agentIgnored.has(a.id));
 }
+/* 需注意计数唯一口径：warning+critical 未忽略卡。主界面数字
+   角标、气泡、顾问页汇总行共用，永不各算各的（刘 2026-12-25
+   要求小猫显示需注意数量；delay_unknown 升 warning 后计入）。 */
+function advisorWarnStats() {
+  const visible = agentVisibleAdvices();
+  const warn = visible.filter((a) => a.severity === "warning" || a.severity === "critical");
+  return { count: warn.length, hasCritical: warn.some((a) => a.severity === "critical"),
+    infoCount: visible.length - warn.length };
+}
 /* Beta4 A克制灵动：状态全由真实诊断/测量驱动，不随机。
    thinking 深度计数（诊断刷新/测整链/巡检事件），其余按
    需注意数 alert / 全正常 happy / 尚无报告 idle。动画在 CSS，
@@ -1161,7 +1170,7 @@ let advisorLastWarnCount = 0;
 function syncAdvisorCatState() {
   const btn = $("advisorCatBtn"), mood = $("advisorCatMood");
   if (!btn) return;
-  const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
+  const count = advisorWarnStats().count;
   const state = advisorThinkingDepth > 0 ? "thinking"
     : !agentReport ? "idle" : count > 0 ? "alert" : "happy";
   if (btn.dataset.state !== state) btn.dataset.state = state;
@@ -1188,11 +1197,16 @@ function advisorNod(btn) {
   });
 }
 function renderAdvisorBadge() {
-  const count = agentVisibleAdvices().filter((a) => a.severity === "warning" || a.severity === "critical").length;
+  const { count, hasCritical } = advisorWarnStats();
   const badge = $("advisorBadge"), bubble = $("advisorBubble");
   if (!badge || !bubble) return;
   badge.hidden = count === 0;
-  badge.textContent = String(count);
+  badge.textContent = count > 9 ? "9+" : String(count);
+  badge.classList.toggle("advisorBadgeCritical", hasCritical);
+  badge.classList.toggle("advisorBadgeWarning", count > 0 && !hasCritical);
+  badge.title = count ? t("agentSummary", { w: count, i: advisorWarnStats().infoCount }) : "";
+  const btn = $("advisorCatBtn");
+  if (btn) btn.dataset.severity = count === 0 ? "" : hasCritical ? "critical" : "warning";
   bubble.hidden = count === 0;
   bubble.textContent = count ? t("agentBubble", { n: count }) : "";
   syncAdvisorCatState();
@@ -1200,8 +1214,10 @@ function renderAdvisorBadge() {
 function syncAdvisorAnim() {
   document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
 }
+let agentRefreshPending = false;
 async function refreshAdvisor() {
-  if (agentBusy || document.hidden || trayHidden) return;
+  if (document.hidden || trayHidden) return;
+  if (agentBusy) { agentRefreshPending = true; return; }
   if (!hasMethod("GetAdvisorSuggestions")) return;
   agentBusy = true;
   setAdvisorThinking(1);
@@ -1210,7 +1226,10 @@ async function refreshAdvisor() {
     renderAdvisorBadge();
     if (currentPage === "agent") renderAgentPanel();
   } catch (e) { /* 顾问失败不打扰主界面 */ }
-  finally { agentBusy = false; setAdvisorThinking(-1); }
+  finally {
+    agentBusy = false; setAdvisorThinking(-1);
+    if (agentRefreshPending) { agentRefreshPending = false; refreshAdvisor(); }
+  }
 }
 function renderAgentPanel() {
   const wrap = $("agentCards");
@@ -1234,9 +1253,7 @@ function renderAgentPanel() {
     " · " + (r.mode === "smart" ? t("modeSmart") : t("modeGlobal"));
   $("agentExit").textContent = r.exitName || t("agentUnknown");
   $("agentFront").textContent = r.currentFront || t("agentNoFront");
-  const visible = agentVisibleAdvices();
-  const warnCount = visible.filter((a) => a.severity === "warning" || a.severity === "critical").length;
-  const infoCount = visible.length - warnCount;
+  const { count: warnCount, infoCount } = advisorWarnStats();
   const summaryEl = $("agentSummary");
   summaryEl.textContent = t("agentSummary", { w: warnCount, i: infoCount });
   summaryEl.className = "agentStatusVal " + (warnCount ? "agentSummaryWarn" : "agentSummaryGood");
@@ -1974,6 +1991,9 @@ function buildNodeCard(n, groupName, mergedOn) {
         pendingSwitchNode = null;
         connecting = false;
         renderStatus(await App().GetStatus().catch(() => status || {}));
+        // Selection changed (possibly while connected, no state
+        // flip): advisor must re-diagnose the new node at once.
+        if (typeof refreshAdvisor === "function") refreshAdvisor();
       }
     });
   };
@@ -2002,15 +2022,46 @@ function disposeNodeCard(li, n) {
   if (next.length) delayEls.set(n.id, next); else delayEls.delete(n.id);
 }
 
+function nodeLayoutCols() {
+  return settings && [1, 2, 4].includes(settings.nodeLayout)
+    ? settings.nodeLayout : 2;
+}
+function nodeLayoutMetrics(cols) {
+  // pitch 已包含行距：双排卡 42+6，四排紧凑卡 38+5。
+  // 虚拟总高、窗口偏移与定位当前节点必须共用同一口径，
+  // 定位时不能再额外加 gap，否则越靠后偏得越多。
+  return cols === 4 ? { pitch: 43, gap: 5 } : { pitch: 48, gap: 6 };
+}
+
 function renderNodes() {
   clearVirtualLists("nodes");
   delayEls.clear();
   const wrap = $("nodeGroups");
-  // renderNodes 会重建胶囊栏；先记下当前横向位置，选后面的分组后
+  // renderNodes 会重建订阅竖列；先记下当前纵向位置，选后面的分组后
   // 滚动条停在原处，不自动回到最初（Liu 2026-12-23）。
-  const prevCapsuleBar = wrap.querySelector(".groupCapsuleBar");
-  if (prevCapsuleBar) groupCapsuleScrollLeft = prevCapsuleBar.scrollLeft;
+  const prevRailList = wrap.querySelector(".groupRailList");
+  if (prevRailList) groupRailScrollTop = prevRailList.scrollTop;
   wrap.textContent = "";
+  // 节点页内左右分栏（Liu 2026-12-25 确认预览）：左列机场订阅竖排
+  // （不进左侧栏，侧栏原样），右列展开该组节点；两列各自内部
+  // 下拉滚动、互不带动。顶部横排分组胶囊取消；交互（Liu）：
+  // 左键点分组=选中并自动展开该组节点，右键点分组=编辑菜单，
+  // 不再放 ··· 按钮；折叠箭头/拖拽排序逻辑原样复用。
+  const layout = document.createElement("div");
+  layout.className = "nodesLayout";
+  const rail = document.createElement("div");
+  rail.className = "groupRail";
+  const railHead = document.createElement("div");
+  railHead.className = "groupRailHead";
+  railHead.textContent = t("airportSubs");
+  const railList = document.createElement("div");
+  railList.className = "groupRailList";
+  railList.onscroll = () => { groupRailScrollTop = railList.scrollTop; };
+  rail.append(railHead, railList);
+  const pane = document.createElement("div");
+  pane.className = "nodeGroupPane";
+  layout.append(rail, pane);
+  wrap.appendChild(layout);
   const query = $("nodeSearch").value.trim().toLowerCase();
   const visible = query
     ? nodes.filter((n) => (n.name || "").toLowerCase().includes(query))
@@ -2019,12 +2070,12 @@ function renderNodes() {
     const p = document.createElement("p");
     p.className = "emptyHint";
     p.textContent = t("emptyNodes");
-    wrap.appendChild(p);
+    pane.appendChild(p);
   } else if (!visible.length) {
     const p = document.createElement("p");
     p.className = "emptyHint";
     p.textContent = t("emptyNodesSearch");
-    wrap.appendChild(p);
+    pane.appendChild(p);
   }
   // 分组顺序：优先 ListGroups 的顺序，其余按节点出现顺序
   const order = [];
@@ -2049,9 +2100,9 @@ function renderNodes() {
     order.unshift(mergedName);
   }
 
-  // 横向分组胶囊：可横向滚动，胶囊=分组名+节点数，选中高亮绿点；
-  // 点胶囊只显示该组节点（自建节点同为一胶囊）。搜索时跨组显示匹配。
-  // 胶囊含空分组（原配置管理卡片）：0 节点订阅也能更新/编辑/删除，不丢失功能
+  // 页内竖排订阅：可下拉滚动，项=分组名+节点数，选中高亮绿底；
+  // 点项只显示该组节点（自建节点同为一项）。搜索时跨组显示匹配。
+  // 含空分组（原配置管理卡片）：0 节点订阅也能更新/编辑/删除，不丢失功能
   const nonEmpty = order.slice();
   if (!nonEmpty.includes(selectedNodeGroup)) {
     const selNode = nodes.find((n) => n.selected);
@@ -2059,30 +2110,34 @@ function renderNodes() {
   }
   // 用量/到期/更新时间放各自分组里面（Liu）：只在该分组块顶部显示，
   // 不再在胶囊下方把所有分组的信息堆在一起。无数据不编造。
-  const groupUsageText = (name) => {
+  // 组头两行：meta 行（订阅/禁用/更新时间）+ 独立流量行
+  // （已用/总量/剩余 · 到期，数据来自后端 ListGroups 的
+  // trafficText/expireText，源头 subscription-userinfo）。
+  // 选中组在右侧节点区顶部直接可见，不用进订阅编辑/选项
+  // （Liu Beta1/2 反馈流量不显示）；无数据不占行、不编造，
+  // 合并机场/自建无此行（不做假汇总）。订阅内原显示不动。
+  const groupMetaText = (name) => {
     const grp = groups.find((g) => g.name === name);
     if (!grp) return "";
     const parts = [];
     if (grp.kind === "subscription") parts.push(t("subKind"));
     if (grp.enabled === false) parts.push(t("badgeDisabled"));
-    if (grp.trafficText) parts.push(grp.trafficText);
-    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
-      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
     const upd = fmtUpdatedAt(grp.updatedAt);
     if (upd) parts.push(t("updatedAt", { time: upd }));
     return parts.join(" · ");
   };
-  const capsuleBar = document.createElement("div");
-  capsuleBar.className = "groupCapsuleBar";
-  // 横向滚动条保留显示（Liu 只是要求选后面分组时不回最初，没说删除）；
-  // 滚轮也可横向滚动，滚动位置实时记下供重绘恢复。
-  capsuleBar.onscroll = () => { groupCapsuleScrollLeft = capsuleBar.scrollLeft; };
-  capsuleBar.onwheel = (ev) => {
-    if (capsuleBar.scrollWidth > capsuleBar.clientWidth && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
-      capsuleBar.scrollLeft += ev.deltaY;
-      ev.preventDefault();
-    }
+  const groupTrafficText = (name) => {
+    const grp = groups.find((g) => g.name === name);
+    if (!grp || grp.kind !== "subscription") return "";
+    const parts = [];
+    if (grp.trafficText) parts.push(grp.trafficText);
+    if (grp.expireText) parts.push(t("expireAt", { date: grp.expireText }) +
+      (grp.remainingDays >= 0 ? "（剩余 " + grp.remainingDays + " 天）" : ""));
+    return parts.join(" · ");
   };
+  const groupUsageText = (name) =>
+    [groupMetaText(name), groupTrafficText(name)].filter(Boolean).join(" · ");
+  const capsuleBar = railList; // 竖列容器（变量名沿用，下方项逻辑不变）
   for (const name of nonEmpty) {
     const cap = document.createElement("button");
     cap.type = "button";
@@ -2090,6 +2145,7 @@ function renderNodes() {
     const dot = document.createElement("span");
     dot.className = "groupCapsuleDot";
     const label = document.createElement("span");
+    label.className = "groupCapsuleLabel";
     label.textContent = name;
     const cnt = document.createElement("span");
     cnt.className = "groupCapsuleCount";
@@ -2106,14 +2162,20 @@ function renderNodes() {
       cap.appendChild(badge);
     }
     if (grp) {
-      // 原配置管理分组菜单搬到胶囊：更新/启停/编辑/选项/改名/删除
-      const menuBtn = document.createElement("span");
-      menuBtn.className = "groupCapsuleMenu";
-      menuBtn.textContent = "···";
-      menuBtn.title = t("groupMenuAria");
-      menuBtn.setAttribute("aria-label", t("groupMenuAria"));
-      menuBtn.onclick = (ev) => { ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
-      cap.appendChild(menuBtn);
+      // 编辑菜单只走右键（Liu：移除 ··· 按钮）：更新/启停/编辑/
+      // 选项/改名/删除全在 showGroupMenu，手动组/合并机场按原规则。
+      // 右键按下先关拖拽，防右键拖动误触发换位；松开恢复。
+      // 右键不走 onclick，不会切换选中分组。
+      cap.setAttribute("aria-label", name + "，" + t("groupMenuAria"));
+      cap.onmousedown = (ev) => {
+        if (ev.button !== 2) return;
+        cap.draggable = false;
+        const restore = () => {
+          cap.draggable = !query;
+          window.removeEventListener("mouseup", restore, true);
+        };
+        window.addEventListener("mouseup", restore, true);
+      };
       cap.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); showGroupMenu(grp, ev.clientX, ev.clientY); };
     }
     const collapsed = settings && (settings.collapsedGroups || []).includes(grp ? grp.id : name);
@@ -2129,10 +2191,26 @@ function renderNodes() {
       else { expandedNodeGroups.has(name) ? expandedNodeGroups.delete(name) : expandedNodeGroups.add(name); renderNodes(); }
     };
     cap.appendChild(fold);
-    cap.onclick = () => { selectedNodeGroup = name; $("nodeSearch").value = ""; renderNodes(); };
+    cap.onclick = () => {
+      // 左键点分组自动展开（Liu）：选中该组且折叠态一并解除，
+      // 右侧立即展开节点；折叠解除写回设置持久化，重启不回折叠。
+      selectedNodeGroup = name;
+      $("nodeSearch").value = "";
+      expandedNodeGroups.add(name);
+      const collapseKey = grp ? grp.id : name;
+      if (settings && (settings.collapsedGroups || []).includes(collapseKey)) {
+        settings.collapsedGroups = settings.collapsedGroups.filter((id) => id !== collapseKey);
+        const persist = settings.collapsedGroups.slice();
+        if (hasMethod("SetCollapsedGroups")) run(async () => { await App().SetCollapsedGroups(persist); });
+        else run(async () => { await saveSettings(); });
+      }
+      renderNodes();
+    };
     if (grp && !query) {
-      // 分组自由排序：拖拽胶囊换位。原生拖拽不触发横滚（滚轮横滚不受影响），
-      // 点击切换照常；drop 后新顺序写回后端持久化，重启保持。
+      // 分组自由排序：竖列里拖拽项上下换位（Liu：可拖拽自由更换
+      // 位置），按指针落在目标项上/下半决定插到其前/后；点击切换
+      // 照常；drop 后新顺序经 ReorderGroups 写回后端持久化，重启保持。
+      // 合并机场是虚拟组无 grp，不可拖、固定顶部。
       cap.draggable = true;
       cap.title = (cap.title ? cap.title + "；" : "") + "拖拽可调整分组顺序";
       cap.ondragstart = (ev) => {
@@ -2141,17 +2219,26 @@ function renderNodes() {
         cap.classList.add("dragging");
       };
       cap.ondragend = () => cap.classList.remove("dragging");
-      cap.ondragover = (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; cap.classList.add("dragOver"); };
-      cap.ondragleave = () => cap.classList.remove("dragOver");
+      cap.ondragover = (ev) => {
+        ev.preventDefault(); ev.dataTransfer.dropEffect = "move";
+        const r = cap.getBoundingClientRect();
+        const after = ev.clientY > r.top + r.height / 2;
+        cap.classList.toggle("dragOverAfter", after);
+        cap.classList.toggle("dragOverBefore", !after);
+      };
+      cap.ondragleave = () => cap.classList.remove("dragOverBefore", "dragOverAfter");
       cap.ondrop = (ev) => {
         ev.preventDefault();
-        cap.classList.remove("dragOver");
+        const after = cap.classList.contains("dragOverAfter");
+        cap.classList.remove("dragOverBefore", "dragOverAfter");
         const dragId = ev.dataTransfer.getData("text/plain");
         if (!dragId || dragId === grp.id) return;
         const from = groups.findIndex((g) => g.id === dragId);
-        const to = groups.findIndex((g) => g.id === grp.id);
+        let to = groups.findIndex((g) => g.id === grp.id);
         if (from < 0 || to < 0) return;
+        if (after) to += 1;
         const [moved] = groups.splice(from, 1);
+        if (from < to) to -= 1;
         groups.splice(to, 0, moved);
         renderNodes();
         if (hasMethod("ReorderGroups")) {
@@ -2164,8 +2251,7 @@ function renderNodes() {
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) {
-    wrap.appendChild(capsuleBar);
-    capsuleBar.scrollLeft = groupCapsuleScrollLeft;
+    capsuleBar.scrollTop = groupRailScrollTop;
   }
 
   const collapsedIds = (settings && settings.collapsedGroups) || [];
@@ -2196,10 +2282,21 @@ function renderNodes() {
     } else if (usage || showGroups.length > 1 || name !== selectedNodeGroup) {
       const head = document.createElement("div");
       head.className = "groupInfoLine";
-      head.textContent = usage
-        ? (showGroups.length > 1 || name !== selectedNodeGroup ? name + "：" + usage : usage)
+      const meta = groupMetaText(name);
+      head.textContent = meta
+        ? (showGroups.length > 1 || name !== selectedNodeGroup ? name + "：" + meta : name + " · " + meta)
         : name;
       block.appendChild(head);
+      // 流量行紧贴组头下方、节点列表上方：选中订阅组直接可见。
+      // 更新订阅后 updateSubscriptionsUI 走 refresh()->ListGroups
+      // ->renderNodes()，本行随新 trafficText/expireText 刷新。
+      const traffic = groupTrafficText(name);
+      if (traffic) {
+        const line = document.createElement("div");
+        line.className = "groupTrafficLine";
+        line.textContent = traffic;
+        block.appendChild(line);
+      }
     }
     const ul = document.createElement("ul");
     ul.className = "nodeList virtSpacer";
@@ -2207,13 +2304,15 @@ function renderNodes() {
     win.className = "nodeList nodeListWindow";
     ul.appendChild(win);
     block.appendChild(ul);
-    wrap.appendChild(block);
+    pane.appendChild(block);
+    const metrics = nodeLayoutMetrics(nodeLayoutCols());
     createVirtualList({
       owner: "nodes",
-      scroller: document.querySelector(".content"),
+      scroller: pane, // 节点区独立滚动，虚拟窗口跟右列走
       spacer: ul, windowEl: win,
       items: sortNodes(items),
-      defaultPitch: 52, gap: 6,
+      colsFn: nodeLayoutCols,
+      defaultPitch: metrics.pitch, gap: metrics.gap,
       build: (n) => buildNodeCard(n, name, mergedOn),
       refresh: refreshNodeCard,
       dispose: disposeNodeCard,
@@ -2254,7 +2353,7 @@ function layoutIcon(cols){
   return '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">'+r+'</svg>';
 }
 function applyNodeLayout() {
-  const cols = settings && [1, 2, 4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
+  const cols = nodeLayoutCols();
   const page = $("page-nodes");
   page.classList.remove("nodeLayout1", "nodeLayout2", "nodeLayout4");
   page.classList.add("nodeLayout" + cols);
@@ -2266,7 +2365,14 @@ $("nodeLayoutBtn").onclick = () => run(async () => {
   const cur = [1,2,4].includes(settings.nodeLayout) ? settings.nodeLayout : 2;
   settings.nodeLayout = cur===1 ? 2 : cur===2 ? 4 : 1;
   applyNodeLayout();
-  virtualLists.forEach((st) => { if (st.owner === "nodes") st.measured = false; });
+  const metrics = nodeLayoutMetrics(settings.nodeLayout);
+  virtualLists.forEach((st) => {
+    if (st.owner !== "nodes") return;
+    st.pitch = metrics.pitch;
+    st.gap = metrics.gap;
+    st.measured = false;
+    st.start = -1; st.end = -1; st.cols = 0;
+  });
   refreshVirtualLists(true);
   await saveSettings();
 });
@@ -2385,6 +2491,10 @@ try {
     window.runtime.EventsOn("advisor-patrol", (ev) => {
       if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
     });
+    // Probe verdict landed in backend memory (connect probe /
+    // 测整链 / patrol): refresh badge+cards immediately instead
+    // of waiting for the user to reopen the panel.
+    window.runtime.EventsOn("advisor-refresh", () => { refreshAdvisor(); });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });
@@ -2392,7 +2502,7 @@ try {
       trayHidden = !!hidden;
       if (typeof syncAdvisorAnim === "function") syncAdvisorAnim();
       if (trayHidden) releaseVirtualDom();
-      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }
+      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); refreshAdvisor(); }
     });
   }
 } catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
@@ -2555,6 +2665,7 @@ function showGroupMenu(g, x, y) {
       if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
       renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));
       await refresh();
+      if (typeof refreshAdvisor === "function") refreshAdvisor();
     }) });
     items.push({ label: t("menuEdit"), fn: () => openGroupEdit(g) });
     items.push({ label: t("subOptions"), fn: () => openGroupOptions(g) });
@@ -2696,6 +2807,9 @@ $("dnsStrategy").onchange = () => run(async () => {
   if (!settings) return;
   settings.dnsStrategy = $("dnsStrategy").value;
   await saveSettings();
+  // Strategy mismatch card must appear/disappear immediately,
+  // not only after reopening the advisor panel.
+  if (typeof refreshAdvisor === "function") refreshAdvisor();
 });
 $("languageSelect").onchange = () => run(async () => {
   const sel = $("languageSelect").value;
@@ -2990,6 +3104,26 @@ async function startUpdateDownload(setStatus) {
   setStatus("正在下载更新…");
   try {
     const res = await App().DownloadAndInstallUpdate();
+    if (res && res.ready) {
+      // Stage two needs explicit consent: installing disconnects
+      // the proxy and quits MuBox (incl. tray) so the installer
+      // never fights a resident process for locked files.
+      const go = await showConfirmDialog("安装包已就绪",
+        "新版本 v" + (res.version || "") + " 安装包已下载并校验完成。点确定将断开代理并退出 MuBox，然后启动安装程序；取消则继续使用当前版本，代理不断开。",
+        { confirmLabel: "断开并安装" });
+      if (!go) {
+        if (hasMethod("CancelUpdateInstall")) {
+          const c = await App().CancelUpdateInstall();
+          setStatus((c && c.message) || "已取消安装，代理未断开");
+        } else setStatus("已取消安装，代理未断开");
+        return res;
+      }
+      if (!hasMethod("ConfirmUpdateInstall")) { setStatus("当前版本不支持确认安装，请手动运行安装包"); return res; }
+      setStatus("正在断开代理并启动安装程序…");
+      const done = await App().ConfirmUpdateInstall();
+      setStatus((done && done.message) || "");
+      return done;
+    }
     setStatus((res && res.message) || "");
     return res;
   } finally { updateDownloading = false; }
@@ -3031,7 +3165,7 @@ function showUpdatePopup(res) {
   dl.onclick = () => run(async () => {
     dl.disabled = true; later.disabled = true;
     const res = await startUpdateDownload((msg) => { status.textContent = msg; });
-    if (res && res.started) { /* 安装程序已启动，当前进程将被安装器关闭 */ }
+    if (res && res.started) { /* 安装程序已启动，MuBox 已断开并退出 */ }
     else { dl.disabled = false; later.disabled = false; }
   });
   row.appendChild(later); row.appendChild(dl);
@@ -4208,10 +4342,31 @@ $("importNodesFileBtn").onclick = () => run(async () => {
 });
 $("locateCurrentBtn").onclick = () => {
   const selNode = nodes.find((n) => n.selected);
-  if (selNode) { selectedNodeGroup = selNode.groupName || selNode.source || t("selfBuilt"); $("nodeSearch").value = ""; renderNodes(); }
-  const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
-  if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
-  else setMessage("未找到当前节点（可能被搜索过滤）");
+  if (!selNode) { setMessage("未找到当前节点（可能被搜索过滤）"); return; }
+  selectedNodeGroup = selNode.groupName || selNode.source || t("selfBuilt");
+  $("nodeSearch").value = "";
+  renderNodes();
+  // 右列独立滚动+虚拟列表：当前卡可能不在可视窗口 DOM 里，先按
+  // 虚拟列表行高把右列滚到该行，再居中对齐。
+  const pane = document.querySelector(".nodeGroupPane");
+  virtualLists.forEach((st) => {
+    if (st.owner !== "nodes" || !pane) return;
+    const idx = st.items.findIndex((n) => n.id === selNode.id);
+    if (idx < 0) return;
+    const cols = st.colsOf();
+    const row = Math.floor(idx / cols);
+    const spacerTop = st.spacer.getBoundingClientRect().top
+      - pane.getBoundingClientRect().top + pane.scrollTop;
+    // pitch 已含 gap；再加一次会让靠后的当前节点定位逐行漂移。
+    const cardH = Math.max(0, st.pitch - st.gap);
+    pane.scrollTop = Math.max(0,
+      spacerTop + row * st.pitch + cardH / 2 - pane.clientHeight / 2);
+  });
+  scheduleVirtualUpdate();
+  requestAnimationFrame(() => {
+    const cur = document.querySelector(".nodeRow.current, .nodeRow.selected");
+    if (cur) cur.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
 };
 
 try {

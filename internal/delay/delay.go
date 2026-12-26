@@ -33,6 +33,13 @@ type Result struct {
 	Name    string `json:"name"`
 	DelayMs int    `json:"delayMs"` // >0 measured, 0 untested, -1 failed
 	Error   string `json:"error"`
+	// ErrKind is the classified failure cause (dns|timeout|
+	// refused|cancelled, "" = success or unclassified). It is
+	// persisted beside DelayAt so the advisor can tell a DNS
+	// resolution failure from a dead front (Liu 2026-12-25:
+	// ipv6_only made every front lookup return "empty result",
+	// and the bare -1s were misread as front-layer failure).
+	ErrKind string `json:"errKind,omitempty"`
 }
 
 // TagRef binds a node identity to its outbound tag in the delay-test
@@ -198,9 +205,11 @@ func (c *Client) TestAll(ctx context.Context, tags []TagRef, concurrency int,
 				if ctx.Err() != nil {
 					r.DelayMs = -1
 					r.Error = fmt.Sprintf("已取消: %v", ctx.Err())
+					r.ErrKind = ErrKindCancelled
 				} else if ms, err := c.TestOne(ctx, ref.Tag); err != nil {
 					r.DelayMs = -1
 					r.Error = err.Error()
+					r.ErrKind = ClassifyDelayError(err)
 				} else {
 					r.DelayMs = ms
 				}
@@ -272,7 +281,7 @@ func DomainRetryIndexes(results []Result, pinned []bool) []int {
 		if r.DelayMs > 0 || i >= len(pinned) || !pinned[i] {
 			continue
 		}
-		if strings.Contains(r.Error, "已取消") {
+		if r.ErrKind == ErrKindCancelled || strings.Contains(r.Error, "已取消") {
 			continue
 		}
 		out = append(out, i)

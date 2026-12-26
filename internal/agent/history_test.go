@@ -42,6 +42,7 @@ func TestDelayStaleOnlyWithTimestamp(t *testing.T) {
 
 func TestFrontFailTrendAndChainSlowTrend(t *testing.T) {
 	s := baseSnap()
+	s.Fronts = []FrontInfo{{Ref: "jp1", Resolved: true, ID: "jp1", Name: "日本高速01", Country: "JP"}}
 	for i := 0; i < 3; i++ {
 		s.History.FrontFails = append(s.History.FrontFails,
 			FrontFailure{Front: "日本高速01", Exit: "UK-VPS", At: testNow - int64(i*3600), Kind: "probe_failed"})
@@ -221,5 +222,118 @@ func TestRedactReportText(t *testing.T) {
 	}
 	if !strings.Contains(out, "15:04:05") {
 		t.Fatalf("time must survive redaction: %s", out)
+	}
+}
+
+// v1.0.4Beta1 item 7 (Liu device): after switching checked fronts
+// to another airport and measuring a normal whole chain, the old
+// front's slow-trend card must disappear; same front measured
+// normal again also clears; same front still slow still warns.
+func TestChainSlowTrendScopedToCheckedFronts(t *testing.T) {
+	mk := func(checked string, extraHot int64) Snapshot {
+		s := baseSnap() // selected exit UK-VPS
+		s.Fronts = []FrontInfo{{Ref: "f1", Resolved: true, ID: "f1", Name: checked}}
+		// Old front history: median 280, latest 6286 (Liu's numbers).
+		for i, hot := range []int64{270, 280, 290, 280, 275, 285, 6286} {
+			s.History.Chain = append(s.History.Chain, ChainEvent{
+				At: testNow - int64(3600-i*60), Exit: "UK-VPS",
+				Front: "🇯🇵日本高速04|BGP|CUCM", HotMs: hot, OK: true, Source: "patrol"})
+		}
+		if extraHot > 0 {
+			s.History.Chain = append(s.History.Chain, ChainEvent{
+				At: testNow - 60, Exit: "UK-VPS", Front: checked,
+				HotMs: extraHot, OK: true, Source: "manual"})
+		}
+		return s
+	}
+	// Switched to a 顺畅 front + normal manual measurement: no card.
+	if a := findAdvicePrefix(Evaluate(mk("🇭🇰香港高速01", 260)), "chain_slow_trend_"); a != nil {
+		t.Fatalf("old unchecked front slow card must disappear: %+v", a)
+	}
+	// Same front still checked and still slow: card stays.
+	if a := findAdvicePrefix(Evaluate(mk("🇯🇵日本高速04|BGP|CUCM", 0)), "chain_slow_trend_"); a == nil {
+		t.Fatal("checked front still slow must warn")
+	}
+	// Same front checked but newest measurement normal: card clears.
+	if a := findAdvicePrefix(Evaluate(mk("🇯🇵日本高速04|BGP|CUCM", 285)), "chain_slow_trend_"); a != nil {
+		t.Fatalf("new normal measurement must clear slow card: %+v", a)
+	}
+	// Different selected exit: old exit history must not warn.
+	s := mk("🇯🇵日本高速04|BGP|CUCM", 0)
+	s.Nodes[0].Name = "UK-SOCKS"
+	if a := findAdvicePrefix(Evaluate(s), "chain_slow_trend_"); a != nil {
+		t.Fatalf("other exit history must not warn: %+v", a)
+	}
+	// Front-fail trend likewise scoped to checked fronts.
+	s = baseSnap()
+	s.Fronts = []FrontInfo{{Ref: "f1", Resolved: true, ID: "f1", Name: "香港高速01"}}
+	for i := 0; i < 3; i++ {
+		s.History.FrontFails = append(s.History.FrontFails,
+			FrontFailure{Front: "日本高速01", Exit: "UK-VPS", At: testNow - int64(i*3600), Kind: "probe_failed"})
+	}
+	if a := findAdvicePrefix(Evaluate(s), "front_fail_trend_"); a != nil {
+		t.Fatalf("unchecked front fail trend must not warn: %+v", a)
+	}
+}
+
+// v1.0.4Beta1 item 7 expanded (Liu device): Japan 02 / United
+// States 03 fail-trend cards resurfaced after switching checked
+// fronts to 顺畅 and after ignoring them. Trend cards must match
+// the checked set by fingerprint id (rename-proof), carry stable
+// IDs, and an ignore must keep the same front's card away.
+func TestTrendCardsStableIDAndIgnore(t *testing.T) {
+	mk := func() Snapshot {
+		s := baseSnap() // selected exit UK-VPS
+		// Checked front renamed by subscription update: same
+		// fingerprint id, new display name.
+		s.Fronts = []FrontInfo{{Ref: "fp-jp02", Resolved: true, ID: "fp-jp02", Name: "Japan 02（新名）"}}
+		for i := 0; i < 3; i++ {
+			s.History.FrontFails = append(s.History.FrontFails, FrontFailure{
+				Front: "🇯🇵Japan 02", FrontID: "fp-jp02", Exit: "UK-VPS",
+				At: testNow - int64(i*3600), Kind: "probe_failed"})
+		}
+		return s
+	}
+	// Checked (by id, despite rename) + 3 real failures: card with
+	// stable fingerprint ID and current display name.
+	a := findAdvicePrefix(Evaluate(mk()), "front_fail_trend_")
+	if a == nil || a.ID != "front_fail_trend_fp-jp02" ||
+		!strings.Contains(a.Title, "Japan 02（新名）") {
+		t.Fatalf("checked renamed front must warn with stable ID: %+v", a)
+	}
+	// Ignored by stable ID: re-diagnosis must not resurrect.
+	s := mk()
+	s.History.Ignored = map[string]int64{"front_fail_trend_fp-jp02": testNow}
+	if findAdvicePrefix(Evaluate(s), "front_fail_trend_") != nil {
+		t.Fatal("ignored stable-ID card must stay away")
+	}
+	// Ignored under the legacy name-based ID (pre-Beta1): also stays.
+	s = mk()
+	s.History.Ignored = map[string]int64{"front_fail_trend_🇯🇵Japan 02": testNow}
+	if findAdvicePrefix(Evaluate(s), "front_fail_trend_") != nil {
+		t.Fatal("legacy ignored card must stay away")
+	}
+	// Front unchecked (switched airport): no card even unignored.
+	s = mk()
+	s.Fronts = []FrontInfo{{Ref: "fp-hk", Resolved: true, ID: "fp-hk", Name: "香港高速01"}}
+	if findAdvicePrefix(Evaluate(s), "front_fail_trend_") != nil {
+		t.Fatal("unchecked old front fail card must disappear")
+	}
+	// Chain slow trend: stable ID + ignore likewise.
+	s = baseSnap()
+	s.Fronts = []FrontInfo{{Ref: "fp-jp04", Resolved: true, ID: "fp-jp04", Name: "日本高速04（新名）"}}
+	for i, hot := range []int64{270, 280, 290, 6286} {
+		s.History.Chain = append(s.History.Chain, ChainEvent{
+			At: testNow - int64(3600-i*60), Exit: "UK-VPS",
+			Front: "🇯🇵日本高速04|BGP|CUCM", FrontID: "fp-jp04",
+			HotMs: hot, OK: true, Source: "patrol"})
+	}
+	a = findAdvicePrefix(Evaluate(s), "chain_slow_trend_")
+	if a == nil || a.ID != "chain_slow_trend_fp-jp04" {
+		t.Fatalf("slow trend must carry stable ID: %+v", a)
+	}
+	s.History.Ignored = map[string]int64{"chain_slow_trend_fp-jp04": testNow}
+	if findAdvicePrefix(Evaluate(s), "chain_slow_trend_") != nil {
+		t.Fatal("ignored slow-trend card must stay away")
 	}
 }

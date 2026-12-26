@@ -133,8 +133,11 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 	start := time.Now()
 	err := probeViaProxyErr(port, testURL)
 	if len(frontNames) == 0 {
-		// Single node, probed only because IPs were pinned (or
-		// this is the fallback rebuild verifying recovery).
+		// Single node probe (pinned-IP check, fallback rebuild,
+		// or v1.0.4Beta1 advisor evidence on final-is-proxy
+		// connections). Verdict goes to memory either way so the
+		// unreachable card fires without the log switch.
+		a.recordNodeProbeByName(exitName, err == nil)
 		if err == nil {
 			a.chainLog("node probe ok exit=%s ms=%d", exitName, time.Since(start).Milliseconds())
 			if pinFallback {
@@ -153,6 +156,8 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 	frontName, frontMode := currentChainFront(frontNames)
 	a.recordChainEvent(agent.ChainEvent{Exit: exitName, Front: frontName, HotMs: time.Since(start).Milliseconds(), OK: err == nil, Source: "connect"})
 	if err == nil {
+		a.recordChainProbeResult(exitName, false, time.Since(start).Milliseconds())
+		a.recordNodeProbeByName(exitName, true)
 		a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
 			exitName, label(frontName), frontMode, time.Since(start).Milliseconds())
 		if pinFallback {
@@ -161,6 +166,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		return
 	}
 	if len(frontNames) < 2 {
+		a.recordChainProbeResult(exitName, true, 0)
 		a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v",
 			exitName, label(frontName), frontMode, err)
 		if pinFallback {
@@ -173,6 +179,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 	a.chainLog("chain probe FAILED exit=%s front=%s front_mode=%s err=%v (trying %d fronts)",
 		exitName, label(frontName), frontMode, err, len(frontNames))
 	lastErr := err
+	var failedFronts []string
 	for i, name := range frontNames {
 		if !a.chainStillActive(gen, frontNames) {
 			return
@@ -184,6 +191,8 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		}
 		probeStart := time.Now()
 		if perr := probeViaProxyErrTimeout(port, testURL, 5*time.Second); perr == nil {
+			a.recordChainProbeResult(exitName, false, time.Since(probeStart).Milliseconds())
+			a.recordNodeProbeByName(exitName, true)
 			a.recordFrontSwitch()
 			a.chainLog("chain front switched exit=%s front=%s ms=%d (pinned %s, then auto)",
 				exitName, label(name), time.Since(probeStart).Milliseconds(), chainFrontPinWindow)
@@ -204,15 +213,30 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 			return
 		} else {
 			lastErr = perr
-			a.recordFrontFailure(name, exitName, "probe_failed")
+			// Defer failure history until the final verdict: if
+			// every front fails but all fronts measure OK, the
+			// exit is the suspect and fronts must not be blamed.
+			failedFronts = append(failedFronts, name)
 			a.chainLog("chain front failed exit=%s front=%s err=%v", exitName, label(name), perr)
 		}
 	}
 	if a.chainStillActive(gen, frontNames) {
 		_ = selectDetourMember("front")
 	}
-	a.chainLog("chain probe FAILED exit=%s all %d fronts failed err=%v",
-		exitName, len(frontNames), lastErr)
+	a.recordChainProbeResult(exitName, true, 0)
+	if a.frontBlameSuppressed(frontNames) {
+		// DNS mismatch / parse-failure majority / unknown or
+		// all-OK evidence: the fault is not proven to be the
+		// fronts, so they collect no failure history.
+		a.chainLog("chain probe FAILED exit=%s all %d fronts failed, front blame suppressed (dns/exit/unknown evidence): front failure history not recorded err=%v",
+			exitName, len(frontNames), lastErr)
+	} else {
+		for _, name := range failedFronts {
+			a.recordFrontFailure(name, exitName, "probe_failed")
+		}
+		a.chainLog("chain probe FAILED exit=%s all %d fronts failed err=%v",
+			exitName, len(frontNames), lastErr)
+	}
 	// Front failover exhausted: only now may a pinned-IP failure
 	// fall back to domain dialing (once, generation-checked), so
 	// front switching never storms into rebuilds.

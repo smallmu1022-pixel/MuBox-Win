@@ -32,7 +32,7 @@ func PlanRetry(protocols []string, results []Result) RetryPlan {
 		if r.DelayMs > 0 {
 			continue
 		}
-		if strings.Contains(r.Error, "已取消") {
+		if r.ErrKind == ErrKindCancelled || strings.Contains(r.Error, "已取消") {
 			continue
 		}
 		proto := ""
@@ -65,10 +65,12 @@ func RetryHost(server, preResolvedIP string, usedPreResolvedIP bool) string {
 // MergeRetryResults folds pass-2 results back into the first-pass
 // slice. indexes[k] is the position retry[k] belongs to. A retry
 // success replaces the failure and counts as rescued. A retry
-// failure refreshes the error text (the pass-2 cause is the more
-// trustworthy one, e.g. HY2 core handshake vs TCP silence), and a
-// cancelled retry marks the node 已取消. An existing success is
-// never overwritten, whatever the retry says.
+// failure refreshes the error text and ErrKind (the pass-2 cause
+// is the more trustworthy one, e.g. HY2 core handshake vs TCP
+// silence). A cancelled retry keeps the pass-1 failure as the
+// recorded evidence: cancelling must not overwrite the delay
+// table with 已取消 rows. An existing success is never
+// overwritten, whatever the retry says.
 func MergeRetryResults(results []Result, indexes []int, retry []Result) ([]Result, int) {
 	merged := make([]Result, len(results))
 	copy(merged, results)
@@ -84,12 +86,20 @@ func MergeRetryResults(results []Result, indexes []int, retry []Result) ([]Resul
 		if r.DelayMs > 0 {
 			merged[idx].DelayMs = r.DelayMs
 			merged[idx].Error = ""
+			merged[idx].ErrKind = ""
 			rescued++
 			continue
+		}
+		if r.ErrKind == ErrKindCancelled || strings.Contains(r.Error, "已取消") {
+			continue // keep pass-1 evidence; cancel writes nothing
 		}
 		merged[idx].DelayMs = -1
 		if r.Error != "" {
 			merged[idx].Error = r.Error
+		}
+		merged[idx].ErrKind = r.ErrKind
+		if merged[idx].ErrKind == "" {
+			merged[idx].ErrKind = ClassifyDelayErrorText(merged[idx].Error)
 		}
 	}
 	return merged, rescued

@@ -21,9 +21,11 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"mubox-win/internal/agent"
+	"mubox-win/internal/delay"
 	"mubox-win/internal/appinfo"
 	"mubox-win/internal/diag"
 	"mubox-win/internal/group"
+	"mubox-win/internal/node"
 	"mubox-win/internal/settings"
 	"mubox-win/internal/tray"
 )
@@ -58,15 +60,27 @@ func (a *App) saveAdvisorHistoryLocked() {
 	}
 }
 
-// recordDelayStamps stamps measurement time for delay results.
-// Called from recordDelays (single save point per speed test).
-func (a *App) recordDelayStampsLocked(ids []string) {
+// recordDelayEvidenceLocked stamps measurement time and failure
+// category for recorded delay results. Called from recordDelays
+// (single save point per speed test) with RecordableResults only:
+// cancelled rows never reach here, so a cancelled test leaves the
+// previous delay/DelayAt/ErrKind untouched. Success clears any
+// previous ErrKind.
+func (a *App) recordDelayEvidenceLocked(results []delay.Result) {
 	if a.advisorHist.DelayAt == nil {
 		a.advisorHist.DelayAt = map[string]int64{}
 	}
+	if a.advisorHist.DelayErrKind == nil {
+		a.advisorHist.DelayErrKind = map[string]string{}
+	}
 	now := time.Now().Unix()
-	for _, id := range ids {
-		a.advisorHist.DelayAt[id] = now
+	for _, r := range results {
+		a.advisorHist.DelayAt[r.ID] = now
+		if r.DelayMs > 0 || r.ErrKind == "" {
+			delete(a.advisorHist.DelayErrKind, r.ID)
+		} else {
+			a.advisorHist.DelayErrKind[r.ID] = r.ErrKind
+		}
 	}
 	a.saveAdvisorHistoryLocked()
 }
@@ -80,10 +94,36 @@ func (a *App) recordSubEvent(ev agent.SubEvent) {
 	a.saveAdvisorHistoryLocked()
 }
 
+// resolveFrontIDLocked maps a front display name to its node
+// fingerprint id, preferring the selected exit's checked fronts
+// (duplicate names across airports resolve to the checked one).
+// Caller holds a.mu.
+func (a *App) resolveFrontIDLocked(name string) string {
+	if name == "" || name == "unknown" {
+		return ""
+	}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		for _, ref := range a.settings.FrontNamesFor(a.nodes[a.selected].Name) {
+			if fn, err := settings.FindNodeRef(a.nodes, ref); err == nil && fn.Name == name {
+				return fn.ID()
+			}
+		}
+	}
+	for _, n := range a.nodes {
+		if n.Name == name {
+			return n.ID()
+		}
+	}
+	return ""
+}
+
 func (a *App) recordChainEvent(ev agent.ChainEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ev.At = time.Now().Unix()
+	if ev.FrontID == "" {
+		ev.FrontID = a.resolveFrontIDLocked(ev.Front)
+	}
 	a.advisorHist.Chain = append(a.advisorHist.Chain, ev)
 	a.saveAdvisorHistoryLocked()
 }
@@ -95,7 +135,8 @@ func (a *App) recordFrontFailure(front, exit, kind string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.advisorHist.FrontFails = append(a.advisorHist.FrontFails, agent.FrontFailure{
-		Front: front, Exit: exit, At: time.Now().Unix(), Kind: kind,
+		Front: front, FrontID: a.resolveFrontIDLocked(front),
+		Exit: exit, At: time.Now().Unix(), Kind: kind,
 	})
 	if a.curSession != nil {
 		a.curSession.Failures++
@@ -108,6 +149,132 @@ func (a *App) recordFrontSwitch() {
 	defer a.mu.Unlock()
 	if a.curSession != nil {
 		a.curSession.Switches++
+	}
+}
+
+// emitAdvisorRefresh tells the frontend a probe verdict landed so
+// the badge/cards update without the user reopening the panel
+// (the old flow refreshed 600ms after connect, before the probe
+// finished, then never again — failures were invisible).
+func (a *App) emitAdvisorRefresh() {
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "advisor-refresh", true)
+	}
+}
+
+// recordNodeProbeResult stores the latest single-node probe
+// verdict in memory (log-switch independent). Success clears a
+// previous failure for the same node; failure is timestamped so
+// a newer successful speed test supersedes it in the snapshot.
+func (a *App) recordNodeProbeResult(nodeID string, ok bool) {
+	if nodeID == "" {
+		return
+	}
+	a.mu.Lock()
+	if ok {
+		if a.lastNodeProbeFailID == nodeID {
+			a.lastNodeProbeFailID, a.lastNodeProbeFailAt = "", 0
+		}
+	} else {
+		a.lastNodeProbeFailID, a.lastNodeProbeFailAt = nodeID, time.Now().Unix()
+	}
+	a.mu.Unlock()
+	a.emitAdvisorRefresh()
+}
+
+// recordNodeProbeByName resolves the probed exit name to a node
+// id (selected node preferred on duplicate names) and records.
+func (a *App) recordNodeProbeByName(exitName string, ok bool) {
+	a.mu.Lock()
+	id := ""
+	if a.selected >= 0 && a.selected < len(a.nodes) && a.nodes[a.selected].Name == exitName {
+		id = a.nodes[a.selected].ID()
+	} else {
+		for _, n := range a.nodes {
+			if n.Name == exitName {
+				id = n.ID()
+				break
+			}
+		}
+	}
+	a.mu.Unlock()
+	a.recordNodeProbeResult(id, ok)
+}
+
+// recordChainProbeResult stores the latest whole-chain verdict
+// (connect probe / manual 测整链 / patrol) in memory.
+func (a *App) recordChainProbeResult(exitName string, failed bool, ms int64) {
+	a.mu.Lock()
+	a.lastChainProbeKnown = true
+	a.lastChainProbeFail = failed
+	a.lastChainProbeMs = ms
+	a.lastChainProbeExit = exitName
+	a.mu.Unlock()
+	a.emitAdvisorRefresh()
+}
+
+// frontBlameSuppressed is the app-side half of the single
+// failure-history gate (agent.FrontBlameSuppressed): it snapshots
+// the named active fronts with their fresh delay evidence,
+// disabled state, DNS strategy and address families, so connect
+// probe / manual 测整链 / patrol all judge blame identically.
+// DNS mismatch, DNS-majority parse failures and unknown/mixed
+// evidence suppress recording — fronts must not collect failure
+// history for a DNS-layer or exit-layer fault.
+func (a *App) frontBlameSuppressed(frontNames []string) bool {
+	known, has4, has6 := localIPFamilies()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	snap := agent.Snapshot{
+		DNSStrategy: a.settings.DNSStrategy,
+		IPFamilyKnown: known, HasIPv4: has4, HasIPv6: has6,
+		NowUnix: time.Now().Unix(),
+	}
+	// Prefer the selected exit's checked fronts on duplicate
+	// names (same resolution as recordFrontFailure).
+	byName := map[string]agent.FrontInfo{}
+	if a.selected >= 0 && a.selected < len(a.nodes) {
+		for _, ref := range a.settings.FrontNamesFor(a.nodes[a.selected].Name) {
+			fn, err := settings.FindNodeRef(a.nodes, ref)
+			if err != nil {
+				continue
+			}
+			if _, dup := byName[fn.Name]; !dup {
+				byName[fn.Name] = a.frontInfoLocked(fn)
+			}
+		}
+	}
+	for _, name := range frontNames {
+		if fi, ok := byName[name]; ok {
+			snap.Fronts = append(snap.Fronts, fi)
+			continue
+		}
+		found := false
+		for _, n := range a.nodes {
+			if n.Name == name {
+				snap.Fronts = append(snap.Fronts, a.frontInfoLocked(n))
+				found = true
+				break
+			}
+		}
+		if !found {
+			snap.Fronts = append(snap.Fronts, agent.FrontInfo{Ref: name})
+		}
+	}
+	return agent.FrontBlameSuppressed(snap)
+}
+
+// frontInfoLocked builds one front's delay evidence. Caller
+// holds a.mu.
+func (a *App) frontInfoLocked(n *node.Node) agent.FrontInfo {
+	delayMs, known := a.delays[n.ID()]
+	return agent.FrontInfo{
+		Ref: n.ID(), Resolved: true, ID: n.ID(), Name: n.Name,
+		Country: node.CountryCode(n.Name),
+		Disabled: a.nodeDisabledLocked(n),
+		DelayMs: delayMs, DelayKnown: known,
+		DelayAt: a.advisorHist.DelayAt[n.ID()],
+		DelayErrKind: a.advisorHist.DelayErrKind[n.ID()],
 	}
 }
 
@@ -223,6 +390,7 @@ func (a *App) patrolProbeOnce() {
 	}
 	frontName, _ := currentChainFront(frontNames)
 	ok := err == nil
+	a.recordChainProbeResult(exitName, !ok, hotMs)
 	a.recordChainEvent(agent.ChainEvent{
 		Exit: exitName, Front: frontName, ColdMs: coldMs, HotMs: hotMs,
 		OK: ok, Source: "patrol",
@@ -236,7 +404,9 @@ func (a *App) patrolProbeOnce() {
 		a.appendLogLine(fmt.Sprintf("advisor patrol ok exit=%s front=%s cold_ms=%d hot_ms=%d", exitName, frontName, coldMs, hotMs))
 		return
 	}
-	a.recordFrontFailure(frontName, exitName, "probe_failed")
+	if !a.frontBlameSuppressed(frontNames) {
+		a.recordFrontFailure(frontName, exitName, "probe_failed")
+	}
 	a.appendLogLine(fmt.Sprintf("advisor patrol FAILED exit=%s front=%s consecutive=%d err=%s",
 		exitName, frontName, fails, agent.ClassifyProbeError(err.Error())))
 	if notify {

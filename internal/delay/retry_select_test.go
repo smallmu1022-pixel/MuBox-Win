@@ -71,8 +71,11 @@ func TestMergeRetryResultsRescuesAndProtectsSuccess(t *testing.T) {
 	if merged[2].DelayMs != -1 || merged[2].Error != "clash_api HTTP 503: timeout" {
 		t.Fatalf("still-dead error not refreshed: %+v", merged[2])
 	}
-	if merged[3].DelayMs != -1 || merged[3].Error != "已取消: context canceled" {
-		t.Fatalf("cancelled node = %+v, want 已取消", merged[3])
+	// Beta4: a cancelled retry keeps the pass-1 failure as the
+	// recorded evidence (cancelling must not overwrite the delay
+	// table with 已取消 rows); see TestMergeRetryCancelledKeepsPass1.
+	if merged[3].DelayMs != -1 || merged[3].Error != "连接超时" {
+		t.Fatalf("cancelled retry must keep pass-1 evidence: %+v", merged[3])
 	}
 	// Input slice must not be mutated.
 	if results[1].DelayMs != -1 {
