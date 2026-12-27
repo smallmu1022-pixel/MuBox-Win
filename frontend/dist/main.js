@@ -992,7 +992,7 @@ function renderStatus(st) {
 
   const traffic = "↑ " + fmtBytes(st.trafficUp) + "  ↓ " + fmtBytes(st.trafficDown);
   $("trafficLine").textContent = traffic;
-  $("speedLine").textContent = "↓ " + fmtSpeed(st.speedDown) + "  ↑ " + fmtSpeed(st.speedUp);
+  $("speedLine").textContent = "↑ " + fmtSpeed(st.speedUp) + "  ↓ " + fmtSpeed(st.speedDown);
   $("reconnectBtn").hidden = !(connected && st.activeMode && mode !== st.activeMode);
 
   // Connected implies the kernel exists: never warn missing-core
@@ -1025,8 +1025,7 @@ setInterval(updateConnDuration, 1000);
 /* ---------- 底部中间卡：60 秒实时流量曲线 ----------
    数据源复用现有状态轮询（后端 5 秒 clash_api 计数、前端 2 秒
    GetStatus），不新增后端轮询；前端 1 秒采样当前速度滚动 60 点。
-   蓝线下行（speedDown）、绿线上行（speedUp），方向已在后端
-   接入层纠正。仅仪表盘可见且窗口未隐藏时采样绘制，托盘隐藏
+   蓝线下行（speedDown）、绿线上行（speedUp）。仅仪表盘可见且窗口未隐藏时采样绘制，托盘隐藏
    停绘；断开时归零并变灰。 */
 const trafficChartDown = new Array(60).fill(0);
 const trafficChartUp = new Array(60).fill(0);
