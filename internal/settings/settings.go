@@ -254,8 +254,13 @@ func (s *Settings) Normalize() {
 	if s.RemoteDNS == "" {
 		s.RemoteDNS = "https://1.1.1.1/dns-query"
 	}
-	if s.RuleSetUpdateInterval < 15 {
+	if s.RuleSetUpdateInterval <= 0 {
 		s.RuleSetUpdateInterval = 1440
+	} else if s.RuleSetUpdateInterval < 15 {
+		// Clamp to the minimum instead of silently resetting to
+		// 1440: a user testing with e.g. 5 minutes must see 15
+		// after restart, not the default (Liu 2026-12-27).
+		s.RuleSetUpdateInterval = 15
 	}
 	// Wiring-round fields. Booleans are left alone here: an old file
 	// missing backupDnsEnabled reads as false, indistinguishable
