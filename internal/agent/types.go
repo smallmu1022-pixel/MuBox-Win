@@ -180,32 +180,11 @@ type Snapshot struct {
 	// Subscriptions is the masked per-airport health snapshot:
 	// scheme only, never the URL or token.
 	Subscriptions []SubInfo `json:"subscriptions,omitempty"`
-	// RuleSets is the masked per-set freshness snapshot for the
-	// stale/auto-update-failure card: key, enabled, local file
-	// mtime, scheduler switch/interval, latest auto-update
-	// failure. No URL ever enters here.
-	RuleSets []RuleSetInfo `json:"ruleSets,omitempty"`
 	AllowLAN      bool      `json:"allowLan,omitempty"`
 	// History is the capped local advisor history (tier 1 data
 	// foundation). Empty on first run: trend rules stay silent
 	// instead of inventing a past.
 	History History `json:"-"`
-}
-
-// RuleSetInfo is one rule set's freshness evidence. UpdatedAt
-// is the local .srs mtime (0 = never downloaded, kernel uses the
-// remote definition — age unknown, never judged stale).
-// AutoFailAt is the latest automatic-update failure time; it
-// only counts when newer than UpdatedAt (a later success, manual
-// or automatic, supersedes it).
-type RuleSetInfo struct {
-	Key          string `json:"key"`
-	Enabled      bool   `json:"enabled"`
-	UpdatedAt    int64  `json:"updatedAt"`
-	AutoUpdate   bool   `json:"autoUpdate"`
-	IntervalMin  int    `json:"intervalMin"`
-	AutoFailAt   int64  `json:"autoFailAt,omitempty"`
-	AutoFailKind string `json:"autoFailKind,omitempty"` // classified category, no URL/host
 }
 
 // Action is a proposed manual-adoption step. The frontend shows
