@@ -280,13 +280,34 @@ type AgentActionResult struct {
 	Status  Status `json:"status"`
 }
 
-// RequestAgentAction executes one whitelist action after the
+// withAgentStatus fills res.Status with the real current status.
+// Several advisor paths (rejection, goto_page, delay/chain tests,
+// refresh_subs, undo failure) return no Status; the Go zero value
+// serialized kernelBuiltIn:false and the frontend popped the
+// "no sing-box core" warning on a healthy formal build while
+// connected (Liu 2026-12-27, v1.0.5). Every advisor result now
+// exits through here so Status can never be a zero value again.
+// Callers must not hold a.mu (all return sites release it first).
+func (a *App) withAgentStatus(res AgentActionResult) AgentActionResult {
+	a.mu.Lock()
+	res.Status = a.statusLocked(res.Status.Message)
+	a.mu.Unlock()
+	return res
+}
+
+// RequestAgentAction is the Wails entry point; the wrapper
+// guarantees a real Status on every outcome (see withAgentStatus).
+func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
+	return a.withAgentStatus(a.requestAgentAction(req))
+}
+
+// requestAgentAction executes one whitelist action after the
 // frontend confirmation dialog. Targets are re-validated against
 // current state (a node deleted/disabled since diagnosis is
 // refused, never silently substituted), failures are reported
 // once with no automatic retry, and every attempt is audit-logged
 // as an agent_action line without credentials.
-func (a *App) RequestAgentAction(req AgentActionRequest) AgentActionResult {
+func (a *App) requestAgentAction(req AgentActionRequest) AgentActionResult {
 	fail := func(msg string) AgentActionResult {
 		a.agentAudit(req, "rejected: "+msg)
 		return AgentActionResult{OK: false, Message: msg}

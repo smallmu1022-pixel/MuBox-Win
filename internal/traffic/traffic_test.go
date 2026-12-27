@@ -50,3 +50,4 @@ func TestCounterResetNoSubtract(t *testing.T) {
 		t.Fatalf("reset handling wrong: %d %d", up, down)
 	}
 }
+

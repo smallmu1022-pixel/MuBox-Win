@@ -65,13 +65,28 @@ func TestSmartProcessAndRuleSetsGlobalExcludes(t *testing.T) {
 	for _, want := range []string{
 		`"process_name"`, "wechat.exe", "chrome.exe", `"exit-0"`,
 		"geosite-cn", "geoip-cn", "geosite-private", "geosite-geolocation-!cn",
-		"geosite-category-ads-all", `"update_interval": "24h"`,
+		"geosite-category-ads-all",
 		`"protocol": "quic"`, `"server": "direct-dns"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("smart config missing %s", want)
 		}
 	}
+	// No interval configured (auto-update off / app scheduler owns it):
+	// remote definitions must omit update_interval entirely.
+	if strings.Contains(s, `"update_interval"`) {
+		t.Fatal("smart config must omit update_interval when RuleSetInterval empty")
+	}
+	// Interval configured: remote definitions carry it verbatim.
+	opts.RuleSetInterval = "1440m"
+	raw, err = Generate(exit, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"update_interval": "1440m"`) {
+		t.Fatal("smart config missing update_interval 1440m when RuleSetInterval set")
+	}
+	opts.RuleSetInterval = ""
 	// Global mode must NOT carry user process or rule-set rules
 	// (Android). The one process rule allowed is MuBox's own
 	// process direct (subscription pull must not exit via the

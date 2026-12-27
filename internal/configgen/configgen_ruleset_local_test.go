@@ -40,12 +40,38 @@ func TestRuleSetLocalPaths(t *testing.T) {
 	if _, hasURL := local["url"]; hasURL {
 		t.Fatalf("local rule set must not carry a url: %v", local)
 	}
+	if _, hasInterval := local["update_interval"]; hasInterval {
+		t.Fatalf("local rule set must not carry update_interval: %v", local)
+	}
 	// Tags without a local file keep the remote definition unchanged.
 	remote := defs["geoip-cn"]
 	if remote["type"] != "remote" || remote["format"] != "binary" ||
-		remote["url"] == nil || remote["download_detour"] != "proxy" ||
-		remote["update_interval"] == nil {
+		remote["url"] == nil || remote["download_detour"] != "proxy" {
 		t.Fatalf("geoip-cn must stay remote: %v", remote)
+	}
+	// Empty RuleSetInterval: remote definitions omit update_interval
+	// (app scheduler owns auto-update; off means no kernel updates).
+	if _, hasInterval := remote["update_interval"]; hasInterval {
+		t.Fatalf("remote rule set must omit update_interval when interval empty: %v", remote)
+	}
+	// Non-empty interval: remote carries it, local still does not.
+	raw, err = Generate(testNode(t), Options{
+		Smart:           true,
+		RuleSets:        DefaultRuleSets(nil),
+		RuleSetInterval: "1440m",
+		RuleSetLocalPaths: map[string]string{
+			"geosite-cn": `C:\Users\u\AppData\Roaming\MuBox\rulesets\geosite-cn.srs`,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs = ruleSetDefsByTag(t, raw)
+	if defs["geoip-cn"]["update_interval"] != "1440m" {
+		t.Fatalf("remote rule set must carry update_interval 1440m: %v", defs["geoip-cn"])
+	}
+	if _, hasInterval := defs["geosite-cn"]["update_interval"]; hasInterval {
+		t.Fatalf("local rule set must not carry update_interval even with interval set: %v", defs["geosite-cn"])
 	}
 	if len(defs) != 5 {
 		t.Fatalf("want five rule sets, got %d", len(defs))

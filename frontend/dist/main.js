@@ -762,6 +762,9 @@ function gotoPage(page, isBack) {
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
   if (page === "dashboard" && typeof refreshAdvisor === "function") refreshAdvisor();
+  // Rule-set times live on the route page; reload on entry so a
+  // background auto-update shows even if its event was missed.
+  if (page === "route" && typeof loadRuleSets === "function") loadRuleSets(false).catch(() => null);
   if (page === "nodes") scheduleVirtualUpdate();
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
@@ -877,8 +880,23 @@ function exitIpDisplay() {
   }
   return t("exitIpPrefix") + (lastExitIp || "—");
 }
+// Zero-value Status guard (v1.0.5Beta1): advisor results once
+// carried an empty status (kernelBuiltIn:false, no mode/node),
+// which popped the "no sing-box core" warning on a healthy build
+// and flashed the UI disconnected. The backend now always fills
+// a real status; this is the frontend belt-and-braces.
+function isZeroStatus(st) {
+  return !!st && typeof st === "object" && !st.connected &&
+    st.kernelBuiltIn === false && !st.mode && !st.nodeName &&
+    !st.selectedId && !st.message && !st.trafficUp && !st.trafficDown;
+}
 function renderStatus(st) {
   if (!st) return;
+  // A zero status arriving after a trustworthy one is stale junk,
+  // never a real disconnect: keep showing the last real state.
+  // With no trustworthy predecessor (genuine stub build) it still
+  // renders, so the missing-kernel warning keeps working there.
+  if (isZeroStatus(st) && status && (status.kernelBuiltIn === true || status.connected)) return;
   status = st;
   const connected = !!st.connected;
   const capsule = $("statusCapsule");
@@ -977,16 +995,18 @@ function renderStatus(st) {
 
   const traffic = "↑ " + fmtBytes(st.trafficUp) + "  ↓ " + fmtBytes(st.trafficDown);
   $("trafficLine").textContent = traffic;
-  $("bottomTraffic").textContent = traffic;
-  $("speedLine").textContent = "↓ " + fmtSpeed(st.speedDown) + "  ↑ " + fmtSpeed(st.speedUp);
+  $("speedLine").textContent = "↑ " + fmtSpeed(st.speedUp) + "  ↓ " + fmtSpeed(st.speedDown);
   $("reconnectBtn").hidden = !(connected && st.activeMode && mode !== st.activeMode);
 
-  if (st.kernelBuiltIn === false) {
+  // Connected implies the kernel exists: never warn missing-core
+  // on a live connection, whatever a stale status claims.
+  const kernelMissing = st.kernelBuiltIn === false && !connected;
+  if (kernelMissing) {
     if (lastStatusMessage !== t("kernelMissing")) setMessage(t("kernelMissing"), "error");
   } else if (st.message && st.message !== lastStatusMessage) {
     setMessage(st.message);
   }
-  lastStatusMessage = st.kernelBuiltIn === false ? t("kernelMissing") : (st.message || "");
+  lastStatusMessage = kernelMissing ? t("kernelMissing") : (st.message || "");
 }
 
 function fmtDuration(ms) {
@@ -1004,6 +1024,69 @@ function updateConnDuration() {
   if (connectedSinceMs) $("connDuration").textContent = fmtDuration(Date.now() - connectedSinceMs);
 }
 setInterval(updateConnDuration, 1000);
+
+/* ---------- 底部中间卡：60 秒实时流量曲线 ----------
+   数据源复用现有状态轮询（后端 1 秒 clash_api 计数、前端 1 秒
+   GetStatus），三处对齐 1 秒真实显示；前端 1 秒采样当前速度滚动 60 点。
+   蓝线下行（speedDown）、绿线上行（speedUp）。仅仪表盘可见且窗口未隐藏时采样绘制，托盘隐藏
+   停绘；断开时归零并变灰。 */
+const trafficChartDown = new Array(60).fill(0);
+const trafficChartUp = new Array(60).fill(0);
+function drawTrafficChart() {
+  const cv = $("trafficChart");
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const connected = !!(status && status.connected);
+  const max = Math.max(1024, ...trafficChartDown, ...trafficChartUp);
+  const line = (data, stroke, fill) => {
+    ctx.beginPath();
+    data.forEach((v, i) => {
+      const x = (i / (data.length - 1)) * (w - 2) + 1;
+      const y = h - 3 - (Math.max(0, v) / max) * (h - 10);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    if (fill) {
+      ctx.save();
+      ctx.lineTo(w - 1, h - 2); ctx.lineTo(1, h - 2); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+      ctx.beginPath();
+      data.forEach((v, i) => {
+        const x = (i / (data.length - 1)) * (w - 2) + 1;
+        const y = h - 3 - (Math.max(0, v) / max) * (h - 10);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+    }
+    ctx.strokeStyle = stroke; ctx.lineWidth = 1.8;
+    ctx.lineJoin = "round"; ctx.stroke();
+  };
+  if (connected) {
+    line(trafficChartDown, "#2d87f5", "rgba(45,135,245,0.22)");
+    line(trafficChartUp, "#2dbd7d", null);
+  } else {
+    const cs = getComputedStyle(document.documentElement);
+    line(trafficChartDown, cs.getPropertyValue("--muted").trim() || "#999", null);
+    line(trafficChartUp, cs.getPropertyValue("--border").trim() || "#ccc", null);
+  }
+}
+function sampleTrafficChart() {
+  if (document.hidden || trayHidden) return;
+  const page = $("page-dashboard");
+  if (!page || !page.classList.contains("active")) return;
+  const connected = !!(status && status.connected);
+  trafficChartDown.push(connected ? Math.max(0, status.speedDown || 0) : 0);
+  trafficChartUp.push(connected ? Math.max(0, status.speedUp || 0) : 0);
+  trafficChartDown.shift(); trafficChartUp.shift();
+  drawTrafficChart();
+}
+setInterval(sampleTrafficChart, 1000);
 // 配置胶囊只显示，不可点击跳转（Liu）
 $("nodeCapsule").onclick = () => gotoPage("nodes");
 
@@ -1337,7 +1420,7 @@ async function adoptAdvice(advice, btn) {
       targetId: action.targetId || "", targetIds: action.targetIds || [],
       groupId: action.groupId || "", page: action.page || "",
     });
-    if (res && res.status && typeof res.status === "object" && "connected" in res.status) {
+    if (res && res.status && typeof res.status === "object" && "connected" in res.status && !isZeroStatus(res.status)) {
       renderStatus(res.status);
     }
     if (res && res.ok) advisorNod(btn);
@@ -1459,7 +1542,7 @@ if ($("agentUndoBtn")) $("agentUndoBtn").onclick = () => run(async () => {
   if (!hasMethod("UndoAdvisorAdoption")) return;
   if (!await showConfirmDialog(t("agentTitle"), "撤销上次采纳，恢复采纳前的选中节点与链式前置勾选？已连接时会重连（短暂断流）。")) return;
   const res = await App().UndoAdvisorAdoption();
-  if (res && res.status && typeof res.status === "object" && "connected" in res.status) renderStatus(res.status);
+  if (res && res.status && typeof res.status === "object" && "connected" in res.status && !isZeroStatus(res.status)) renderStatus(res.status);
   await showMessageDialog(t("agentTitle"), [(res && res.message) || ""],
     { kind: res && res.ok ? "success" : "error" });
   await refresh(); await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
@@ -2184,7 +2267,7 @@ function renderNodes() {
     const fold = document.createElement("span");
     fold.className = "groupCapsuleFold";
     fold.textContent = expanded ? "▾" : "▸";
-    fold.title = expanded ? "折叠分组" : "展开分组";
+    // No hover tooltip on rail items (Liu 2026-12-27).
     fold.onclick = (ev) => {
       ev.stopPropagation();
       if (isSel) toggleGroupCollapse(grp ? grp.id : name);
@@ -2212,7 +2295,8 @@ function renderNodes() {
       // 照常；drop 后新顺序经 ReorderGroups 写回后端持久化，重启保持。
       // 合并机场是虚拟组无 grp，不可拖、固定顶部。
       cap.draggable = true;
-      cap.title = (cap.title ? cap.title + "；" : "") + "拖拽可调整分组顺序";
+      // No hover tooltip on rail items (Liu 2026-12-27): usage /
+      // expiry / updated-at live in the expanded group header.
       cap.ondragstart = (ev) => {
         ev.dataTransfer.setData("text/plain", grp.id);
         ev.dataTransfer.effectAllowed = "move";
@@ -2246,8 +2330,6 @@ function renderNodes() {
         }
       };
     }
-    const usage = groupUsageText(name);
-    if (usage) cap.title = name + "：" + usage;
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) {
@@ -2495,6 +2577,9 @@ try {
     // 测整链 / patrol): refresh badge+cards immediately instead
     // of waiting for the user to reopen the panel.
     window.runtime.EventsOn("advisor-refresh", () => { refreshAdvisor(); });
+    // Scheduler updated rule sets in the background: reload the
+    // 上次更新 times instead of showing the startup snapshot.
+    window.runtime.EventsOn("ruleset-updated", () => { loadRuleSets(false).catch(() => null); });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });
@@ -2747,7 +2832,7 @@ bindNumber("latencyTimeout", "latencyTimeout", 100);
 bindSwitch("blockQuic", "blockQuic");
 bindSwitch("bypassLan", "bypassLan");
 bindSwitch("ruleSetAutoUpdate", "ruleSetAutoUpdate");
-bindNumber("ruleSetUpdateInterval", "ruleSetUpdateInterval", 1);
+bindNumber("ruleSetUpdateInterval", "ruleSetUpdateInterval", 15);
 bindText("localDns", "localDns");
 bindText("remoteDns", "remoteDns");
 bindSwitch("dnsCache", "dnsCache");
@@ -4377,7 +4462,7 @@ run(refresh);
 let polling = false;
 let lastPollSig = "";
 function pollStatus() {
-  // Hidden to tray: do not wake the renderer/bridge every 2s; nobody
+  // Hidden to tray: do not wake the renderer/bridge every 1s; nobody
   // sees the status and the wakeups block Chromium memory trimming.
   // visibilitychange below refreshes immediately on restore, so the
   // first frame back is never stale.
@@ -4396,7 +4481,7 @@ function pollStatus() {
     .catch(() => { /* 轮询失败静默，下轮再试 */ })
     .finally(() => { polling = false; });
 }
-setInterval(pollStatus, 2000);
+setInterval(pollStatus, 1000); // 与后端1秒采集对齐，实时速度每秒真实刷新（隐藏托盘时 pollStatus 内跳过）
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) releaseVirtualDom();
   else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }

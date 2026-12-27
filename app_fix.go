@@ -730,3 +730,109 @@ func (a *App) updateAllRuleSets() (Status, int, int) {
 	defer a.mu.Unlock()
 	return a.statusLocked(ruleset.Summarize(results, running)), succeeded, len(keys) - succeeded
 }
+
+// ---------- rule-set automatic update ----------
+
+// ruleSetAutoBackoff is how long a failed automatic update
+// waits before the scheduler retries that set. Without it a
+// permanently failing download (offline, mirror down) would
+// retry every minute and spam the log; the old file keeps
+// serving meanwhile.
+const ruleSetAutoBackoff = 30 * time.Minute
+
+// ruleSetAutoDue is the pure due判定 for one rule set: the
+// master switch and the set itself must be enabled, the
+// failure backoff must have elapsed, and the local file must
+// be missing (never downloaded) or at least intervalMin old.
+// intervalMin is clamped to the 15-minute floor the settings
+// UI enforces.
+func ruleSetAutoDue(now, mtime time.Time, fileExists, autoUpdate, setEnabled bool, intervalMin int, lastAttempt time.Time) bool {
+	if !autoUpdate || !setEnabled {
+		return false
+	}
+	if !lastAttempt.IsZero() && now.Sub(lastAttempt) < ruleSetAutoBackoff {
+		return false
+	}
+	if !fileExists {
+		return true
+	}
+	if intervalMin < 15 {
+		intervalMin = 15
+	}
+	return now.Sub(mtime) >= time.Duration(intervalMin)*time.Minute
+}
+
+// ruleSetAutoUpdateLoop is the app-level scheduler the
+// 规则集定时更新 switch always promised but never had:
+// downloaded sets become type:local in the generated config
+// (no URL, no update_interval), so the kernel never updates
+// them and the switch/interval were inert (Liu 2026-12-27:
+// 上次更新停在两天前). Checks once a minute; the first
+// check runs about a minute after startup so a due time
+// crossed while the app was closed is caught up. Downloads
+// reuse updateRuleSet (proxy-first while connected, direct
+// while disconnected, atomic replace, old file kept on
+// failure).
+func (a *App) ruleSetAutoUpdateLoop() {
+	timer := time.NewTimer(time.Minute)
+	defer timer.Stop()
+	for {
+		<-timer.C
+		a.ruleSetAutoUpdateOnce(time.Now())
+		timer.Reset(time.Minute)
+	}
+}
+
+func (a *App) ruleSetAutoUpdateOnce(now time.Time) {
+	a.mu.Lock()
+	autoUpdate := a.settings.RuleSetAutoUpdate
+	intervalMin := a.settings.RuleSetUpdateInterval
+	var due []string
+	for _, rs := range ruleSetCatalog() {
+		var mtime time.Time
+		exists := false
+		if path, err := ruleSetFilePath(rs.Tag); err == nil {
+			if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+				mtime, exists = info.ModTime(), true
+			}
+		}
+		if ruleSetAutoDue(now, mtime, exists, autoUpdate,
+			a.ruleSetEnabledLocked(rs.Key), intervalMin,
+			a.ruleSetAutoLastAttempt[rs.Key]) {
+			due = append(due, rs.Key)
+		}
+	}
+	a.mu.Unlock()
+	updated := false
+	for _, key := range due {
+		if _, err := a.updateRuleSet(key); err != nil {
+			// Backoff is failure-only: recording successes
+			// too would stretch a 15-minute interval to
+			// the 30-minute backoff.
+			a.mu.Lock()
+			if a.ruleSetAutoLastAttempt == nil {
+				a.ruleSetAutoLastAttempt = map[string]time.Time{}
+			}
+			a.ruleSetAutoLastAttempt[key] = now
+			a.mu.Unlock()
+			fe := ruleset.Classify(err)
+			a.appendLogLine(fmt.Sprintf(
+				"ruleset auto-update failed name=%s err=%s host=%s retry_after=%s",
+				key, fe.Category, fe.Host, ruleSetAutoBackoff))
+		} else {
+			a.mu.Lock()
+			delete(a.ruleSetAutoLastAttempt, key)
+			a.mu.Unlock()
+			a.appendLogLine(fmt.Sprintf("ruleset auto-update ok name=%s", key))
+			updated = true
+		}
+	}
+	// The rule-set page only loads times at startup and after a
+	// manual update, so a scheduler update left 上次更新 stale on
+	// screen (Liu 2026-12-27: log ok at 07:30, page still 06:10
+	// after leaving and returning). Notify the frontend to reload
+	// ListRuleSets, which re-stats the files.
+	if updated && a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "ruleset-updated", true)
+	}
+}

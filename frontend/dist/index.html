@@ -129,9 +129,8 @@
           <span class="bottomCellTitle" data-i18n="updateSubs">更新订阅</span>
           <span class="bottomCellSub" data-i18n="updateAllSubs">更新全部订阅</span>
         </button>
-        <div class="bottomCell bottomCellStatic">
-          <span class="bottomCellTitle" data-i18n="todayTraffic">今日代理流量</span>
-          <span id="bottomTraffic" class="bottomCellSub">↑ 0 B&nbsp;&nbsp;↓ 0 B</span>
+        <div class="bottomCell bottomCellStatic trafficChartCell">
+          <canvas id="trafficChart" class="trafficChart" aria-label="60秒实时流量曲线，蓝线下行绿线上行"></canvas>
         </div>
         <button id="homeDelayTestBtn" class="bottomCell" type="button">
           <span class="bottomRoundIcon" aria-hidden="true">⚡</span>

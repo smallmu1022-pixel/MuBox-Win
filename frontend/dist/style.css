@@ -437,6 +437,9 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 .bottomCellStatic { cursor: default; }
 .bottomCellTitle { font-weight: 700; font-size: 14px; }
 .bottomCellSub { color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* 底部中间卡：60 秒实时流量曲线（替代重复的今日流量卡，Liu 确认） */
+.trafficChartCell { padding: 8px 10px; justify-content: center; }
+.trafficChart { display: block; width: 100%; height: 72px; }
 
 /* ---------- 分应用代理 ---------- */
 .filterCapsule {

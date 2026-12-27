@@ -139,3 +139,13 @@ func TestResolveFrontsKeepsEncryptionFronts(t *testing.T) {
 		t.Fatalf("all-encryption fronts must resolve: %v %v", fronts, err)
 	}
 }
+
+func TestRuleSetIntervalNormalizeClamp(t *testing.T) {
+	for in, want := range map[int]int{0: 1440, -5: 1440, 1: 15, 5: 15, 14: 15, 15: 15, 60: 60, 1440: 1440} {
+		s := Settings{RuleSetUpdateInterval: in}
+		s.Normalize()
+		if s.RuleSetUpdateInterval != want {
+			t.Fatalf("interval %d normalized to %d, want %d", in, s.RuleSetUpdateInterval, want)
+		}
+	}
+}

@@ -117,7 +117,7 @@ func (t *Tracker) Marshal() ([]byte, error) {
 		Outbounds map[string]Bucket `json:"outbounds,omitempty"`
 	}
 	return json.Marshal(disk{
-		Day: t.Day, Upload: t.Upload, Download: t.Download,
+		Day:   t.Day, Upload: t.Upload, Download: t.Download,
 		Domains: t.byDomain, Processes: t.byProcess, Outbounds: t.byOutbound,
 	})
 }
