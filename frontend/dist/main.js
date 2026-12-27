@@ -762,6 +762,9 @@ function gotoPage(page, isBack) {
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
   if (page === "dashboard" && typeof refreshAdvisor === "function") refreshAdvisor();
+  // Rule-set times live on the route page; reload on entry so a
+  // background auto-update shows even if its event was missed.
+  if (page === "route" && typeof loadRuleSets === "function") loadRuleSets(false).catch(() => null);
   if (page === "nodes") scheduleVirtualUpdate();
   if (page !== "nodes") {
     // 服务器配置底部已无取消/返回（Liu 2026-12-23），顶部返回即收起面板
@@ -2574,6 +2577,9 @@ try {
     // 测整链 / patrol): refresh badge+cards immediately instead
     // of waiting for the user to reopen the panel.
     window.runtime.EventsOn("advisor-refresh", () => { refreshAdvisor(); });
+    // Scheduler updated rule sets in the background: reload the
+    // 上次更新 times instead of showing the startup snapshot.
+    window.runtime.EventsOn("ruleset-updated", () => { loadRuleSets(false).catch(() => null); });
     window.runtime.EventsOn("open-advisor", () => {
       gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
     });

@@ -803,6 +803,7 @@ func (a *App) ruleSetAutoUpdateOnce(now time.Time) {
 		}
 	}
 	a.mu.Unlock()
+	updated := false
 	for _, key := range due {
 		if _, err := a.updateRuleSet(key); err != nil {
 			// Backoff is failure-only: recording successes
@@ -823,6 +824,15 @@ func (a *App) ruleSetAutoUpdateOnce(now time.Time) {
 			delete(a.ruleSetAutoLastAttempt, key)
 			a.mu.Unlock()
 			a.appendLogLine(fmt.Sprintf("ruleset auto-update ok name=%s", key))
+			updated = true
 		}
+	}
+	// The rule-set page only loads times at startup and after a
+	// manual update, so a scheduler update left 上次更新 stale on
+	// screen (Liu 2026-12-27: log ok at 07:30, page still 06:10
+	// after leaving and returning). Notify the frontend to reload
+	// ListRuleSets, which re-stats the files.
+	if updated && a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "ruleset-updated", true)
 	}
 }
