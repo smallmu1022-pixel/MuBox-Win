@@ -656,14 +656,6 @@ func (a *App) updateRuleSet(key string) (ruleset.Route, error) {
 	}, running, proxyPort)
 	ruleSetUpdateMu.Unlock()
 	a.logRuleSetResult(key, route, err)
-	if err == nil {
-		// Any success (manual or automatic) supersedes the
-		// auto-update failure record the advisor card reads.
-		a.mu.Lock()
-		delete(a.ruleSetAutoLastAttempt, key)
-		delete(a.ruleSetAutoFailKind, key)
-		a.mu.Unlock()
-	}
 	return route, err
 }
 
@@ -817,24 +809,19 @@ func (a *App) ruleSetAutoUpdateOnce(now time.Time) {
 			// Backoff is failure-only: recording successes
 			// too would stretch a 15-minute interval to
 			// the 30-minute backoff.
-			fe := ruleset.Classify(err)
 			a.mu.Lock()
 			if a.ruleSetAutoLastAttempt == nil {
 				a.ruleSetAutoLastAttempt = map[string]time.Time{}
 			}
-			if a.ruleSetAutoFailKind == nil {
-				a.ruleSetAutoFailKind = map[string]string{}
-			}
 			a.ruleSetAutoLastAttempt[key] = now
-			a.ruleSetAutoFailKind[key] = fe.Category
 			a.mu.Unlock()
+			fe := ruleset.Classify(err)
 			a.appendLogLine(fmt.Sprintf(
 				"ruleset auto-update failed name=%s err=%s host=%s retry_after=%s",
 				key, fe.Category, fe.Host, ruleSetAutoBackoff))
 		} else {
 			a.mu.Lock()
 			delete(a.ruleSetAutoLastAttempt, key)
-			delete(a.ruleSetAutoFailKind, key)
 			a.mu.Unlock()
 			a.appendLogLine(fmt.Sprintf("ruleset auto-update ok name=%s", key))
 			updated = true
