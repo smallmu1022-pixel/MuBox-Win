@@ -451,17 +451,6 @@ func Evaluate(s Snapshot) Report {
 	for _, a := range sessionReviewAdvice(s) {
 		add(a)
 	}
-	// Beta4 top three (Liu 2026-12-27): rule-set stale/failure,
-	// front quality-score recommendation, exit-IP change.
-	if a := ruleSetStaleAdvice(s); a != nil {
-		add(*a)
-	}
-	if a := frontQualityAdvice(s, sel); a != nil {
-		add(*a)
-	}
-	if a := exitIPChangeAdvice(s, sel); a != nil {
-		add(*a)
-	}
 
 	// 持久忽略：被忽略的卡不进列表/角标，但回报标题供恢复。
 	var ignored []IgnoredAdvice
