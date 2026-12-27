@@ -92,6 +92,7 @@ type App struct {
 	lastUp      int64
 	lastDown    int64
 	lastPoll    time.Time
+	lastSave    time.Time // traffic.json 落盘节流（采集1秒、落盘5秒）
 	exitIP      string
 	connectedAt int64
 	selected    int
@@ -206,7 +207,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 // setWindowHidden records tray-hidden state and tells the
-// frontend, whose 2s status poll / 1s duration timer must stop
+// frontend, whose 1s status poll / 1s duration timer must stop
 // while hidden: WebView2 does not reliably report document.hidden
 // for a host-hidden window, so the renderer kept waking (and
 // GetStatus kept triggering front DNS warmup) after "closing"
@@ -1399,7 +1400,7 @@ func (a *App) writeLogLocked(line string) {
 // trigger the lazy rollover. The reset is persisted and logged so
 // the morning log proves it fired; after system sleep the timer
 // fires late on wake and the date compare still clears. The
-// visible UI picks the zero up on its next 2s status poll (or
+// visible UI picks the zero up on its next 1s status poll (or
 // immediately on tray show).
 func (a *App) midnightTrafficLoop() {
 	for {
@@ -1416,12 +1417,17 @@ func (a *App) midnightTrafficLoop() {
 
 // ---------- traffic poll (clash_api counters) ----------
 
+// trafficPollInterval：连接时 1 秒采集一次 clash_api 累计计数，
+// 实时速度与前端 1 秒刷新/曲线采样对齐真实显示（刘 2026-12-27）。
+// 轮询只在连接后启动、断开即停（disconnectLocked），断开不空转。
+const trafficPollInterval = time.Second
+
 func (a *App) startTrafficPollLocked() {
 	a.stopTrafficPoll()
 	stop := make(chan struct{})
 	a.stopPoll = stop
 	go func() {
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(trafficPollInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -1469,8 +1475,16 @@ func (a *App) pollTrafficOnce() {
 	a.lastUp, a.lastDown, a.lastPoll = upTotal, downTotal, now
 	a.traffic.Observe(upTotal, downTotal)
 	a.traffic.ObserveConnections(body.Connections)
+	// 采集 1 秒但落盘节流到 5 秒，避免 traffic.json 每秒写盘；
+	// 断开时 disconnectLocked 另有最终落盘，不丢尾数。
+	saveDue := now.Sub(a.lastSave) >= 5*time.Second
+	if saveDue {
+		a.lastSave = now
+	}
 	a.mu.Unlock()
-	a.saveTraffic()
+	if saveDue {
+		a.saveTraffic()
+	}
 }
 
 // ---------- tray ----------

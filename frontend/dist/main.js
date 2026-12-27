@@ -1023,8 +1023,8 @@ function updateConnDuration() {
 setInterval(updateConnDuration, 1000);
 
 /* ---------- 底部中间卡：60 秒实时流量曲线 ----------
-   数据源复用现有状态轮询（后端 5 秒 clash_api 计数、前端 2 秒
-   GetStatus），不新增后端轮询；前端 1 秒采样当前速度滚动 60 点。
+   数据源复用现有状态轮询（后端 1 秒 clash_api 计数、前端 1 秒
+   GetStatus），三处对齐 1 秒真实显示；前端 1 秒采样当前速度滚动 60 点。
    蓝线下行（speedDown）、绿线上行（speedUp）。仅仪表盘可见且窗口未隐藏时采样绘制，托盘隐藏
    停绘；断开时归零并变灰。 */
 const trafficChartDown = new Array(60).fill(0);
@@ -4456,7 +4456,7 @@ run(refresh);
 let polling = false;
 let lastPollSig = "";
 function pollStatus() {
-  // Hidden to tray: do not wake the renderer/bridge every 2s; nobody
+  // Hidden to tray: do not wake the renderer/bridge every 1s; nobody
   // sees the status and the wakeups block Chromium memory trimming.
   // visibilitychange below refreshes immediately on restore, so the
   // first frame back is never stale.
@@ -4475,7 +4475,7 @@ function pollStatus() {
     .catch(() => { /* 轮询失败静默，下轮再试 */ })
     .finally(() => { polling = false; });
 }
-setInterval(pollStatus, 2000);
+setInterval(pollStatus, 1000); // 与后端1秒采集对齐，实时速度每秒真实刷新（隐藏托盘时 pollStatus 内跳过）
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) releaseVirtualDom();
   else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }
