@@ -992,7 +992,6 @@ function renderStatus(st) {
 
   const traffic = "↑ " + fmtBytes(st.trafficUp) + "  ↓ " + fmtBytes(st.trafficDown);
   $("trafficLine").textContent = traffic;
-  $("bottomTraffic").textContent = traffic;
   $("speedLine").textContent = "↓ " + fmtSpeed(st.speedDown) + "  ↑ " + fmtSpeed(st.speedUp);
   $("reconnectBtn").hidden = !(connected && st.activeMode && mode !== st.activeMode);
 
@@ -1022,6 +1021,70 @@ function updateConnDuration() {
   if (connectedSinceMs) $("connDuration").textContent = fmtDuration(Date.now() - connectedSinceMs);
 }
 setInterval(updateConnDuration, 1000);
+
+/* ---------- 底部中间卡：60 秒实时流量曲线 ----------
+   数据源复用现有状态轮询（后端 5 秒 clash_api 计数、前端 2 秒
+   GetStatus），不新增后端轮询；前端 1 秒采样当前速度滚动 60 点。
+   蓝线下行（speedDown）、绿线上行（speedUp），方向已在后端
+   接入层纠正。仅仪表盘可见且窗口未隐藏时采样绘制，托盘隐藏
+   停绘；断开时归零并变灰。 */
+const trafficChartDown = new Array(60).fill(0);
+const trafficChartUp = new Array(60).fill(0);
+function drawTrafficChart() {
+  const cv = $("trafficChart");
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const connected = !!(status && status.connected);
+  const max = Math.max(1024, ...trafficChartDown, ...trafficChartUp);
+  const line = (data, stroke, fill) => {
+    ctx.beginPath();
+    data.forEach((v, i) => {
+      const x = (i / (data.length - 1)) * (w - 2) + 1;
+      const y = h - 3 - (Math.max(0, v) / max) * (h - 10);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    if (fill) {
+      ctx.save();
+      ctx.lineTo(w - 1, h - 2); ctx.lineTo(1, h - 2); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+      ctx.beginPath();
+      data.forEach((v, i) => {
+        const x = (i / (data.length - 1)) * (w - 2) + 1;
+        const y = h - 3 - (Math.max(0, v) / max) * (h - 10);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+    }
+    ctx.strokeStyle = stroke; ctx.lineWidth = 1.8;
+    ctx.lineJoin = "round"; ctx.stroke();
+  };
+  if (connected) {
+    line(trafficChartDown, "#2d87f5", "rgba(45,135,245,0.22)");
+    line(trafficChartUp, "#2dbd7d", null);
+  } else {
+    const cs = getComputedStyle(document.documentElement);
+    line(trafficChartDown, cs.getPropertyValue("--muted").trim() || "#999", null);
+    line(trafficChartUp, cs.getPropertyValue("--border").trim() || "#ccc", null);
+  }
+}
+function sampleTrafficChart() {
+  if (document.hidden || trayHidden) return;
+  const page = $("page-dashboard");
+  if (!page || !page.classList.contains("active")) return;
+  const connected = !!(status && status.connected);
+  trafficChartDown.push(connected ? Math.max(0, status.speedDown || 0) : 0);
+  trafficChartUp.push(connected ? Math.max(0, status.speedUp || 0) : 0);
+  trafficChartDown.shift(); trafficChartUp.shift();
+  drawTrafficChart();
+}
+setInterval(sampleTrafficChart, 1000);
 // 配置胶囊只显示，不可点击跳转（Liu）
 $("nodeCapsule").onclick = () => gotoPage("nodes");
 
