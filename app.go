@@ -1456,17 +1456,25 @@ func (a *App) pollTrafficOnce() {
 	if json.NewDecoder(resp.Body).Decode(&body) != nil {
 		return
 	}
+	// clash_api totals are reversed vs the user (see
+	// traffic.KernelTotals): swap once here so speed, today
+	// totals and ranking all carry true up/down directions.
+	upTotal, downTotal := traffic.KernelTotals(body.UploadTotal, body.DownloadTotal)
 	a.mu.Lock()
 	now := time.Now()
-	if !a.lastPoll.IsZero() && body.UploadTotal >= a.lastUp && body.DownloadTotal >= a.lastDown {
+	if !a.lastPoll.IsZero() && upTotal >= a.lastUp && downTotal >= a.lastDown {
 		secs := now.Sub(a.lastPoll).Seconds()
 		if secs > 0 {
-			a.speedUp = int64(float64(body.UploadTotal-a.lastUp) / secs)
-			a.speedDown = int64(float64(body.DownloadTotal-a.lastDown) / secs)
+			a.speedUp = int64(float64(upTotal-a.lastUp) / secs)
+			a.speedDown = int64(float64(downTotal-a.lastDown) / secs)
 		}
 	}
-	a.lastUp, a.lastDown, a.lastPoll = body.UploadTotal, body.DownloadTotal, now
-	a.traffic.Observe(body.UploadTotal, body.DownloadTotal)
+	a.lastUp, a.lastDown, a.lastPoll = upTotal, downTotal, now
+	a.traffic.Observe(upTotal, downTotal)
+	for i := range body.Connections {
+		body.Connections[i].Upload, body.Connections[i].Download =
+			body.Connections[i].Download, body.Connections[i].Upload
+	}
 	a.traffic.ObserveConnections(body.Connections)
 	a.mu.Unlock()
 	a.saveTraffic()
