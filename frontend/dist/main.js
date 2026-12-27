@@ -877,8 +877,23 @@ function exitIpDisplay() {
   }
   return t("exitIpPrefix") + (lastExitIp || "—");
 }
+// Zero-value Status guard (v1.0.5Beta1): advisor results once
+// carried an empty status (kernelBuiltIn:false, no mode/node),
+// which popped the "no sing-box core" warning on a healthy build
+// and flashed the UI disconnected. The backend now always fills
+// a real status; this is the frontend belt-and-braces.
+function isZeroStatus(st) {
+  return !!st && typeof st === "object" && !st.connected &&
+    st.kernelBuiltIn === false && !st.mode && !st.nodeName &&
+    !st.selectedId && !st.message && !st.trafficUp && !st.trafficDown;
+}
 function renderStatus(st) {
   if (!st) return;
+  // A zero status arriving after a trustworthy one is stale junk,
+  // never a real disconnect: keep showing the last real state.
+  // With no trustworthy predecessor (genuine stub build) it still
+  // renders, so the missing-kernel warning keeps working there.
+  if (isZeroStatus(st) && status && (status.kernelBuiltIn === true || status.connected)) return;
   status = st;
   const connected = !!st.connected;
   const capsule = $("statusCapsule");
@@ -981,12 +996,15 @@ function renderStatus(st) {
   $("speedLine").textContent = "↓ " + fmtSpeed(st.speedDown) + "  ↑ " + fmtSpeed(st.speedUp);
   $("reconnectBtn").hidden = !(connected && st.activeMode && mode !== st.activeMode);
 
-  if (st.kernelBuiltIn === false) {
+  // Connected implies the kernel exists: never warn missing-core
+  // on a live connection, whatever a stale status claims.
+  const kernelMissing = st.kernelBuiltIn === false && !connected;
+  if (kernelMissing) {
     if (lastStatusMessage !== t("kernelMissing")) setMessage(t("kernelMissing"), "error");
   } else if (st.message && st.message !== lastStatusMessage) {
     setMessage(st.message);
   }
-  lastStatusMessage = st.kernelBuiltIn === false ? t("kernelMissing") : (st.message || "");
+  lastStatusMessage = kernelMissing ? t("kernelMissing") : (st.message || "");
 }
 
 function fmtDuration(ms) {
@@ -1337,7 +1355,7 @@ async function adoptAdvice(advice, btn) {
       targetId: action.targetId || "", targetIds: action.targetIds || [],
       groupId: action.groupId || "", page: action.page || "",
     });
-    if (res && res.status && typeof res.status === "object" && "connected" in res.status) {
+    if (res && res.status && typeof res.status === "object" && "connected" in res.status && !isZeroStatus(res.status)) {
       renderStatus(res.status);
     }
     if (res && res.ok) advisorNod(btn);
@@ -1459,7 +1477,7 @@ if ($("agentUndoBtn")) $("agentUndoBtn").onclick = () => run(async () => {
   if (!hasMethod("UndoAdvisorAdoption")) return;
   if (!await showConfirmDialog(t("agentTitle"), "撤销上次采纳，恢复采纳前的选中节点与链式前置勾选？已连接时会重连（短暂断流）。")) return;
   const res = await App().UndoAdvisorAdoption();
-  if (res && res.status && typeof res.status === "object" && "connected" in res.status) renderStatus(res.status);
+  if (res && res.status && typeof res.status === "object" && "connected" in res.status && !isZeroStatus(res.status)) renderStatus(res.status);
   await showMessageDialog(t("agentTitle"), [(res && res.message) || ""],
     { kind: res && res.ok ? "success" : "error" });
   await refresh(); await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
@@ -2184,7 +2202,7 @@ function renderNodes() {
     const fold = document.createElement("span");
     fold.className = "groupCapsuleFold";
     fold.textContent = expanded ? "▾" : "▸";
-    fold.title = expanded ? "折叠分组" : "展开分组";
+    // No hover tooltip on rail items (Liu 2026-12-27).
     fold.onclick = (ev) => {
       ev.stopPropagation();
       if (isSel) toggleGroupCollapse(grp ? grp.id : name);
@@ -2212,7 +2230,8 @@ function renderNodes() {
       // 照常；drop 后新顺序经 ReorderGroups 写回后端持久化，重启保持。
       // 合并机场是虚拟组无 grp，不可拖、固定顶部。
       cap.draggable = true;
-      cap.title = (cap.title ? cap.title + "；" : "") + "拖拽可调整分组顺序";
+      // No hover tooltip on rail items (Liu 2026-12-27): usage /
+      // expiry / updated-at live in the expanded group header.
       cap.ondragstart = (ev) => {
         ev.dataTransfer.setData("text/plain", grp.id);
         ev.dataTransfer.effectAllowed = "move";
@@ -2246,8 +2265,6 @@ function renderNodes() {
         }
       };
     }
-    const usage = groupUsageText(name);
-    if (usage) cap.title = name + "：" + usage;
     capsuleBar.appendChild(cap);
   }
   if (nonEmpty.length) {

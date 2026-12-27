@@ -494,10 +494,17 @@ func (a *App) snapshotAdoptionLocked(kind, adviceID, label string) {
 	a.saveAdvisorHistoryLocked()
 }
 
-// UndoAdvisorAdoption restores the selection/fronts captured
+// UndoAdvisorAdoption is the Wails entry point; the wrapper
+// guarantees a real Status even on the failure paths, whose zero
+// value used to fake a missing kernel (see withAgentStatus).
+func (a *App) UndoAdvisorAdoption() AgentActionResult {
+	return a.withAgentStatus(a.undoAdvisorAdoption())
+}
+
+// undoAdvisorAdoption restores the selection/fronts captured
 // before the latest advisor adoption. One level only, targets
 // re-validated, reconnects when running (same as adoption).
-func (a *App) UndoAdvisorAdoption() AgentActionResult {
+func (a *App) undoAdvisorAdoption() AgentActionResult {
 	a.mu.Lock()
 	ad := a.advisorHist.LastAdoption
 	if ad == nil || ad.Undone {

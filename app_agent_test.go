@@ -3,6 +3,8 @@ package main
 import (
 	"net"
 	"testing"
+
+	"mubox-win/internal/traffic"
 )
 
 // v1.0.4Beta1: the DNS-strategy evidence must not count MuBox's
@@ -39,5 +41,55 @@ func TestIPFamilyEvidence(t *testing.T) {
 	}
 	if got4, got6 := ipFamilyEvidence("以太网", nil); got4 || got6 {
 		t.Errorf("nil IP must count as neither, got (%v,%v)", got4, got6)
+	}
+}
+
+// v1.0.5Beta1: advisor results must never carry a zero Status.
+// Rejection / goto / test / undo-failure paths returned no Status,
+// kernelBuiltIn serialized false, and the UI warned "no sing-box
+// core" on the healthy formal build while connected (Liu
+// 2026-12-27). withAgentStatus is the single exit filler.
+type fakeEngine struct{ running, builtIn bool }
+
+func (f *fakeEngine) Start([]byte) error { return nil }
+func (f *fakeEngine) Stop() error        { return nil }
+func (f *fakeEngine) Running() bool      { return f.running }
+func (f *fakeEngine) BuiltIn() bool      { return f.builtIn }
+
+func TestAgentResultStatusNeverZero(t *testing.T) {
+	a := &App{
+		engine:   &fakeEngine{running: true, builtIn: true},
+		traffic:  traffic.New(),
+		selected: -1,
+	}
+	// Zero-Status result (the old rejection/goto/test shape) is
+	// refilled from the real engine state.
+	res := a.withAgentStatus(AgentActionResult{OK: false, Message: "已拒绝"})
+	if !res.Status.KernelBuiltIn || !res.Status.Connected {
+		t.Errorf("zero status not refilled: %+v", res.Status)
+	}
+	if res.OK || res.Message != "已拒绝" {
+		t.Errorf("outcome fields must survive refill: %+v", res)
+	}
+	// A status message from the action is preserved.
+	res = a.withAgentStatus(AgentActionResult{
+		OK: true, Message: "ok", Status: Status{Message: "已采纳"},
+	})
+	if res.Status.Message != "已采纳" || !res.Status.KernelBuiltIn {
+		t.Errorf("status message lost on refill: %+v", res.Status)
+	}
+	// Undo with nothing to undo: failure path also exits filled.
+	res = a.UndoAdvisorAdoption()
+	if res.OK {
+		t.Errorf("undo without adoption must fail")
+	}
+	if !res.Status.KernelBuiltIn || !res.Status.Connected {
+		t.Errorf("undo failure status not refilled: %+v", res.Status)
+	}
+	// Stub engine honesty is kept: builtIn=false stays false.
+	a.engine = &fakeEngine{running: false, builtIn: false}
+	res = a.withAgentStatus(AgentActionResult{OK: true, Message: "已打开对应页面"})
+	if res.Status.KernelBuiltIn || res.Status.Connected {
+		t.Errorf("stub engine must not claim kernel/connection: %+v", res.Status)
 	}
 }
