@@ -160,6 +160,9 @@ type App struct {
 	// after confirmation). Path never comes from the frontend.
 	pendingUpdatePath    string
 	pendingUpdateVersion string
+	// ruleSetAutoLastAttempt backs off failed automatic
+	// rule-set updates (in-memory; a restart retries once).
+	ruleSetAutoLastAttempt map[string]time.Time
 }
 
 func NewApp() *App {
@@ -181,6 +184,7 @@ func (a *App) startup(ctx context.Context) {
 	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
 	go a.autoUpdateLoop()
+	go a.ruleSetAutoUpdateLoop()
 	go a.healthLoop()
 	go a.midnightTrafficLoop()
 	// Autostart sync shells out to schtasks even when off (query +
@@ -759,7 +763,10 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 	if a.settings.AllowLAN {
 		mixedListen = "0.0.0.0"
 	}
-	interval := "24h"
+	// Empty = no kernel update_interval: the app-level
+	// scheduler (ruleSetAutoUpdateLoop) owns automatic
+	// updates, and with the switch off nothing auto-updates.
+	interval := ""
 	if a.settings.RuleSetAutoUpdate && a.settings.RuleSetUpdateInterval >= 15 {
 		interval = fmt.Sprintf("%dm", a.settings.RuleSetUpdateInterval)
 	}
