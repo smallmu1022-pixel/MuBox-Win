@@ -11,6 +11,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -49,6 +50,27 @@ func (a *App) agentSnapshot() agent.Snapshot {
 		History:             a.advisorHist,
 	}
 	snap.Subscriptions = a.subInfoSnapshotLocked()
+	// Rule-set freshness evidence (Beta4 stale/failure card):
+	// same catalog/enabled/mtime source as ListRuleSets, plus the
+	// scheduler switch/interval and the in-memory auto-update
+	// failure record. Stat under the lock like ListRuleSets does.
+	for _, rs := range ruleSetCatalog() {
+		info := agent.RuleSetInfo{
+			Key: rs.Key, Enabled: a.ruleSetEnabledLocked(rs.Key),
+			AutoUpdate:  a.settings.RuleSetAutoUpdate,
+			IntervalMin: a.settings.RuleSetUpdateInterval,
+		}
+		if path, err := ruleSetFilePath(rs.Tag); err == nil {
+			if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+				info.UpdatedAt = st.ModTime().Unix()
+			}
+		}
+		if at, ok := a.ruleSetAutoLastAttempt[rs.Key]; ok {
+			info.AutoFailAt = at.Unix()
+			info.AutoFailKind = a.ruleSetAutoFailKind[rs.Key]
+		}
+		snap.RuleSets = append(snap.RuleSets, info)
+	}
 	// DNS probe evidence only counts while the cache entry matches
 	// the current remote/backup pair; a settings change since the
 	// probe makes it unknown again, never a stale verdict.

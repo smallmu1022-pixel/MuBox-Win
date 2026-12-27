@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -163,6 +164,10 @@ type App struct {
 	// ruleSetAutoLastAttempt backs off failed automatic
 	// rule-set updates (in-memory; a restart retries once).
 	ruleSetAutoLastAttempt map[string]time.Time
+	// ruleSetAutoFailKind is the classified category of the
+	// latest failed automatic update per set (advisor card
+	// evidence; no URL/host). Cleared on any success.
+	ruleSetAutoFailKind map[string]string
 }
 
 func NewApp() *App {
@@ -1133,6 +1138,14 @@ func (a *App) ExitIP() string {
 	a.mu.Lock()
 	running := a.engine.Running()
 	port := a.settings.ProxyPort
+	// Capture which exit this observation belongs to before the
+	// fetch: a node switch mid-fetch must not attribute the old
+	// exit's IP to the new node (manual switches never report).
+	gen := a.connectGen
+	exitID, exitName := "", ""
+	if running && a.selected >= 0 && a.selected < len(a.nodes) {
+		exitID, exitName = a.nodes[a.selected].ID(), a.nodes[a.selected].Name
+	}
 	a.mu.Unlock()
 	client := &http.Client{Timeout: 10 * time.Second}
 	if running && port > 0 {
@@ -1152,7 +1165,25 @@ func (a *App) ExitIP() string {
 	ip := strings.TrimSpace(string(body))
 	a.mu.Lock()
 	a.exitIP = ip
+	// Beta4 exit-IP change reminder: only connected observations
+	// count (disconnected = local IP), only for the same exit
+	// and connection generation the fetch started under, and
+	// only a parseable IP. The IP itself never enters the log.
+	changed := false
+	if running && exitID != "" && gen == a.connectGen &&
+		a.engine.Running() && net.ParseIP(ip) != nil &&
+		a.selected >= 0 && a.selected < len(a.nodes) &&
+		a.nodes[a.selected].ID() == exitID {
+		changed = agent.RecordExitIPObservation(&a.advisorHist, exitID, exitName, ip, time.Now().Unix())
+		a.saveAdvisorHistoryLocked()
+	}
 	a.mu.Unlock()
+	if changed {
+		a.appendLogLine("exit ip changed exit=" + exitName + " (advisor card, hourly cap)")
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "advisor-refresh", true)
+		}
+	}
 	return ip
 }
 
