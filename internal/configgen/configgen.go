@@ -147,7 +147,7 @@ type Options struct {
 	LocalDNS        string // DoH URL for direct/bootstrap
 	RemoteDNS       string // DoH URL via proxy
 	DNSCache        *bool  // nil = true
-	RuleSetInterval string // default 24h
+	RuleSetInterval string // empty = omit update_interval (app scheduler owns auto-update)
 	// ICMPEcho routes ICMP direct (允许 ICMP); off = no ICMP rule,
 	// so ping follows the final outbound / default rule.
 	ICMPEcho bool
@@ -487,11 +487,18 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 					"path": localPath,
 				})
 			} else {
-				ruleSetDefs = append(ruleSetDefs, map[string]any{
+				def := map[string]any{
 					"type": "remote", "tag": rs.Tag, "format": format,
 					"url": MirrorRuleSetURL(rs.URL, opts.GitHubMirror), "download_detour": "proxy",
-					"update_interval": ruleSetInterval(opts),
-				})
+				}
+				// Only carry update_interval when the caller
+				// enabled automatic updates; empty means the
+				// switch is off and the kernel must not
+				// auto-update behind the user's back.
+				if iv := strings.TrimSpace(opts.RuleSetInterval); iv != "" {
+					def["update_interval"] = iv
+				}
+				ruleSetDefs = append(ruleSetDefs, def)
 			}
 			rule := map[string]any{"rule_set": []string{rs.Tag}}
 			if rs.Action == "reject" {
@@ -830,13 +837,6 @@ func mixedListen(opts Options) string {
 		return opts.MixedListen
 	}
 	return "127.0.0.1"
-}
-
-func ruleSetInterval(opts Options) string {
-	if opts.RuleSetInterval != "" {
-		return opts.RuleSetInterval
-	}
-	return "24h"
 }
 
 func delayTestURL(raw string) string {
