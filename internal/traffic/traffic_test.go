@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -48,5 +49,37 @@ func TestCounterResetNoSubtract(t *testing.T) {
 	tr.Observe(60, 110)
 	if up, down := tr.Today(); up != 250 || down != 400 {
 		t.Fatalf("reset handling wrong: %d %d", up, down)
+	}
+}
+
+// Direction mapping: kernel uploadTotal is user download and vice
+// versa (device-verified); KernelTotals must swap, and a pre-fix
+// persisted file must load with upload/download swapped once.
+func TestKernelTotalsDirectionAndLegacySwap(t *testing.T) {
+	if up, down := KernelTotals(111, 222); up != 222 || down != 111 {
+		t.Fatalf("KernelTotals must swap kernel labels: up=%d down=%d", up, down)
+	}
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.Local)
+	legacy, _ := json.Marshal(map[string]any{
+		"day": "2026-12-27", "upload": 12840, "download": 22,
+		"domains": map[string]any{"example.com": map[string]any{"upload": 900, "download": 10}},
+	})
+	tr := NewWithClock(func() time.Time { return now })
+	if err := tr.Unmarshal(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if up, down := tr.Today(); up != 22 || down != 12840 {
+		t.Fatalf("legacy totals must swap on load: up=%d down=%d", up, down)
+	}
+	data, err := tr.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr2 := NewWithClock(func() time.Time { return now })
+	if err := tr2.Unmarshal(data); err != nil {
+		t.Fatal(err)
+	}
+	if up, down := tr2.Today(); up != 22 || down != 12840 {
+		t.Fatalf("dirV2 file must not swap again: up=%d down=%d", up, down)
 	}
 }
