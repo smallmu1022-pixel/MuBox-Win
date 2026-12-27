@@ -2826,7 +2826,7 @@ bindNumber("latencyTimeout", "latencyTimeout", 100);
 bindSwitch("blockQuic", "blockQuic");
 bindSwitch("bypassLan", "bypassLan");
 bindSwitch("ruleSetAutoUpdate", "ruleSetAutoUpdate");
-bindNumber("ruleSetUpdateInterval", "ruleSetUpdateInterval", 1);
+bindNumber("ruleSetUpdateInterval", "ruleSetUpdateInterval", 15);
 bindText("localDns", "localDns");
 bindText("remoteDns", "remoteDns");
 bindSwitch("dnsCache", "dnsCache");
