@@ -28,6 +28,19 @@ type Tracker struct {
 	connSeen   map[string]connBaseline
 }
 
+// KernelTotals maps clash_api /connections totals to user-facing
+// upload/download. Device-verified (Liu, v1.0.5): the kernel's
+// uploadTotal grows with bytes delivered TO the client and
+// downloadTotal with bytes sent FROM the client on this TUN path,
+// i.e. the labels are reversed from the user's perspective, so
+// realtime speed and today's traffic both displayed swapped.
+// Swap once here at ingestion; everything downstream (status,
+// today totals, ranking, chart) then uses true directions:
+// up = upload (client -> remote), down = download (remote -> client).
+func KernelTotals(uploadTotal, downloadTotal int64) (up, down int64) {
+	return downloadTotal, uploadTotal
+}
+
 // New returns a tracker using the real clock.
 func New() *Tracker { return &Tracker{now: time.Now} }
 
@@ -109,6 +122,7 @@ func NextMidnight(now time.Time) time.Time {
 func (t *Tracker) Marshal() ([]byte, error) {
 	t.rollover()
 	type disk struct {
+		DirV2     bool              `json:"dirV2,omitempty"` // upload/download stored in true direction
 		Day       string            `json:"day"`
 		Upload    int64             `json:"upload"`
 		Download  int64             `json:"download"`
@@ -117,7 +131,8 @@ func (t *Tracker) Marshal() ([]byte, error) {
 		Outbounds map[string]Bucket `json:"outbounds,omitempty"`
 	}
 	return json.Marshal(disk{
-		Day: t.Day, Upload: t.Upload, Download: t.Download,
+		DirV2: true,
+		Day:   t.Day, Upload: t.Upload, Download: t.Download,
 		Domains: t.byDomain, Processes: t.byProcess, Outbounds: t.byOutbound,
 	})
 }
@@ -127,6 +142,7 @@ func (t *Tracker) Marshal() ([]byte, error) {
 // domains/processes/outbounds fields) loads with empty rankings.
 func (t *Tracker) Unmarshal(data []byte) error {
 	var d struct {
+		DirV2     bool              `json:"dirV2"`
 		Day       string            `json:"day"`
 		Upload    int64             `json:"upload"`
 		Download  int64             `json:"download"`
@@ -139,6 +155,19 @@ func (t *Tracker) Unmarshal(data []byte) error {
 	}
 	t.Day, t.Upload, t.Download = d.Day, d.Upload, d.Download
 	t.byDomain, t.byProcess, t.byOutbound = d.Domains, d.Processes, d.Outbounds
+	if !d.DirV2 {
+		// Pre-fix file: upload/download were stored reversed
+		// (see KernelTotals). Swap once so today's totals and
+		// ranking buckets read in the true direction; Marshal
+		// then stamps dirV2 and this never runs again.
+		t.Upload, t.Download = t.Download, t.Upload
+		for _, m := range []map[string]Bucket{t.byDomain, t.byProcess, t.byOutbound} {
+			for k, b := range m {
+				b.Upload, b.Download = b.Download, b.Upload
+				m[k] = b
+			}
+		}
+	}
 	t.connSeen = nil
 	t.hasLast = false
 	t.rollover()
