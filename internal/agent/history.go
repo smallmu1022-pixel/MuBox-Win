@@ -4,12 +4,9 @@ package agent
 // capped local history so diagnosis can speak from trends, not
 // single snapshots. Everything here is display/diagnosis data
 // only — node names, counts, timings. No server, credential,
-// UUID, subscription URL or token ever enters History. Sole
-// exception (Beta4, Liu selected): the observed exit IP per
-// exit node, needed to detect same-exit IP changes; it stays in
-// the local 0600 history file and the exported report redacts
-// IPs wholesale. The app layer persists History to
-// advisor-history.json (0600); old installs simply start empty.
+// UUID, subscription URL or token ever enters History; the app
+// layer persists it to advisor-history.json (0600) and old
+// installs simply start empty.
 
 import (
 	"fmt"
@@ -26,7 +23,6 @@ const (
 	MaxChainEvents  = 300
 	MaxSessions     = 50
 	MaxDelayStamps  = 2000
-	MaxExitIPChange = 50
 	delayStaleAfter = 24 * 3600 // seconds; older delay = 过期
 )
 
@@ -107,25 +103,6 @@ type Adoption struct {
 	Undone         bool     `json:"undone,omitempty"`
 }
 
-// ExitIPRecord is the last observed exit IP for one exit node
-// (keyed by node fingerprint id in History.LastExitIP).
-type ExitIPRecord struct {
-	IP   string `json:"ip"`
-	At   int64  `json:"at"`
-	Name string `json:"name,omitempty"`
-}
-
-// ExitIPChange is one same-exit IP change event (hourly cap per
-// exit enforced at record time). Manual node switches key to a
-// different exit and never create these.
-type ExitIPChange struct {
-	ExitID   string `json:"exitId"`
-	ExitName string `json:"exitName,omitempty"`
-	OldIP    string `json:"oldIp"`
-	NewIP    string `json:"newIp"`
-	At       int64  `json:"at"`
-}
-
 // History is the whole persisted advisor history.
 type History struct {
 	DelayAt      map[string]int64 `json:"delayAt,omitempty"`
@@ -140,9 +117,6 @@ type History struct {
 	Ignored      map[string]int64 `json:"ignored,omitempty"` // advice ID -> ignored at
 	LastAdoption *Adoption        `json:"lastAdoption,omitempty"`
 	LastBackupAt int64            `json:"lastBackupAt,omitempty"`
-	// LastExitIP/ExitIPChanges: Beta4 exit-IP change reminder.
-	LastExitIP    map[string]ExitIPRecord `json:"lastExitIp,omitempty"`
-	ExitIPChanges []ExitIPChange          `json:"exitIpChanges,omitempty"`
 }
 
 // Trim enforces every cap in place (oldest first). Called by the
@@ -159,9 +133,6 @@ func (h *History) Trim() {
 	}
 	if len(h.Sessions) > MaxSessions {
 		h.Sessions = h.Sessions[len(h.Sessions)-MaxSessions:]
-	}
-	if len(h.ExitIPChanges) > MaxExitIPChange {
-		h.ExitIPChanges = h.ExitIPChanges[len(h.ExitIPChanges)-MaxExitIPChange:]
 	}
 	// ErrKind rows without a timestamp are orphans (cleared or
 	// pre-Beta4 partial writes): drop them first so the cap below
