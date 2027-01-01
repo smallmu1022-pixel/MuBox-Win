@@ -10,16 +10,16 @@ import (
 	"time"
 )
 
-// Android parity: at the 2026-12-16 anchor the rotation is the
+// Android parity: at the 2027-01-01 anchor the rotation is the
 // exact Android list; versions only advance (capped), never go
 // backwards, and MuBox's own name is never sent to panels.
 func TestSubscriptionUserAgentsAndroidParity(t *testing.T) {
 	anchor := time.Unix(uaAnchorEpochDay*86400, 0).UTC()
 	want := []string{
-		"ClashMeta/1.19.35; mihomo/1.19.35",
-		"clash.meta/1.19.35",
-		"sing-box/1.14.9",
-		"SFA (sing-box 1.14.9; language zh_CN)",
+		"ClashMeta/1.19.36; mihomo/1.19.36",
+		"clash.meta/1.19.36",
+		"sing-box/1.14.13",
+		"SFA (sing-box 1.14.13; language zh_CN)",
 		"ClashMeta/1.18.0",
 	}
 	got := SubscriptionUserAgents(anchor)
@@ -40,8 +40,22 @@ func TestSubscriptionUserAgentsAndroidParity(t *testing.T) {
 	}
 	// Far future: capped advance (mihomo +12, sing-box +8).
 	far := SubscriptionUserAgents(anchor.AddDate(10, 0, 0))
-	if far[0] != "ClashMeta/1.19.47; mihomo/1.19.47" || far[2] != "sing-box/1.14.17" {
+	if far[0] != "ClashMeta/1.19.48; mihomo/1.19.48" || far[2] != "sing-box/1.14.21" {
 		t.Errorf("capped UAs = %v", far)
+	}
+	// Cadence boundaries: mihomo advances every 22 days,
+	// sing-box every 6 days; the day before stays on base.
+	if got := SubscriptionUserAgents(anchor.AddDate(0, 0, 21)); got[0] != want[0] {
+		t.Errorf("mihomo +21d UA = %q, want base %q", got[0], want[0])
+	}
+	if got := SubscriptionUserAgents(anchor.AddDate(0, 0, 22)); got[0] != "ClashMeta/1.19.37; mihomo/1.19.37" {
+		t.Errorf("mihomo +22d UA = %q, want 1.19.37", got[0])
+	}
+	if got := SubscriptionUserAgents(anchor.AddDate(0, 0, 5)); got[2] != want[2] {
+		t.Errorf("sing-box +5d UA = %q, want base %q", got[2], want[2])
+	}
+	if got := SubscriptionUserAgents(anchor.AddDate(0, 0, 6)); got[2] != "sing-box/1.14.14" {
+		t.Errorf("sing-box +6d UA = %q, want 1.14.14", got[2])
 	}
 	if SubscriptionRetryDelay(0) != 0 ||
 		SubscriptionRetryDelay(1) != 1500*time.Millisecond ||
