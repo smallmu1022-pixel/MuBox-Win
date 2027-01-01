@@ -21,15 +21,16 @@ import (
 // its own name; it sends current mihomo/sing-box family UAs and
 // rotates across families on failure.
 //
-// Versions are date-computed from the anchor verified on Android
-// 2026-12-16 (mihomo 1.19.35, sing-box 1.14.9) at upstream
-// release cadence, capped so a stale install never reports an
+// Versions are date-computed from the anchor verified
+// 2027-01-01 (mihomo 1.19.36, sing-box 1.14.13) at upstream
+// release cadence (mihomo ~22 days/patch, sing-box ~6
+// days/patch), capped so a stale install never reports an
 // implausible future version. Keep in step with the Android
 // anchor; the monthly UA anchor check covers both.
 const (
-	uaAnchorEpochDay  = 20803 // 2026-12-16
-	mihomoUABasePatch = 35    // 1.19.35
-	singBoxUABasePat  = 9     // 1.14.9
+	uaAnchorEpochDay  = 20819 // 2027-01-01
+	mihomoUABasePatch = 36    // 1.19.36
+	singBoxUABasePat  = 13    // 1.14.13
 )
 
 // MaxSubscriptionUAAttempts mirrors Android: at most 3 UAs per
@@ -53,7 +54,7 @@ func resolveUAPatch(basePatch int, now time.Time, daysPerPatch, maxAdvance int64
 // the given time, most-preferred first.
 func SubscriptionUserAgents(now time.Time) []string {
 	mihomo := fmt.Sprintf("1.19.%d", resolveUAPatch(mihomoUABasePatch, now, 22, 12))
-	singBox := fmt.Sprintf("1.14.%d", resolveUAPatch(singBoxUABasePat, now, 10, 8))
+	singBox := fmt.Sprintf("1.14.%d", resolveUAPatch(singBoxUABasePat, now, 6, 8))
 	return []string{
 		"ClashMeta/" + mihomo + "; mihomo/" + mihomo,
 		"clash.meta/" + mihomo,
