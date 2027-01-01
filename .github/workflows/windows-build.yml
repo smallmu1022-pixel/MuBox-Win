@@ -49,14 +49,14 @@ jobs:
           Write-Host "MUBOX_BASE_VERSION=$base MUBOX_VERSION=$display MUBOX_VERSION4=$base.0"
       - uses: actions/setup-go@v5
         with:
-          # sing-box v1.15.0-beta.4 requires Go 1.26.11 (same as Android CI).
+          # sing-box v1.15.0-beta.8 requires Go 1.26.11 (same as Android CI).
           go-version: "1.26.11"
           cache: false
       - name: Checkout pinned sing-box kernel
         uses: actions/checkout@v4
         with:
           repository: SagerNet/sing-box
-          ref: v1.15.0-beta.4
+          ref: v1.15.0-beta.8
           path: sing-box
       # Windows build has no XHTTP overlay (Liu 2026-12-22): only the
       # six-protocol slim patch is applied to the pinned kernel.
@@ -70,7 +70,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go mod edit -require=github.com/sagernet/sing-box@v1.15.0-beta.4 -replace=github.com/sagernet/sing-box=./sing-box
+          go mod edit -require=github.com/sagernet/sing-box@v1.15.0-beta.8 -replace=github.com/sagernet/sing-box=./sing-box
           go mod tidy
       - name: Unit tests (node parsing + config generation)
         shell: bash
