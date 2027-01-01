@@ -49,6 +49,12 @@ SetCompressor /SOLID lzma
 !ifndef SOURCE_LAUNCHER
   !define SOURCE_LAUNCHER "..\..\bin\MuBoxLauncher.exe"
 !endif
+!ifndef SOURCE_WINTUN
+  !define SOURCE_WINTUN "..\..\bin\wintun.dll"
+!endif
+!ifndef WINTUN_LICENSE_FILE
+  !define WINTUN_LICENSE_FILE "..\..\bin\WINTUN-LICENSE.txt"
+!endif
 !ifndef OUTPUT_FILE
   !define OUTPUT_FILE "..\..\bin\MuBox-Slim-Setup.exe"
 !endif
@@ -162,6 +168,12 @@ Section "MuBox" SecMain
   ; targets; the launcher starts MuBox.exe via runas (UAC prompt
   ; unchanged, TUN still always runs elevated).
   File "/oname=${PRODUCT_LAUNCHER}" "${SOURCE_LAUNCHER}"
+  ; sing-box 1.15.0-beta.8 / sing-tun loads the official signed
+  ; Wintun 0.14.1 DLL from next to MuBox.exe (digest-checked at
+  ; runtime); it is no longer embedded. CI downloads the official
+  ; amd64 DLL, verifies its SHA-256, and passes SOURCE_WINTUN.
+  File "/oname=wintun.dll" "${SOURCE_WINTUN}"
+  File "/oname=WINTUN-LICENSE.txt" "${WINTUN_LICENSE_FILE}"
   File "/oname=LICENSE.txt" "${LICENSE_FILE}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -205,6 +217,8 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\MuBox"
   Delete "$INSTDIR\${PRODUCT_EXE}"
   Delete "$INSTDIR\${PRODUCT_LAUNCHER}"
+  Delete "$INSTDIR\wintun.dll"
+  Delete "$INSTDIR\WINTUN-LICENSE.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   ; Non-recursive: only removed when empty, so anything the user placed
