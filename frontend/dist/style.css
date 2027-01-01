@@ -2389,3 +2389,18 @@ input[type="text"], input[type="password"], input[type="number"], textarea, sele
 #processRules { max-height: 330px; }
 #customRulesText { height: 84px; }
 #blockProcessesText { height: 66px; }
+
+/* 英文侧栏修复（并入 v1.0.7Beta1）：长标签换行、开关固定右侧
+   完整可见。根因是 .navRow > span 的 nowrap + flex:0 0 auto 把
+   开关挤出侧栏。侧栏 160→172px 与 880 布局协调（内容区相应
+   680→668），标签可收缩换行，开关 flex:none 不被压缩。中文
+   标签短不受影响；只用布局属性，深浅主题一致。 */
+.sidebar { width: 172px; flex: 0 0 172px; }
+.page, #page-nodes { max-width: 668px; }
+#page-dashboard { max-width: 632px; }
+.navItem { white-space: normal; overflow-wrap: break-word; text-align: left; line-height: 1.3; }
+.navRow > span { white-space: normal; overflow-wrap: break-word; flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+.navRow .switch { flex: 0 0 auto; margin-left: auto; }
+.navRow select { flex: 0 0 auto; }
+html[lang="en-US"] .navItem, html[lang="en-US"] .navRow { font-size: 12.5px; }
+html[lang="en-US"] .navGroup { letter-spacing: 0.4px; }
