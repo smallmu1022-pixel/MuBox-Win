@@ -17,7 +17,6 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"mubox-win/internal/agent"
 	"mubox-win/internal/appinfo"
 	"mubox-win/internal/backup"
 	"mubox-win/internal/configgen"
@@ -134,27 +133,6 @@ type App struct {
 	connectGen      uint64
 	pinnedHosts     []string
 	pinFallbackUsed bool
-	// Advisor three-tier state (app_advisor.go): capped local
-	// history, patrol streak, current connection session.
-	advisorHist  agent.History
-	patrolState  agent.PatrolState
-	patrolStop   chan struct{}
-	curSession   *agent.Session
-	sessionClose string // reason for next disconnectLocked: manual|restart
-	// In-memory probe evidence for the advisor (v1.0.4Beta1):
-	// the running log is off by default, so log-parsed evidence
-	// alone meant chain/node failures never surfaced. These hold
-	// only the latest verdict; snapshot prefers them over the log.
-	lastNodeProbeFailID string
-	lastNodeProbeFailAt int64 // unix seconds
-	lastChainProbeKnown bool
-	lastChainProbeFail  bool
-	lastChainProbeMs    int64
-	lastChainProbeExit  string
-	// lastAdvisorSnapshotLog dedupes the advisor snapshot
-	// evidence log line (dns_strategy/ip_family_known/has_ipv4/
-	// has_ipv6) to one line per change.
-	lastAdvisorSnapshotLog string
 	// Pending verified update installer awaiting the user's
 	// confirm-to-install (download first, disconnect+quit only
 	// after confirmation). Path never comes from the frontend.
@@ -862,7 +840,6 @@ func (a *App) restartLocked() Status {
 		a.logErrorLocked("connect config error: " + err.Error())
 		return a.statusLocked(err.Error())
 	}
-	a.sessionClose = "restart"
 	_ = a.disconnectLocked()
 	return a.startLocked(cfg, frontNames, pinnedHosts, false, connectStart)
 }
@@ -909,8 +886,6 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	a.activeMode = a.settings.Mode
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
-	a.sessionStartLocked(frontNames)
-	a.patrolStartLocked()
 	a.exitIP = "" // frontend auto-fetches the new exit IP after connect
 	a.startTrafficPollLocked()
 	modeName := "全局"
@@ -942,7 +917,7 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	// v1.0.4Beta1: single-node connections probe too (same
 	// final-is-proxy gate) — otherwise a node whose stored delay
 	// is an old positive value but which has since died produced
-	// no failure evidence and the advisor stayed silent. One
+	// no failure evidence. One
 	// small request per connect; smart-default-direct unpinned
 	// still skips (probe would not reflect real traffic).
 	if (a.activeMode != settings.ModeSmart || a.settings.DefaultRule == "proxy") ||
@@ -979,8 +954,6 @@ func (a *App) Disconnect() Status {
 }
 
 func (a *App) disconnectLocked() Status {
-	a.patrolStopLocked()
-	a.sessionEndLocked()
 	a.stopTrafficPoll()
 	if a.settings.TakeoverMode == "system" {
 		_ = winreg.ClearSystemProxy()
@@ -1000,8 +973,6 @@ func (a *App) disconnectLocked() Status {
 	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = ""
 	a.activeChain = nil
-	a.lastChainProbeKnown, a.lastChainProbeFail = false, false
-	a.lastChainProbeMs, a.lastChainProbeExit = 0, ""
 	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}
 	a.connectedAt = 0
 	a.exitIP = ""
@@ -1582,11 +1553,7 @@ func (a *App) runTray() {
 			a.showWindow()
 		},
 		OnBalloonClick: func() {
-			// Patrol balloon click: show window + open advisor page.
 			a.showWindow()
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "open-advisor", true)
-			}
 		},
 	})
 }
@@ -1808,7 +1775,6 @@ func (a *App) loadState() {
 		}
 	}
 	a.loadDelays()
-	a.loadAdvisorHistory()
 	a.migrateIdentityLocked()
 }
 
@@ -1826,28 +1792,13 @@ func (a *App) migrateIdentityLocked() {
 		if ms, ok := a.delays[n.LegacyID()]; ok {
 			if _, has := a.delays[n.ID()]; !has {
 				a.delays[n.ID()] = ms
-				if a.advisorHist.DelayAt == nil {
-					a.advisorHist.DelayAt = map[string]int64{}
-				}
-				if a.advisorHist.DelayErrKind == nil {
-					a.advisorHist.DelayErrKind = map[string]string{}
-				}
-				if at, hasAt := a.advisorHist.DelayAt[n.LegacyID()]; hasAt {
-					a.advisorHist.DelayAt[n.ID()] = at
-				}
-				if kind, hasKind := a.advisorHist.DelayErrKind[n.LegacyID()]; hasKind {
-					a.advisorHist.DelayErrKind[n.ID()] = kind
-				}
 			}
 			delete(a.delays, n.LegacyID())
-			delete(a.advisorHist.DelayAt, n.LegacyID())
-			delete(a.advisorHist.DelayErrKind, n.LegacyID())
 			changed = true
 		}
 	}
 	if changed {
 		a.saveDelaysLocked()
-		a.saveAdvisorHistoryLocked()
 	}
 }
 
@@ -1861,10 +1812,10 @@ type windowState struct {
 }
 
 // SaveWindowState records only the window position for the next launch.
-// The window size is fixed at 800x600 (Liu); any size the
+// The window size is fixed at 880x660 (Liu); any size the
 // frontend reports is ignored so an old window.json cannot resize it.
 func (a *App) SaveWindowState(width, height, x, y int) {
-	width, height = 800, 600
+	width, height = 880, 660
 	path, err := configFilePath("window.json")
 	if err != nil {
 		return
@@ -1887,9 +1838,9 @@ func (a *App) restoreWindowState(ctx context.Context) {
 	if json.Unmarshal(data, &ws) != nil {
 		return
 	}
-	// Fixed size: force 800x600 regardless of any size saved by
+	// Fixed size: force 880x660 regardless of any size saved by
 	// older builds; only the position is restored.
-	runtime.WindowSetSize(ctx, 800, 600)
+	runtime.WindowSetSize(ctx, 880, 660)
 	if ws.X != 0 || ws.Y != 0 {
 		runtime.WindowSetPosition(ctx, ws.X, ws.Y)
 	}

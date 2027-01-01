@@ -12,7 +12,7 @@ package main
 // pinned connection triggers exactly one automatic rebuild with
 // domain dialing (same node/fronts/mode), the suspect cache
 // entries are invalidated, and the fallback probe logs recovered /
-// still_failed for the advisor. 覆写 off (pinned=0) never triggers
+// still_failed. 覆写 off (pinned=0) never triggers
 // and adds no probe. Manual 测整链 failures never trigger it —
 // only the post-connect probe of that connection generation.
 
@@ -50,8 +50,8 @@ func (a *App) maybePinFallback(gen uint64, pinnedHosts []string, exitName string
 	connectStart := time.Now()
 	cfg, frontNames, _, err := a.buildConfigLockedOpts(true)
 	if err != nil {
-		// Old pinned core keeps running; advisor reads the
-		// still_failed marker as pinned+domain both failed.
+		// Old pinned core keeps running; the still_failed marker
+		// means pinned+domain both failed.
 		a.logLocked(fmt.Sprintf("dns_pin_fallback still_failed exit=%s err=%v (domain rebuild config failed)", exitName, err))
 		return
 	}

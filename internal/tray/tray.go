@@ -24,7 +24,7 @@ type Callbacks struct {
 	OnSelect func(id int)
 	// OnDoubleClick shows the main window.
 	OnDoubleClick func()
-	// OnBalloonClick fires when the patrol balloon is clicked;
+	// OnBalloonClick fires when a tray balloon is clicked;
 	// falls back to OnDoubleClick when nil.
 	OnBalloonClick func()
 }
@@ -46,7 +46,7 @@ func Connected() bool {
 	return connectedState.Load()
 }
 
-// Notify shows a tray balloon notification (advisor patrol).
+// Notify shows a tray balloon notification.
 // Clicking the balloon or double-clicking the icon shows the
 // main window via OnDoubleClick. Safe from any goroutine;
 // no-op before Run / off Windows.

@@ -351,7 +351,7 @@ func (a *App) failoverNow() {
 	if len(a.settings.FailoverCandidates) > 0 {
 		for _, name := range a.settings.FailoverCandidates {
 			// Disabled-group and known-dead (delay -1) candidates
-			// are not candidates: advisor and runtime must agree,
+			// are not candidates: UI and runtime must agree,
 			// otherwise failover switches into a disabled group.
 			if n, err := settings.FindNodeRef(a.nodes, name); err == nil && n != current &&
 				!a.nodeDisabledLocked(n) && a.delays[n.ID()] >= 0 {

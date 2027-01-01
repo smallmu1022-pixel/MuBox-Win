@@ -1576,12 +1576,12 @@ textarea { box-sizing: border-box; max-width: 100%; font-size: 12.5px; line-heig
 #blockProcessesText { height: 58px; }
 
 /* 网络诊断：结果区限高滚动，输入行等分 */
-#agentPanel-diagnose .diagRow { padding: 5px 2px; }
+#page-diagnose .diagRow { padding: 5px 2px; }
 #routeTestTarget, #routeTestProcess, #dnsQueryHost { flex: 1 1 200px; }
 #exportConfigResult { max-height: 240px; }
 
 /* 运行日志：工具行换行，日志区用满剩余高度 */
-#agentPanel-log .row { gap: 6px; }
+#page-log .row { gap: 6px; }
 #logSearch { flex: 1 1 160px; min-width: 120px; }
 #logView { max-height: 360px; }
 
@@ -2072,167 +2072,6 @@ body.manual-editing #page-nodes > *:not(#manualEditPanel) { display: none !impor
 }
 .virtSpacer, .nodeListWindow, .candidateListWindow { overflow-anchor: none; }
 
-/* ---------- 智能顾问：动态顾问猫 + 建议面板 ---------- */
-.catWrap { position: relative; }
-.advisorCat {
-  /* Beta3 (Liu preview-confirmed): 56px card at bottom-right,
-     ~85px lower than the old vertically-centred 84px card;
-     bottom aligns just below the big-cat circle, clear of the
-     chain line and traffic card. Whole card stays clickable. */
-  /* Beta4 刘要求下移与链式行垂直对齐：catWrap 高148
-     (140猫+6/2 padding)，链式槽高48、中心在 catWrap 下
-     24px；小卡高约56，bottom:-52 时卡中心=148+52-28=172
-     与链式行中心重合，卡底=catWrap+52 正好贴流量卡上缘
-     (48槽+4 margin)不压卡。无链式行时槽高照留，位置不跳。 */
-  position: absolute; right: 6px; bottom: -52px;
-  width: 56px; padding: 4px 2px 3px; border-radius: 16px;
-  border: 2px solid var(--accent); background: var(--surface-strong);
-  box-shadow: var(--shadow); color: var(--accent-text);
-  display: flex; flex-direction: column; align-items: center; gap: 1px;
-  cursor: pointer;
-}
-.advisorCat:hover { background: var(--accent-soft); }
-.advisorCatImg {
-  width: 32px; height: 32px; object-fit: contain; pointer-events: none;
-  animation: advisorCatFloat 3.2s ease-in-out infinite;
-  transform-origin: 50% 85%;
-}
-@keyframes advisorCatFloat {
-  0%, 100% { transform: translateY(0) rotate(-1.6deg); }
-  50% { transform: translateY(-4px) rotate(1.6deg); }
-}
-/* 托盘隐藏/document.hidden 时暂停动画，不唤醒渲染进程 */
-body.advisorAnimPaused .advisorCatImg { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-  .advisorCatImg { animation: none; }
-}
-.advisorCatLabel { font-size: 10px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-.advisorBadge {
-  position: absolute; top: -7px; right: -7px; z-index: 3; min-width: 20px; height: 20px;
-  padding: 0 5px; border-radius: 999px; background: #d9442c; color: #fff;
-  font-size: 12px; font-weight: 700; line-height: 20px; text-align: center;
-  border: 2px solid var(--surface-strong); pointer-events: none;
-}
-/* 数字角标分级：有 critical 红底，仅 warning 黄/橙底，
-   0 时 hidden 不显示（刘 2026-12-25）。 */
-.advisorBadgeCritical { background: #d9442c; color: #fff; }
-.advisorBadgeWarning { background: #c77400; color: #fff; }
-.advisorCat[data-severity="warning"] { border-color: #c77400; }
-.advisorBubble {
-  position: absolute; right: 14px; bottom: calc(100% + 14px); z-index: 2; white-space: nowrap;
-  background: var(--surface-strong); color: var(--text); border: 1px solid var(--border);
-  border-radius: 14px; padding: 6px 12px; font-size: 12px; font-weight: 600;
-  box-shadow: var(--shadow); pointer-events: none;
-}
-/* Beta4 A克制灵动（整笔可回滚）：状态由真实诊断驱动。
-   猫图为整图，眨眼/竖耳/眯眼无法改五官，降级为整体
-   呼吸缩放+摇摆+角标符号（…/✓）+气泡轻弹；布局文字不动。 */
-.advisorCatFace { position: relative; display: block; line-height: 0; }
-.advisorCatMood {
-  position: absolute; top: -5px; right: -9px; min-width: 15px; height: 15px;
-  border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff);
-  font-size: 10px; font-weight: 800; line-height: 15px; text-align: center;
-  pointer-events: none;
-}
-.advisorCatMood:empty { display: none; }
-.advisorCat[data-state="happy"] .advisorCatMood { background: var(--green); }
-.advisorCat[data-state="idle"] .advisorCatImg { animation: advisorCatBreathe 4.8s ease-in-out infinite; }
-@keyframes advisorCatBreathe {
-  0%, 42%, 58%, 100% { transform: translateY(0) scaleY(1) rotate(-1deg); }
-  50% { transform: translateY(-3px) scaleY(1.03) rotate(1deg); }
-  46%, 54% { transform: translateY(-2px) scaleY(0.94) rotate(0deg); } /* 眨眼式压扁 */
-}
-.advisorCat[data-state="thinking"] .advisorCatImg { animation: advisorCatThink 0.9s ease-in-out infinite; }
-@keyframes advisorCatThink {
-  0%, 100% { transform: rotate(-5deg) translateY(0); }
-  50% { transform: rotate(5deg) translateY(-2px); }
-}
-.advisorCat[data-state="thinking"] .advisorCatMood { animation: advisorMoodPulse 0.9s ease-in-out infinite; }
-@keyframes advisorMoodPulse { 0%,100% { transform: scale(1); opacity: .75; } 50% { transform: scale(1.18); opacity: 1; } }
-.advisorCat[data-state="alert"] { border-color: var(--danger); }
-.advisorCat[data-state="alert"] .advisorCatImg { animation: advisorCatAlert 2.4s ease-in-out infinite; }
-@keyframes advisorCatAlert {
-  0%, 100% { transform: translateY(-2px) scale(1.06) rotate(0deg); }
-  50% { transform: translateY(-4px) scale(1.06) rotate(-2deg); }
-}
-.advisorCat[data-state="happy"] .advisorCatImg { animation: advisorCatHappy 3.6s ease-in-out infinite; }
-@keyframes advisorCatHappy {
-  0%, 100% { transform: translateY(0) scaleY(0.97) rotate(1.5deg); }
-  50% { transform: translateY(-3px) scaleY(1) rotate(-1.5deg); }
-}
-.advisorCat:hover .advisorCatImg { filter: brightness(1.06); }
-.advisorBubblePop { animation: advisorBubblePop 0.45s ease-out; }
-@keyframes advisorBubblePop {
-  0% { transform: translateY(4px) scale(0.92); }
-  55% { transform: translateY(-3px) scale(1.04); }
-  100% { transform: translateY(0) scale(1); }
-}
-.advisorNod { animation: advisorNod 0.5s ease-in-out; }
-@keyframes advisorNod {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  35% { transform: translateY(2px) rotate(2deg); }
-  70% { transform: translateY(-1px) rotate(-1deg); }
-}
-.agentCard { animation: agentCardIn 0.32s ease-out both; }
-@keyframes agentCardIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.agentCardCritical { animation: agentCardIn 0.32s ease-out both, agentCriticalBreath 2.2s ease-in-out 0.35s infinite; }
-@keyframes agentCriticalBreath {
-  0%, 100% { border-color: var(--border); box-shadow: var(--shadow); }
-  50% { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(217, 68, 44, 0.18), var(--shadow); }
-}
-body.advisorAnimPaused .advisorCatImg,
-body.advisorAnimPaused .advisorCatMood,
-body.advisorAnimPaused .advisorBubblePop,
-body.advisorAnimPaused .agentCardCritical { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-  .advisorCatImg, .advisorCatMood, .advisorBubblePop, .advisorNod,
-  .agentCard, .agentCardCritical { animation: none !important; }
-}
-#page-dashboard .chainSlot {
-  min-height: 48px; margin-bottom: 4px; padding: 0 72px;
-  display: flex; align-items: center; justify-content: center;
-}
-.agentTitleRow { flex-wrap: wrap; }
-.agentTabs {
-  display: flex; gap: 6px; padding: 6px; margin-bottom: 14px;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 16px; box-shadow: var(--shadow);
-  backdrop-filter: blur(14px) saturate(1.3);
-}
-.agentTab {
-  flex: 0 0 auto; padding: 8px 22px; border: 0; border-radius: 11px;
-  background: transparent; color: var(--muted);
-  font-size: 15px; font-weight: 600; cursor: pointer;
-}
-.agentTab:hover { color: var(--text); }
-.agentTab.active { background: var(--accent); color: var(--on-accent, #fff); }
-.agentTabPanel[hidden] { display: none; }
-.agentSubtitle { color: var(--muted); font-size: 13px; margin-right: auto; }
-.agentStatusCard { padding: 14px 18px; margin-bottom: 14px; }
-.agentStatusGrid { display: grid; grid-template-columns: 1.3fr 1fr 1fr 0.8fr; gap: 14px; align-items: start; }
-.agentStatusKey { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: block; }
-.agentStatusVal { font-size: 16px; font-weight: 700; color: var(--text); word-break: break-all; }
-.agentSummaryWarn { color: var(--amber-text); }
-.agentSummaryGood { color: var(--green); }
-.agentCards { display: flex; flex-direction: column; gap: 12px; }
-.agentCard { padding: 16px 18px; margin-bottom: 0; }
-.agentCardHead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.agentTag {
-  flex: 0 0 auto; padding: 3px 12px; border-radius: 999px;
-  font-size: 13px; font-weight: 700;
-}
-.agentTag.critical { background: rgba(217, 68, 44, 0.16); color: var(--danger); }
-.agentTag.warning { background: var(--amber-soft); color: var(--amber-text); }
-.agentTag.info { background: var(--green-soft); color: var(--green); }
-.agentCardTitle { font-size: 17px; font-weight: 700; color: var(--text); }
-.agentEvidence { color: var(--muted); font-size: 14px; line-height: 1.65; margin: 4px 0; }
-.agentRecommend { color: var(--text); font-size: 14px; line-height: 1.65; margin: 4px 0 10px; }
-.agentCardBtns { display: flex; gap: 10px; }
-.agentEmpty { color: var(--muted); text-align: center; padding: 28px 0; font-size: 15px; }
-
 /* ---------- toast 提示条（Beta2 通道，Beta4 位置修正） ----------
    刘截图判定 Beta3 窗口左上角贴顶压侧边栏为错位；按确认预览图
    A 方案移内容区左上、配置/节点胶囊下方空白。坐标核对（800x600）：
@@ -2341,19 +2180,6 @@ body.advisorAnimPaused .agentCardCritical { animation-play-state: paused; }
 }
 .missingFrontExitBtn { color: var(--danger); border-color: var(--danger); }
 
-/* 猫猫顾问三梯队工具区：玻璃主题变量，深浅跟随 */
-.agentToolsCard { padding: 12px 18px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
-.agentToolRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.agentToolLabel { color: var(--text); font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.agentToolSelect, .agentToolInput {
-  background: var(--surface-strong); color: var(--text);
-  border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; font-size: 13px;
-}
-.agentToolInput { flex: 1 1 260px; min-width: 200px; }
-.agentToolHint { margin: 0; }
-.agentExplainResult { color: var(--text); font-size: 13.5px; line-height: 1.65; white-space: pre-wrap; }
-.agentIgnoredBox { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
-.agentIgnoredRow { display: flex; align-items: center; gap: 10px; }
 
 /* 节点页内竖排订阅（Liu 2026-12-25 真实截图比例）：订阅不进
    左侧栏，页内左列竖排（内部下拉滚动）+右列节点（独立滚动），
@@ -2450,3 +2276,116 @@ body.advisorAnimPaused .agentCardCritical { animation-play-state: paused; }
   color: var(--text); font-size: 12px; line-height: 1.55;
   overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
+
+/* 880x660 固定窗口统一布局（Liu 2027-01-01 确认预览：800x600
+   放大 10%，取消猫猫顾问，网络诊断/运行日志回左侧栏备份与
+   恢复下、关于应用上）。比例协调原则：侧栏 160px（占宽
+   18%）、内容区 680px 用满不留大片空白；字号统一四档
+   标题 19 / 小节 14.5 / 正文 13.5 / 次要 12 / 提示 11.5，
+   间距统一 8/12/16 节奏，深浅主题只用玻璃变量不写死颜色。
+   主界面一屏不滚动：胶囊→猫 152→链式行→流量卡→底部三卡，
+   猫区 flex 吸收剩余高度，底部贴边。 */
+body { font-size: 13.5px; line-height: 1.45; }
+.titlebar { flex-basis: 32px; padding-left: 14px; }
+.titlebarName { font-size: 12.5px; }
+.winBtn { width: 34px; height: 25px; font-size: 12.5px; }
+.sidebar {
+  width: 160px; flex: 0 0 160px;
+  margin: 2px 0 10px 8px; padding: 12px 9px; border-radius: 16px;
+}
+.nav { gap: 3px; }
+.navItem { padding: 7px 10px; font-size: 13.5px; border-radius: 10px; }
+.navGroup { font-size: 11.5px; padding: 13px 10px 4px; }
+.navRow { padding: 7px 10px; gap: 6px; font-size: 13.5px; }
+.navRow select { width: 72px; padding: 4px 6px; font-size: 12.5px; }
+.navAbout { margin-top: 10px; }
+.switch { width: 40px; height: 22px; }
+.switch .track::after { width: 16px; height: 16px; }
+.switch input:checked + .track::after { transform: translateX(18px); }
+
+.content { padding: 14px 16px 12px; overflow-x: hidden; }
+.page { max-width: 680px; }
+#page-nodes { max-width: 680px; }
+#page-dashboard { max-width: 644px; }
+.pageTitle { font-size: 19px; margin: 0 0 10px; }
+.pageTitleRow { gap: 10px; margin-bottom: 12px; }
+h2 { font-size: 14.5px; margin: 0 0 8px; }
+.hint { font-size: 11.5px; margin: 4px 0 9px; }
+.card, .formCard { padding: 14px 16px; margin-bottom: 12px; border-radius: 16px; }
+.row { gap: 8px; margin: 8px 0; }
+button { padding: 7px 13px; font-size: 13.5px; border-radius: 10px; }
+.smallBtn, .backBtn { padding: 4px 11px; font-size: 12.5px; }
+input[type="text"], input[type="password"], input[type="number"], textarea, select {
+  padding: 8px 12px; font-size: 13.5px; border-radius: 10px;
+}
+.infoRow, .switchRow, .editRow, .diagRow { padding: 8px 2px; gap: 12px; font-size: 13.5px; }
+.rowSub { font-size: 12px; }
+.ruleList li { padding: 7px 4px; gap: 10px; font-size: 13.5px; }
+.fieldRow { margin: 8px 0; gap: 4px; font-size: 13px; }
+.menu { min-width: 156px; padding: 5px; border-radius: 12px; max-width: 240px; }
+.menu button { padding: 7px 11px; font-size: 13.5px; }
+.socksDialog { width: min(400px, 94vw); }
+.toastStack { top: 128px; left: 186px; width: min(360px, calc(100vw - 210px)); }
+
+/* 主界面：880x660 一屏，比例与字号统一放大一档不突兀 */
+#page-dashboard.active { height: calc(100vh - 58px); }
+#page-dashboard .homeHead { gap: 16px; }
+#page-dashboard .statusCapsule { padding: 7px 20px; font-size: 14px; }
+#page-dashboard .modeCapsule { gap: 8px; padding: 3px; }
+#page-dashboard .modeCapsule button { padding: 7px 20px; font-size: 13.5px; }
+#page-dashboard .capsuleRow { gap: 16px; margin-top: 16px; }
+#page-dashboard .infoCapsule { padding: 8px 18px; font-size: 13.5px; gap: 7px; }
+.infoCapsuleLabel { font-size: 12px; }
+#page-dashboard .catWrap { padding: 12px 0 4px; }
+#page-dashboard .catBtn { width: 152px; height: 152px; }
+.catDot { width: 24px; height: 24px; }
+.catWaves { width: 38px; height: 38px; }
+#page-dashboard .chainSlot {
+  min-height: 22px; margin: 0 0 10px; padding: 0 16px;
+}
+.chainLine { font-size: 13px; }
+#page-dashboard .trafficCard { padding: 8px 18px; }
+#page-dashboard .trafficCardRow { padding: 6px 2px; font-size: 13.5px; }
+#page-dashboard .trafficCardRow .statValue { font-size: 14.5px; }
+#page-dashboard .trafficCard .smallBtn { padding: 3px 11px; font-size: 12.5px; }
+#page-dashboard .homeBottomBar { margin-top: 14px; gap: 10px; }
+#page-dashboard .bottomCell { padding: 12px 6px 10px; gap: 3px; border-radius: 15px; }
+.bottomRoundIcon { width: 38px; height: 38px; font-size: 16px; }
+.bottomCellTitle { font-size: 13.5px; }
+.bottomCellSub { font-size: 11.5px; }
+#bottomTraffic { margin-top: 9px; font-size: 14.5px; }
+
+/* 节点页：订阅列 132px 与新宽协调，节点区约 536px */
+#page-nodes #nodeGroups { height: calc(100dvh - 176px); min-height: 340px; }
+#page-nodes .nodesLayout { grid-template-columns: 132px minmax(0, 1fr); gap: 12px; }
+#page-nodes .groupRail { padding: 9px 7px; border-radius: 15px; }
+#page-nodes .groupRailHead { font-size: 12.5px; padding: 2px 6px 8px; }
+#page-nodes .groupRailList .groupCapsule { padding: 9px 8px; font-size: 12.5px; border-radius: 12px; }
+#page-nodes .nodeRow .nName { font-size: 13.5px; }
+#page-nodes .nodeRow .nSub { font-size: 11.5px; }
+#page-nodes.nodeLayout4 .nodeRow { min-height: 42px; padding: 6px 7px; }
+#page-nodes.nodeLayout4 .nodeRow .nName { font-size: 11.5px; }
+#page-nodes.nodeLayout4 .nodeRow .nSub { font-size: 10px; }
+.searchInput { flex: 1 1 130px; min-width: 110px; }
+.toolbar button, .toolbar select { padding: 6px 10px; font-size: 13px; }
+.groupCapsule { padding: 9px 12px; font-size: 13px; }
+
+/* 网络诊断 / 运行日志独立页：结果区用满高度不留大片空白 */
+#page-diagnose .diagRow { padding: 8px 2px; }
+.diagResult { font-size: 12.5px; max-height: 160px; }
+#routeTestTarget, #routeTestProcess, #dnsQueryHost { flex: 1 1 180px; }
+#exportConfigResult { max-height: 280px; }
+#page-log .row { gap: 8px; }
+#logSearch { flex: 1 1 180px; min-width: 130px; }
+.logView { font-size: 12px; line-height: 1.45; max-height: 420px; }
+
+/* 设置页行内控件：680px 内不挤压 */
+.textInputWide { flex-basis: 240px; }
+#crsUrl { flex-basis: 200px; }
+#comboExit { flex-basis: 170px; }
+#exitNodeSelect { max-width: 240px; }
+.ruleRowBtns select { max-width: 150px; }
+#page-connect select, #page-dns .editRow > select { max-width: 160px; }
+#processRules { max-height: 330px; }
+#customRulesText { height: 84px; }
+#blockProcessesText { height: 66px; }
