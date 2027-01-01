@@ -48,7 +48,7 @@ const Copyright = "Copyright (c) 2026 MuBox. Licensed under GPL-3.0."
 const License = "GPL-3.0"
 
 // KernelVersion is the embedded full sing-box kernel version.
-const KernelVersion = "sing-box 1.15.0-beta.4"
+const KernelVersion = "sing-box 1.15.0-beta.8"
 
 // Version is the MuBox-Win display version, injected by CI with
 // -ldflags -X from wails.json info.productVersion plus the optional

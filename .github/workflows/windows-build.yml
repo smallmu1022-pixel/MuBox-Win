@@ -49,14 +49,14 @@ jobs:
           Write-Host "MUBOX_BASE_VERSION=$base MUBOX_VERSION=$display MUBOX_VERSION4=$base.0"
       - uses: actions/setup-go@v5
         with:
-          # sing-box v1.15.0-beta.4 requires Go 1.26.11 (same as Android CI).
+          # sing-box v1.15.0-beta.8 requires Go 1.26.11 (same as Android CI).
           go-version: "1.26.11"
           cache: false
       - name: Checkout pinned sing-box kernel
         uses: actions/checkout@v4
         with:
           repository: SagerNet/sing-box
-          ref: v1.15.0-beta.4
+          ref: v1.15.0-beta.8
           path: sing-box
       # Windows build has no XHTTP overlay (Liu 2026-12-22): only the
       # six-protocol slim patch is applied to the pinned kernel.
@@ -70,7 +70,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go mod edit -require=github.com/sagernet/sing-box@v1.15.0-beta.4 -replace=github.com/sagernet/sing-box=./sing-box
+          go mod edit -require=github.com/sagernet/sing-box@v1.15.0-beta.8 -replace=github.com/sagernet/sing-box=./sing-box
           go mod tidy
       - name: Unit tests (node parsing + config generation)
         shell: bash
@@ -154,6 +154,23 @@ jobs:
           }
           "MUBOX_SIGNED=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "MUBOX_SIGNTOOL=$signtool" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Fetch official Wintun 0.14.1
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/wintun-0.14.1.zip"
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $zip
+          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($zipHash -ne "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51") { throw "wintun-0.14.1.zip SHA256 mismatch: $zipHash" }
+          $extract = "$env:RUNNER_TEMP/wintun-0.14.1"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          New-Item -ItemType Directory -Force -Path "build/bin" | Out-Null
+          Copy-Item "$extract/wintun/bin/amd64/wintun.dll" "build/bin/wintun.dll" -Force
+          $license = Get-ChildItem -Path $extract -Recurse -Filter "LICENSE.txt" | Select-Object -First 1
+          if (-not $license) { throw "LICENSE.txt not found in wintun-0.14.1.zip" }
+          Copy-Item $license.FullName "build/bin/WINTUN-LICENSE.txt" -Force
+          $dllHash = (Get-FileHash "build/bin/wintun.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($dllHash -ne "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce") { throw "wintun.dll SHA256 mismatch: $dllHash" }
+          Write-Host "Wintun 0.14.1 verified: zip $zipHash dll $dllHash"
       - name: Ensure NSIS (makensis)
         shell: pwsh
         run: |
@@ -176,7 +193,7 @@ jobs:
           if (-not $version) { throw "MUBOX_VERSION missing - the Read product version step must run first" }
           if ($version4 -notmatch '^\d+\.\d+\.\d+\.0$') { throw "MUBOX_VERSION4 missing or not numeric x.y.z.0: '$version4'" }
           Write-Host "Building MuBox-Slim-Setup.exe display version $version (numeric $version4)"
-          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DSOURCE_LAUNCHER=${{ github.workspace }}\build\bin\MuBoxLauncher.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" build\windows\installer\installer.nsi
+          makensis "/DPRODUCT_VERSION=$version" "/DPRODUCT_VERSION4=$version4" "/DSOURCE_EXE=${{ github.workspace }}\build\bin\MuBox.exe" "/DSOURCE_LAUNCHER=${{ github.workspace }}\build\bin\MuBoxLauncher.exe" "/DOUTPUT_FILE=${{ github.workspace }}\build\bin\MuBox-Slim-Setup.exe" "/DLICENSE_FILE=${{ github.workspace }}\LICENSE" "/DSOURCE_WINTUN=${{ github.workspace }}\build\bin\wintun.dll" "/DWINTUN_LICENSE_FILE=${{ github.workspace }}\build\bin\WINTUN-LICENSE.txt" build\windows\installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
           Get-Item build\bin\MuBox.exe, build\bin\MuBoxLauncher.exe, build\bin\MuBox-Slim-Setup.exe | Select-Object Name, Length
       - name: Sign MuBox-Slim-Setup.exe (self-signed, if secrets present)

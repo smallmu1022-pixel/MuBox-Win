@@ -6,7 +6,7 @@
 ![平台 Windows](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%2010%2F11%2064%E4%BD%8D-blue)
 
 MuBox 的 Windows 桌面版，界面与操作对齐安卓版 MuBox。内嵌
-sing-box v1.15.0-beta.4 内核，固定 800×600 窗口，关闭窗口最小化到
+sing-box v1.15.0-beta.8 内核，固定 800×600 窗口，关闭窗口最小化到
 托盘不断连。程序名为 **MuBox**，许可证 **GPL-3.0**（见 LICENSE）。
 
 ## 功能
@@ -45,7 +45,7 @@ sing-box v1.15.0-beta.4 内核，固定 800×600 窗口，关闭窗口最小化�
 
 推送到 `main` 或手动触发 `windows-build` 工作流后，在 Actions
 产物中下载安装包。构建使用 Go + Wails v2，内核为 sing-box
-v1.15.0-beta.4（含 VLESS encryption 客户端补丁）。
+v1.15.0-beta.8（含 VLESS encryption 客户端补丁）。
 
 ## 开源协议
 
