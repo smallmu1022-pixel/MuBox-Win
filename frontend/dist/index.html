@@ -52,6 +52,8 @@
         </select>
       </div>
       <button class="navItem" data-page="backup" type="button" data-i18n="navBackup">备份与恢复</button>
+      <button class="navItem" data-page="diagnose" type="button" data-i18n="navDiagnose">网络诊断</button>
+      <button class="navItem" data-page="log" type="button" data-i18n="navLog">运行日志</button>
 
       <button class="navItem navAbout" data-page="about" type="button" data-i18n="navAbout">关于应用</button>
     </nav>
@@ -88,12 +90,6 @@
             <path d="M16 32 Q16 20 28 18" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" opacity="0.65"></path>
           </svg>
           <span id="catDot" class="catDot" aria-hidden="true"></span>
-        </button>
-        <button id="advisorCatBtn" class="advisorCat" data-state="idle" type="button" data-i18n-title="agentCatTitle" title="猫猫顾问：本地诊断与建议">
-          <span id="advisorBubble" class="advisorBubble" hidden></span>
-          <span class="advisorCatFace"><img id="advisorCatImg" class="advisorCatImg" alt="" draggable="false" /><span id="advisorCatMood" class="advisorCatMood" aria-hidden="true"></span></span>
-          <span id="advisorBadge" class="advisorBadge" hidden>0</span>
-          <span class="advisorCatLabel" data-i18n="agentTitle">猫猫顾问</span>
         </button>
       </div>
       <div class="chainSlot"><div id="chainLine" class="chainLine" hidden></div></div>
@@ -144,51 +140,9 @@
       </div>
     </section>
 
-    <!-- 猫猫顾问（本地诊断，入口是主界面顾问猫，侧边栏不重复加入口） -->
-    <section class="page" id="page-agent">
-      <div class="pageTitleRow agentTitleRow">
-        <h1 class="pageTitle" data-i18n="agentTitle">猫猫顾问</h1>
-        <span class="agentSubtitle" data-i18n="agentSubtitle">本地诊断 · 不联网调模型 · 不自动修改配置</span>
-        <button id="agentChainTestBtn" class="smallBtn" type="button" data-i18n="agentChainTest" disabled>测整链</button>
-        <button id="agentRefreshBtn" class="primaryBtn" type="button" data-i18n="agentRefresh">重新诊断</button>
-      </div>
-      <div class="agentTabs" role="tablist">
-        <button class="agentTab active" type="button" role="tab" data-agent-tab="advice" data-i18n="agentTabAdvice">诊断建议</button>
-        <button class="agentTab" type="button" role="tab" data-agent-tab="diagnose" data-i18n="navDiagnose">网络诊断</button>
-        <button class="agentTab" type="button" role="tab" data-agent-tab="log" data-i18n="navLog">运行日志</button>
-      </div>
-      <div class="agentTabPanel" id="agentPanel-advice">
-      <div class="card agentStatusCard">
-        <div class="agentStatusGrid">
-          <div><div class="agentStatusKey" data-i18n="agentStatusState">状态</div><div id="agentState" class="agentStatusVal">—</div></div>
-          <div><div class="agentStatusKey" data-i18n="agentStatusExit">出口</div><div id="agentExit" class="agentStatusVal">—</div></div>
-          <div><div class="agentStatusKey" data-i18n="agentStatusFront">当前前置</div><div id="agentFront" class="agentStatusVal">—</div></div>
-          <div><div class="agentStatusKey" data-i18n="agentDiagResult">诊断结果</div><div id="agentSummary" class="agentStatusVal">—</div></div>
-        </div>
-      </div>
-      <div class="card agentToolsCard">
-        <div class="agentToolRow">
-          <label class="agentToolLabel"><input type="checkbox" id="agentPatrolToggle"> 主动巡检</label>
-          <select id="agentPatrolInterval" class="agentToolSelect">
-            <option value="5">每 5 分钟</option>
-            <option value="10" selected>每 10 分钟</option>
-            <option value="30">每 30 分钟</option>
-          </select>
-          <span class="hint agentToolHint">默认关；连接时测整链，连续 2 次失败托盘通知，只通知不自动切换</span>
-        </div>
-        <div class="agentToolRow">
-          <input type="text" id="agentExplainInput" class="agentToolInput" placeholder="路由解释：输入域名或进程名，如 youtube.com / chrome.exe">
-          <button id="agentExplainBtn" class="smallBtn" type="button">查走哪条路</button>
-          <button id="agentUndoBtn" class="smallBtn" type="button" hidden>撤销上次采纳</button>
-          <button id="agentReportBtn" class="smallBtn" type="button">导出脱敏报告</button>
-        </div>
-        <div id="agentExplainResult" class="agentExplainResult" hidden></div>
-        <div id="agentIgnoredBox" class="agentIgnoredBox" hidden></div>
-      </div>
-      <div id="agentCards" class="agentCards"></div>
-      <p class="hint" data-i18n="agentFoot">所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略跨重启生效（上方工具区可恢复）· 历史趋势只存本地 · 诊断与动作记录可在运行日志查看</p>
-      </div>
-      <div class="agentTabPanel" id="agentPanel-diagnose" hidden>
+    <!-- 网络诊断（左侧栏独立入口） -->
+    <section class="page" id="page-diagnose">
+      <h1 class="pageTitle" data-i18n="navDiagnose">网络诊断</h1>
       <div class="card formCard">
         <div class="diagRow">
           <span class="rowText"><span data-i18n="diagConn">连通性检查</span><span class="rowSub" data-i18n="diagConnSub">查询当前出口 IP</span></span>
@@ -232,8 +186,11 @@
         </div>
         <pre id="exportConfigResult" class="logView" hidden></pre>
       </div>
-      </div>
-      <div class="agentTabPanel" id="agentPanel-log" hidden>
+    </section>
+
+    <!-- 运行日志（左侧栏独立入口） -->
+    <section class="page" id="page-log">
+      <h1 class="pageTitle" data-i18n="navLog">运行日志</h1>
       <div class="card formCard">
         <label class="switchRow">
           <span class="rowText"><span data-i18n="debugMode">调试模式</span><span class="rowSub" data-i18n="debugModeSub">开启后记录详细日志</span></span>
@@ -246,7 +203,6 @@
           <input id="logSearch" class="searchInput" type="text" placeholder="搜索日志" data-i18n-ph="logSearchPh" />
         </div>
         <pre id="logView" class="logView"></pre>
-      </div>
       </div>
     </section>
 

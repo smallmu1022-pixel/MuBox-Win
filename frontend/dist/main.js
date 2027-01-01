@@ -79,23 +79,9 @@ const I18N = {
   "zh-CN": {
     mainNavAria: "主导航", navDashboard: "仪表盘", navNodes: "节点列表", mergedSubs: "合并订阅", mergedSubsTitle: "开启后节点页多一个合并机场分组，所有订阅节点放一起", mergedGroup: "合并机场", airportSubs: "机场订阅",
     navGroupNetwork: "网络", navConnect: "连接与启动", navRoute: "路由设置", navDns: "DNS 设置",
-    navPerApp: "分应用代理", navDiagnose: "网络诊断", navLog: "运行日志", agentTabAdvice: "诊断建议",
+    navPerApp: "分应用代理", navDiagnose: "网络诊断", navLog: "运行日志",
     navGroupSettings: "设置", followSystem: "跟随系统", followSystemTitle: "跟随系统深浅色，关闭时固定浅色",
     appLanguage: "应用语言", navBackup: "备份与恢复",     appLanguage: "应用语言", navBackup: "备份与恢复", navAbout: "关于应用",
-    agentTitle: "猫猫顾问", agentCatTitle: "猫猫顾问：本地诊断与建议",
-    agentSubtitle: "本地诊断 · 不联网调模型 · 不自动修改配置", agentRefresh: "重新诊断", agentChainTest: "测整链",
-    agentChainTestConfirm: "立即测整链（当前前置 → 出口，连测两次：冷连接含全套握手，热连接接近日常浏览）？只测量并记录日志，不会自动换前置、不改勾选、不重连。",
-    agentStatusState: "状态", agentStatusExit: "出口", agentStatusFront: "当前前置",
-    agentDiagResult: "诊断结果", agentSummary: "需注意 {w} 项 · 正常 {i} 项",
-    agentFoot: "所有建议只在你点击采纳并确认后执行 · 节点凭据不会离开本机 · 忽略跨重启生效（顾问页可恢复） · 诊断与动作记录可在运行日志查看",
-    agentBack: "← 返回主界面", agentBubble: "有 {n} 条建议，点我看看",
-    agentAdopt: "采纳", agentIgnore: "忽略", agentEmpty: "没有建议，一切正常",
-    agentLoading: "诊断中…", agentUnsupported: "此构建不支持猫猫顾问",
-    agentConfirmTitle: "确认执行猫猫顾问建议？",
-    agentDone: "已执行", agentFailed: "执行失败：{err}",
-    agentSeverityCritical: "严重", agentSeverityWarning: "需注意", agentSeverityInfo: "提醒",
-    agentStateConnected: "已连接", agentStateDisconnected: "未连接",
-    agentNoFront: "无（直连出口）", agentUnknown: "未知",
     modeAria: "模式", modeSmart: "智能分流", modeGlobal: "全局代理",
     openNodesTitle: "打开节点列表",
     configLabel: "配置", nodeLabel: "节点", noNodeSelected: "未选择节点", selfBuilt: "自建节点",
@@ -262,24 +248,10 @@ const I18N = {
   "en-US": {
     mainNavAria: "Main navigation", navDashboard: "Dashboard", navNodes: "Nodes", mergedSubs: "Merge Subscriptions", mergedSubsTitle: "Adds a merged group pooling all subscription nodes", mergedGroup: "Merged", airportSubs: "Subscriptions",
     navGroupNetwork: "Network", navConnect: "Connection & Startup", navRoute: "Routing", navDns: "DNS",
-    navPerApp: "Per-App Proxy", navDiagnose: "Diagnostics", navLog: "Log", agentTabAdvice: "Advice",
+    navPerApp: "Per-App Proxy", navDiagnose: "Diagnostics", navLog: "Log",
     navGroupSettings: "Settings", followSystem: "Follow System",
     followSystemTitle: "Follow system light/dark; off means fixed light",
     appLanguage: "Language", navBackup: "Backup & Restore",     appLanguage: "Language", navBackup: "Backup & Restore", navAbout: "About",
-    agentTitle: "Advisor", agentCatTitle: "Advisor: local diagnosis and suggestions",
-    agentSubtitle: "Local diagnosis · no cloud model · never auto-changes config", agentRefresh: "Re-diagnose", agentChainTest: "Test whole chain",
-    agentChainTestConfirm: "Measure the whole chain (current front → exit, twice: cold includes full handshakes, hot is close to everyday browsing)? Measurement and logging only: no front switching, no check changes, no reconnect.",
-    agentStatusState: "Status", agentStatusExit: "Exit", agentStatusFront: "Current front",
-    agentDiagResult: "Result", agentSummary: "{w} to check · {i} OK",
-    agentFoot: "Suggestions run only after you adopt and confirm · credentials never leave this PC · ignore persists across restarts (restorable in advisor) · records are in the running log",
-    agentBack: "← Back to dashboard", agentBubble: "{n} suggestions, tap me",
-    agentAdopt: "Adopt", agentIgnore: "Ignore", agentEmpty: "No suggestions, all good",
-    agentLoading: "Diagnosing…", agentUnsupported: "This build has no advisor",
-    agentConfirmTitle: "Run this advisor suggestion?",
-    agentDone: "Done", agentFailed: "Failed: {err}",
-    agentSeverityCritical: "Critical", agentSeverityWarning: "Attention", agentSeverityInfo: "Notice",
-    agentStateConnected: "Connected", agentStateDisconnected: "Disconnected",
-    agentNoFront: "None (direct exit)", agentUnknown: "Unknown",
     modeAria: "Mode", modeSmart: "Smart Routing", modeGlobal: "Global Proxy",
     openNodesTitle: "Open nodes",
     configLabel: "Profile", nodeLabel: "Node", noNodeSelected: "No node selected", selfBuilt: "My Nodes",
@@ -737,31 +709,16 @@ function resetDiagnosePage() {
   const content = document.querySelector(".content");
   if (content) content.scrollTop = 0;
 }
-let agentTab = "advice";
-function switchAgentTab(tab) {
-  agentTab = tab;
-  document.querySelectorAll(".agentTab").forEach((b) =>
-    b.classList.toggle("active", b.dataset.agentTab === tab));
-  ["advice", "diagnose", "log"].forEach((name) => {
-    const panel = $("agentPanel-" + name);
-    if (panel) panel.hidden = name !== tab;
-  });
-  if (tab === "log") loadLog(); // 进日志页签自动读取，不用再点查看
-}
-document.querySelectorAll(".agentTab").forEach((btn) => {
-  btn.onclick = () => switchAgentTab(btn.dataset.agentTab);
-});
 function gotoPage(page, isBack) {
-  // 网络诊断已并入顾问页签：离开顾问页整体重置诊断结果，
-  // 页签内切换保留（日志搜索词/诊断结果不丢）。
-  if (currentPage === "agent" && page !== "agent") resetDiagnosePage();
+  // 离开网络诊断页重置检测结果，下次进入是初始页面。
+  if (currentPage === "diagnose" && page !== "diagnose") resetDiagnosePage();
+  if (page === "log") loadLog(); // 进运行日志自动读取
   if (!isBack && page !== currentPage) pageHistory.push(currentPage);
   currentPage = page;
   document.querySelectorAll(".navItem").forEach((b) =>
     b.classList.toggle("active", b.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) =>
     p.classList.toggle("active", p.id === "page-" + page));
-  if (page === "dashboard" && typeof refreshAdvisor === "function") refreshAdvisor();
   // Rule-set times live on the route page; reload on entry so a
   // background auto-update shows even if its event was missed.
   if (page === "route" && typeof loadRuleSets === "function") loadRuleSets(false).catch(() => null);
@@ -787,8 +744,8 @@ document.querySelectorAll(".page").forEach((p) => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "backBtn";
-  btn.dataset.i18n = p.id === "page-agent" ? "agentBack" : "back";
-  btn.textContent = p.id === "page-agent" ? "← 返回主界面" : "← 返回";
+  btn.dataset.i18n = "back";
+  btn.textContent = "← 返回";
   btn.onclick = goBackPage;
   const row = title.closest(".pageTitleRow");
   if (row) row.insertBefore(btn, title);
@@ -832,11 +789,10 @@ if (typeof systemDarkQuery.addEventListener === "function") {
     try { if (window.go && window.go.main && window.go.main.App) await window.go.main.App.HideToTray(); return; } catch (e) {}
     if (rt().WindowHide) rt().WindowHide();
   };
-  // 固定标准大小（1100x760）：标题栏双击不最大化、不改变大小
+  // 固定标准大小（880x660）：标题栏双击不最大化、不改变大小
   $("titlebar").ondblclick = (ev) => { ev.preventDefault(); };
   if (window.MUBOX_CAT_IMAGE) {
     $("catImg").src = window.MUBOX_CAT_IMAGE;
-    if ($("advisorCatImg")) $("advisorCatImg").src = window.MUBOX_CAT_IMAGE;
   }
 })();
 (function initFollowSystem() {
@@ -880,7 +836,7 @@ function exitIpDisplay() {
   }
   return t("exitIpPrefix") + (lastExitIp || "—");
 }
-// Zero-value Status guard (v1.0.5Beta1): advisor results once
+// Zero-value Status guard (v1.0.5Beta1): some results once
 // carried an empty status (kernelBuiltIn:false, no mode/node),
 // which popped the "no sing-box core" warning on a healthy build
 // and flashed the UI disconnected. The backend now always fills
@@ -969,10 +925,6 @@ function renderStatus(st) {
   if (st.exitIp && isValidIp(st.exitIp) && st.exitIp !== lastExitIp) lastExitIp = st.exitIp;
   if (!connected) { lastExitIp = ""; exitIpFetchToken++; }
   wasConnected = connected;
-  if (agentLastConnected !== null && agentLastConnected !== connected && typeof refreshAdvisor === "function") {
-    setTimeout(refreshAdvisor, 600);
-  }
-  agentLastConnected = connected;
   $("exitIpLine").textContent = exitIpDisplay();
   $("hideExitIpBtn").textContent = (settings && settings.hideExitIp) ? "🙈" : "👁";
 
@@ -1095,21 +1047,6 @@ $("catBtn").onclick = () => run(async () => {
   connecting = true;
   renderStatus(status || {});
   try {
-    if (!(status && status.connected) && hasMethod("PrecheckConnect")) {
-      // 连接前预检：严重问题弹主题确认（仍要连接/取消），
-      // 只有警告也一并列明；无问题静默直连，行为与以前一致。
-      try {
-        const pre = await App().PrecheckConnect();
-        const issues = (pre && pre.issues) || [];
-        const warnings = (pre && pre.warnings) || [];
-        if (issues.length || warnings.length) {
-          const lines = [...issues.map((x) => "✕ " + x), ...warnings.map((x) => "⚠ " + x)];
-          const go = await showConfirmDialog("连接前预检发现问题", lines.join("\n"),
-            { confirmLabel: "仍要连接", cancelLabel: "取消", danger: !!pre.severe });
-          if (!go) { connecting = false; renderStatus(status || {}); return; }
-        }
-      } catch (e) { /* 预检本身失败不拦连接 */ }
-    }
     const op = (status && status.connected) ? App().Disconnect() : App().Connect();
     const st = await Promise.race([op, new Promise((_, rej) => setTimeout(() => rej(new Error("连接超时，请重试")), 20000))]);
     connecting = false;
@@ -1223,349 +1160,6 @@ $("homeDelayTestBtn").onclick = () => {
   $("testAllBtn").click();
 };
 
-
-/* ---------- 猫猫顾问（本地诊断，顾问猫入口） ----------
-   角标只在现有刷新点计算：进仪表盘、refresh()、连接状态变化、
-   测速完成、订阅更新（经 refresh）。禁止 setInterval 轮询顾问。 */
-let agentReport = null;
-let agentBusy = false;
-let agentLastConnected = null;
-const agentIgnored = new Set(); // 忽略跨重启生效（顾问页可恢复），不动 settings
-function agentVisibleAdvices() {
-  if (!agentReport || !Array.isArray(agentReport.advices)) return [];
-  return agentReport.advices.filter((a) => !agentIgnored.has(a.id));
-}
-/* 需注意计数唯一口径：warning+critical 未忽略卡。主界面数字
-   角标、气泡、顾问页汇总行共用，永不各算各的（刘 2026-12-25
-   要求小猫显示需注意数量；delay_unknown 升 warning 后计入）。 */
-function advisorWarnStats() {
-  const visible = agentVisibleAdvices();
-  const warn = visible.filter((a) => a.severity === "warning" || a.severity === "critical");
-  return { count: warn.length, hasCritical: warn.some((a) => a.severity === "critical"),
-    infoCount: visible.length - warn.length };
-}
-/* Beta4 A克制灵动：状态全由真实诊断/测量驱动，不随机。
-   thinking 深度计数（诊断刷新/测整链/巡检事件），其余按
-   需注意数 alert / 全正常 happy / 尚无报告 idle。动画在 CSS，
-   无 rAF/定时器；隐藏暂停与 reduced-motion 在 CSS 侧。 */
-let advisorThinkingDepth = 0;
-let advisorLastWarnCount = 0;
-function syncAdvisorCatState() {
-  const btn = $("advisorCatBtn"), mood = $("advisorCatMood");
-  if (!btn) return;
-  const count = advisorWarnStats().count;
-  const state = advisorThinkingDepth > 0 ? "thinking"
-    : !agentReport ? "idle" : count > 0 ? "alert" : "happy";
-  if (btn.dataset.state !== state) btn.dataset.state = state;
-  if (mood) mood.textContent = state === "thinking" ? "…" : state === "happy" ? "✓" : "";
-  const bubble = $("advisorBubble");
-  if (bubble && count > advisorLastWarnCount && count > 0) {
-    bubble.classList.remove("advisorBubblePop");
-    void bubble.offsetWidth;
-    bubble.classList.add("advisorBubblePop");
-  }
-  advisorLastWarnCount = count;
-}
-function setAdvisorThinking(delta) {
-  advisorThinkingDepth = Math.max(0, advisorThinkingDepth + delta);
-  syncAdvisorCatState();
-}
-function advisorNod(btn) {
-  [btn, $("advisorCatBtn")].forEach((el) => {
-    if (!el) return;
-    el.classList.remove("advisorNod");
-    void el.offsetWidth;
-    el.classList.add("advisorNod");
-    el.addEventListener("animationend", () => el.classList.remove("advisorNod"), { once: true });
-  });
-}
-function renderAdvisorBadge() {
-  const { count, hasCritical } = advisorWarnStats();
-  const badge = $("advisorBadge"), bubble = $("advisorBubble");
-  if (!badge || !bubble) return;
-  badge.hidden = count === 0;
-  badge.textContent = count > 9 ? "9+" : String(count);
-  badge.classList.toggle("advisorBadgeCritical", hasCritical);
-  badge.classList.toggle("advisorBadgeWarning", count > 0 && !hasCritical);
-  badge.title = count ? t("agentSummary", { w: count, i: advisorWarnStats().infoCount }) : "";
-  const btn = $("advisorCatBtn");
-  if (btn) btn.dataset.severity = count === 0 ? "" : hasCritical ? "critical" : "warning";
-  bubble.hidden = count === 0;
-  bubble.textContent = count ? t("agentBubble", { n: count }) : "";
-  syncAdvisorCatState();
-}
-function syncAdvisorAnim() {
-  document.body.classList.toggle("advisorAnimPaused", document.hidden || trayHidden);
-}
-let agentRefreshPending = false;
-async function refreshAdvisor() {
-  if (document.hidden || trayHidden) return;
-  if (agentBusy) { agentRefreshPending = true; return; }
-  if (!hasMethod("GetAdvisorSuggestions")) return;
-  agentBusy = true;
-  setAdvisorThinking(1);
-  try {
-    agentReport = await App().GetAdvisorSuggestions();
-    renderAdvisorBadge();
-    if (currentPage === "agent") renderAgentPanel();
-  } catch (e) { /* 顾问失败不打扰主界面 */ }
-  finally {
-    agentBusy = false; setAdvisorThinking(-1);
-    if (agentRefreshPending) { agentRefreshPending = false; refreshAdvisor(); }
-  }
-}
-function renderAgentPanel() {
-  const wrap = $("agentCards");
-  if (!wrap) return;
-  if (!hasMethod("GetAdvisorSuggestions")) {
-    wrap.textContent = "";
-    const empty = document.createElement("div");
-    empty.className = "agentEmpty"; empty.textContent = t("agentUnsupported");
-    wrap.appendChild(empty);
-    return;
-  }
-  if (!agentReport) {
-    wrap.textContent = "";
-    const loading = document.createElement("div");
-    loading.className = "agentEmpty"; loading.textContent = t("agentLoading");
-    wrap.appendChild(loading);
-    return;
-  }
-  const r = agentReport;
-  $("agentState").textContent = (r.connected ? t("agentStateConnected") : t("agentStateDisconnected")) +
-    " · " + (r.mode === "smart" ? t("modeSmart") : t("modeGlobal"));
-  $("agentExit").textContent = r.exitName || t("agentUnknown");
-  $("agentFront").textContent = r.currentFront || t("agentNoFront");
-  const { count: warnCount, infoCount } = advisorWarnStats();
-  const summaryEl = $("agentSummary");
-  summaryEl.textContent = t("agentSummary", { w: warnCount, i: infoCount });
-  summaryEl.className = "agentStatusVal " + (warnCount ? "agentSummaryWarn" : "agentSummaryGood");
-  refreshAdvisorTools();
-  const chainBtn = $("agentChainTestBtn");
-  if (chainBtn) {
-    chainBtn.disabled = !r.chainTestAvailable;
-    chainBtn.title = r.chainTestAvailable ? t("agentChainTestConfirm") : (r.chainTestReason || "");
-  }
-  wrap.textContent = "";
-  const advices = agentVisibleAdvices();
-  if (!advices.length) {
-    const empty = document.createElement("div");
-    empty.className = "card agentEmpty"; empty.textContent = t("agentEmpty");
-    wrap.appendChild(empty);
-    return;
-  }
-  advices.forEach((a, i) => {
-    const card = document.createElement("div");
-    card.className = "card agentCard" + (a.severity === "critical" ? " agentCardCritical" : "");
-    card.style.animationDelay = (Math.min(i, 8) * 40) + "ms";
-    const head = document.createElement("div"); head.className = "agentCardHead";
-    const tag = document.createElement("span");
-    tag.className = "agentTag " + a.severity;
-    tag.textContent = t(a.severity === "critical" ? "agentSeverityCritical" :
-      a.severity === "warning" ? "agentSeverityWarning" : "agentSeverityInfo");
-    const title = document.createElement("span");
-    title.className = "agentCardTitle"; title.textContent = a.title;
-    head.append(tag, title);
-    const ev = document.createElement("p");
-    ev.className = "agentEvidence"; ev.textContent = a.evidence;
-    const rec = document.createElement("p");
-    rec.className = "agentRecommend"; rec.textContent = a.recommendation;
-    card.append(head, ev, rec);
-    const btns = document.createElement("div"); btns.className = "agentCardBtns";
-    if (a.action) {
-      const adopt = document.createElement("button");
-      adopt.type = "button"; adopt.className = "primaryBtn";
-      adopt.textContent = a.action.label || t("agentAdopt");
-      adopt.onclick = () => run(() => adoptAdvice(a, adopt));
-      btns.appendChild(adopt);
-    }
-    if (a.secondaryAction) {
-      const second = document.createElement("button");
-      second.type = "button"; second.className = "smallBtn";
-      second.textContent = a.secondaryAction.label || t("agentChainTest");
-      second.onclick = () => run(() => adoptAdvice({ id: a.id, action: a.secondaryAction }, second));
-      btns.appendChild(second);
-    }
-    const ignore = document.createElement("button");
-    ignore.type = "button"; ignore.className = "smallBtn";
-    ignore.textContent = t("agentIgnore");
-    ignore.onclick = () => run(async () => {
-      agentIgnored.add(a.id);
-      renderAdvisorBadge();
-      renderAgentPanel();
-      if (hasMethod("SetAdvisorIgnored")) {
-        await App().SetAdvisorIgnored(a.id, true);
-        await refreshAdvisor();
-        renderAgentPanel();
-      }
-    });
-    btns.appendChild(ignore);
-    card.appendChild(btns);
-    wrap.appendChild(card);
-  });
-}
-async function adoptAdvice(advice, btn) {
-  const action = advice.action;
-  if (!action) return;
-  if (!await showConfirmDialog(t("agentConfirmTitle"), action.confirmText || action.label || "")) return;
-  if (!hasMethod("RequestAgentAction")) { showMessageDialog(t("agentTitle"), [t("agentUnsupported")]); return; }
-  btn.disabled = true;
-  if (action.kind === "test_chain") setAdvisorThinking(1);
-  const dismissProgress = (action.kind === "refresh_subs" || action.kind === "test_chain")
-    ? showToast(action.kind === "refresh_subs" ? t("updatingAllSubs") : t("agentChainTest") + "…", "progress", true)
-    : null;
-  try {
-    const res = await App().RequestAgentAction({
-      kind: action.kind, adviceId: advice.id,
-      targetId: action.targetId || "", targetIds: action.targetIds || [],
-      groupId: action.groupId || "", page: action.page || "",
-    });
-    if (res && res.status && typeof res.status === "object" && "connected" in res.status && !isZeroStatus(res.status)) {
-      renderStatus(res.status);
-    }
-    if (res && res.ok) advisorNod(btn);
-    if (res && res.ok && action.kind === "goto_page" && action.page) {
-      if (action.page === "agent-diagnose" || action.page === "agent-log") {
-        gotoPage("agent");
-        switchAgentTab(action.page === "agent-log" ? "log" : "diagnose");
-      } else {
-        gotoPage(action.page);
-      }
-      if (advice.id === "chain_missing_ref" && action.exitName) {
-        // Beta7 直达对应出口链式前置 tab 看红标行；出口节点
-        // 本身已不存在时无页可开，直接给一键清除确认兜底。
-        const exitNode = nodes.find((n) => n.name === action.exitName);
-        if (exitNode) {
-          await openManualEdit(exitNode, "chain");
-        } else if (action.missingRefs && action.missingRefs.length) {
-          await clearMissingFronts(action.missingRefs);
-        }
-        return;
-      }
-      if (action.page === "agent-log" && action.search) {
-        // 预填搜索词：switchAgentTab 已触发 loadLog，渲染时读输入框过滤
-        $("logSearch").value = action.search;
-        if (fullLog) renderLog();
-      }
-      return;
-    }
-    if (action.kind === "refresh_subs" && res && res.message) {
-      await showResultDialog(t("updateResultTitle"), res.message.split("\n").filter(Boolean));
-    } else {
-      await showMessageDialog(t("agentTitle"),
-        [(res && res.message) || (res && res.ok ? t("agentDone") : t("agentFailed", { err: "" }))],
-        { kind: res && res.ok ? "success" : "error" });
-    }
-    if (res && res.ok) {
-      // 采纳后状态已变：刷新节点/设置与诊断，卡片与角标随之更新
-      await refresh();
-      await refreshAdvisor();
-      renderAgentPanel();
-    }
-  } catch (e) {
-    showMessageDialog(t("agentTitle"), [t("agentFailed", { err: errText(e) })], { kind: "error" });
-  } finally {
-    if (action.kind === "test_chain") setAdvisorThinking(-1);
-    if (dismissProgress) dismissProgress();
-    btn.disabled = false;
-  }
-}
-if ($("advisorCatBtn")) {
-  $("advisorCatBtn").onclick = () => {
-    gotoPage("agent");
-    switchAgentTab("advice");
-    renderAgentPanel();
-    refreshAdvisor();
-  };
-}
-if ($("agentChainTestBtn")) {
-  $("agentChainTestBtn").onclick = () => run(() => adoptAdvice({
-    id: "header_chain_test",
-    action: { kind: "test_chain", label: t("agentChainTest"), confirmText: t("agentChainTestConfirm") },
-  }, $("agentChainTestBtn")));
-}
-if ($("agentRefreshBtn")) {
-  $("agentRefreshBtn").onclick = () => run(async () => {
-    agentIgnored.clear(); // 本地即时隐藏清掉，持久忽略以后端为准
-    await refreshAdvisor();
-    renderAgentPanel();
-  });
-}
-/* ---------- 猫猫顾问三梯队工具区 ---------- */
-async function refreshAdvisorTools() {
-  if (!hasMethod("GetAdvisorExtras")) return;
-  try {
-    const ex = await App().GetAdvisorExtras();
-    if ($("agentPatrolToggle")) $("agentPatrolToggle").checked = !!ex.patrolEnabled;
-    if ($("agentPatrolInterval")) $("agentPatrolInterval").value = String(ex.patrolIntervalMin || 10);
-    const undo = $("agentUndoBtn");
-    if (undo) {
-      undo.hidden = !ex.canUndo;
-      undo.textContent = ex.canUndo ? ("撤销上次采纳：" + (ex.undoLabel || "")) : "撤销上次采纳";
-    }
-  } catch (e) { /* 工具区失败不打扰诊断 */ }
-  renderIgnoredBox();
-}
-function renderIgnoredBox() {
-  const box = $("agentIgnoredBox");
-  if (!box) return;
-  const ignored = (agentReport && Array.isArray(agentReport.ignored)) ? agentReport.ignored : [];
-  box.hidden = ignored.length === 0;
-  box.textContent = "";
-  if (!ignored.length) return;
-  const head = document.createElement("div");
-  head.textContent = "已忽略的建议（跨重启生效）：";
-  box.appendChild(head);
-  ignored.forEach((ig) => {
-    const row = document.createElement("div"); row.className = "agentIgnoredRow";
-    const label = document.createElement("span"); label.textContent = ig.title || ig.id;
-    const btn = document.createElement("button");
-    btn.type = "button"; btn.className = "smallBtn"; btn.textContent = "恢复";
-    btn.onclick = () => run(async () => {
-      if (hasMethod("SetAdvisorIgnored")) await App().SetAdvisorIgnored(ig.id, false);
-      agentIgnored.delete(ig.id);
-      await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
-    });
-    row.append(label, btn);
-    box.appendChild(row);
-  });
-}
-async function applyPatrolSetting() {
-  if (!hasMethod("SetAdvisorPatrol")) return;
-  const msg = await App().SetAdvisorPatrol(
-    !!$("agentPatrolToggle").checked, Number($("agentPatrolInterval").value || 10));
-  if (msg) showToast(msg, "success");
-}
-if ($("agentPatrolToggle")) $("agentPatrolToggle").onchange = () => run(applyPatrolSetting);
-if ($("agentPatrolInterval")) $("agentPatrolInterval").onchange = () => run(applyPatrolSetting);
-if ($("agentUndoBtn")) $("agentUndoBtn").onclick = () => run(async () => {
-  if (!hasMethod("UndoAdvisorAdoption")) return;
-  if (!await showConfirmDialog(t("agentTitle"), "撤销上次采纳，恢复采纳前的选中节点与链式前置勾选？已连接时会重连（短暂断流）。")) return;
-  const res = await App().UndoAdvisorAdoption();
-  if (res && res.status && typeof res.status === "object" && "connected" in res.status && !isZeroStatus(res.status)) renderStatus(res.status);
-  await showMessageDialog(t("agentTitle"), [(res && res.message) || ""],
-    { kind: res && res.ok ? "success" : "error" });
-  await refresh(); await refreshAdvisor(); renderAgentPanel(); refreshAdvisorTools();
-});
-if ($("agentExplainBtn")) $("agentExplainBtn").onclick = () => run(async () => {
-  const out = $("agentExplainResult");
-  if (!hasMethod("ExplainRoute")) { out.hidden = false; out.textContent = t("agentUnsupported"); return; }
-  const ex = await App().ExplainRoute($("agentExplainInput").value || "");
-  out.hidden = false;
-  out.textContent = (ex.title || "") + "\n" + (ex.detail || "");
-});
-if ($("agentExplainInput")) $("agentExplainInput").addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") $("agentExplainBtn").click();
-});
-if ($("agentReportBtn")) $("agentReportBtn").onclick = () => run(async () => {
-  if (!hasMethod("ExportAdvisorReport")) return;
-  const msg = await App().ExportAdvisorReport();
-  if (msg) showToast(msg, String(msg).includes("失败") ? "error" : "success");
-});
-document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && currentPage === "agent") goBackPage();
-});
-document.addEventListener("visibilitychange", syncAdvisorAnim);
 
 /* ---------- 节点列表 ---------- */
 function delayClass(ms) {
@@ -2074,9 +1668,6 @@ function buildNodeCard(n, groupName, mergedOn) {
         pendingSwitchNode = null;
         connecting = false;
         renderStatus(await App().GetStatus().catch(() => status || {}));
-        // Selection changed (possibly while connected, no state
-        // flip): advisor must re-diagnose the new node at once.
-        if (typeof refreshAdvisor === "function") refreshAdvisor();
       }
     });
   };
@@ -2526,7 +2117,6 @@ async function testGroupDelays(groupId, total) {
     $("testAllBtn").disabled = false;
     $("testProgress").hidden = true;
     renderNodes();
-    if (typeof refreshAdvisor === "function") refreshAdvisor();
   }
 }
 // 只测当前选中分组（自建 1 个只测 1 个，良心云 48 只测 48）；
@@ -2570,24 +2160,13 @@ try {
     });
     // Backend tray hide/show: stop/start polling deterministically
     // instead of trusting document.hidden in WebView2.
-    window.runtime.EventsOn("advisor-patrol", (ev) => {
-      if (ev) setAdvisorThinking(ev.measuring ? 1 : -1);
-    });
-    // Probe verdict landed in backend memory (connect probe /
-    // 测整链 / patrol): refresh badge+cards immediately instead
-    // of waiting for the user to reopen the panel.
-    window.runtime.EventsOn("advisor-refresh", () => { refreshAdvisor(); });
     // Scheduler updated rule sets in the background: reload the
     // 上次更新 times instead of showing the startup snapshot.
     window.runtime.EventsOn("ruleset-updated", () => { loadRuleSets(false).catch(() => null); });
-    window.runtime.EventsOn("open-advisor", () => {
-      gotoPage("agent"); switchAgentTab("advice"); renderAgentPanel(); refreshAdvisor();
-    });
     window.runtime.EventsOn("window-visibility", (hidden) => {
       trayHidden = !!hidden;
-      if (typeof syncAdvisorAnim === "function") syncAdvisorAnim();
       if (trayHidden) releaseVirtualDom();
-      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); refreshAdvisor(); }
+      else { restoreVirtualDom(); pollStatus(); updateConnDuration(); }
     });
   }
 } catch (e) { /* 无事件桥时靠 TestAllDelays 返回值刷新 */ }
@@ -2750,7 +2329,6 @@ function showGroupMenu(g, x, y) {
       if (!hasMethod("SetGroupEnabled")) { setMessage(t("groupToggleUnsupported")); return; }
       renderStatus(await App().SetGroupEnabled(g.id, g.enabled === false));
       await refresh();
-      if (typeof refreshAdvisor === "function") refreshAdvisor();
     }) });
     items.push({ label: t("menuEdit"), fn: () => openGroupEdit(g) });
     items.push({ label: t("subOptions"), fn: () => openGroupOptions(g) });
@@ -2892,9 +2470,6 @@ $("dnsStrategy").onchange = () => run(async () => {
   if (!settings) return;
   settings.dnsStrategy = $("dnsStrategy").value;
   await saveSettings();
-  // Strategy mismatch card must appear/disappear immediately,
-  // not only after reopening the advisor panel.
-  if (typeof refreshAdvisor === "function") refreshAdvisor();
 });
 $("languageSelect").onchange = () => run(async () => {
   const sel = $("languageSelect").value;
@@ -3470,7 +3045,7 @@ async function clearMissingFronts(targets) {
   })));
   if (!res || !res.ok) {
     showMessageDialog(t("missingFrontConfirmTitle"),
-      [(res && res.message) || t("agentFailed", { err: "" })], { kind: "error" });
+      [(res && res.message) || "清除失败"], { kind: "error" });
     return;
   }
   const gone = new Set(targets.map((m) => (m.exit || "") + "\x00" + (m.combo || "") + "\x00" + (m.ref || "")));
@@ -3478,9 +3053,6 @@ async function clearMissingFronts(targets) {
     !gone.has((m.exit || "") + "\x00" + (m.combo || "") + "\x00" + (m.ref || "")));
   renderMissingFronts();
   showToast(t("missingFrontCleared", { n: res.cleared || targets.length }), "success");
-  // 顾问卡/角标随之更新：清完失效引用严重卡消失
-  await refreshAdvisor();
-  renderAgentPanel();
 }
 function captureCandidateChecks() {
   // 只同步当前渲染出的行，隐藏分组的已选状态保留在 editingCandidates 里
@@ -4362,7 +3934,6 @@ async function refresh() {
       .catch(() => null);
   }
   if (typeof renderRemaining === "function") renderRemaining().catch(() => null);
-  if (typeof refreshAdvisor === "function") refreshAdvisor();
 }
 
 /* ---------- 对齐轮：诊断/日志导出/备份文件/定位当前 ---------- */
@@ -4491,7 +4062,6 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("focus", () => {
   if (trayHidden) {
     trayHidden = false;
-    if (typeof syncAdvisorAnim === "function") syncAdvisorAnim();
     restoreVirtualDom(); pollStatus(); updateConnDuration();
   }
 });

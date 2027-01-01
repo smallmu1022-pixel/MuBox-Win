@@ -139,12 +139,6 @@ type Settings struct {
 	// old settings files are ignored on load.)
 	TunStack string `json:"tunStack"` // default (new sing-tun stack) | system (old stack)
 	TunMTU   int    `json:"tunMtu"`   // 1280|1400|1500
-	// AdvisorPatrol (tier-2 主动巡检): default OFF. When on and
-	// connected, the advisor probes the whole chain every
-	// AdvisorPatrolIntervalMin minutes and tray-notifies after
-	// two consecutive failures. Notify only, never auto-switch.
-	AdvisorPatrolEnabled     bool `json:"advisorPatrolEnabled"`
-	AdvisorPatrolIntervalMin int  `json:"advisorPatrolIntervalMin"` // 5|10|30
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -319,13 +313,6 @@ func (s *Settings) Normalize() {
 	case 3, 5, 10, 20:
 	default:
 		s.DNSTimeoutSec = 10
-	}
-	// Patrol interval whitelist; old files (0) get 10, patrol
-	// itself stays off unless explicitly enabled.
-	switch s.AdvisorPatrolIntervalMin {
-	case 5, 10, 30:
-	default:
-		s.AdvisorPatrolIntervalMin = 10
 	}
 	if s.HealthIntervalSec < 10 || s.HealthIntervalSec > 3600 {
 		s.HealthIntervalSec = 60
@@ -672,7 +659,7 @@ type MissingChainFrontRef struct {
 // MissingChainFrontRefs scans every stored chain-front reference
 // (per-exit map, legacy mirror, combos) and returns the ones that
 // no longer resolve, deduped by exit+combo+ref. Beta3: the
-// advisor previously only saw the selected exit's fronts, so a
+// only the selected exit's fronts were visible before, so a
 // front invalidated on another exit (Liu log: kept 40/41 after a
 // subscription update) was invisible until that exit was used.
 // References are reported, never dropped.
@@ -718,8 +705,8 @@ func (s Settings) MissingChainFrontRefs(nodes []*node.Node) []MissingChainFrontR
 // list: every target (exit+combo+ref) must really be a missing
 // reference right now, otherwise nothing is removed and an error
 // is returned — a resolvable (normal checked) front can never be
-// cleared through this path. Beta7: the advisor card / chain
-// picker red rows clear one ref or all of them; normal checks,
+// cleared through this path. The chain picker red rows
+// clear one ref or all of them; normal checks,
 // nodes and subscriptions are untouched. A per-exit ref is
 // removed from the per-exit map and, when it is the legacy
 // mirror's exit, from the mirror too; a combo ref is removed

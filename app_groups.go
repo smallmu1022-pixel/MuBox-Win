@@ -24,7 +24,6 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"mubox-win/internal/agent"
 	"mubox-win/internal/configgen"
 	"mubox-win/internal/core"
 	"mubox-win/internal/delay"
@@ -707,7 +706,6 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	}
 	fetched, err := a.fetchSubscription(g.URL, diag.SubscriptionRoute(g.LastRoute))
 	if err != nil {
-		a.recordSubEvent(agent.SubEvent{GroupID: id, Name: g.Name, OK: false, ErrKind: diag.ClassifySubscriptionError(err)})
 		a.appendLogLine(fmt.Sprintf("subscription update failed group=%s err=%s: %s",
 			g.Name, diag.ClassifySubscriptionError(err), err.Error()))
 		line := "订阅「" + g.Name + "」更新失败：" + err.Error()
@@ -724,11 +722,6 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 			// legacy name/ID refs and report 勾选保留数.
 			_, kept, total := a.settings.MigrateChainFrontRefs(a.nodes)
 			a.saveSettingsLocked()
-			a.advisorHist.Subs = append(a.advisorHist.Subs, agent.SubEvent{
-				GroupID: id, Name: a.groups[i].Name, At: time.Now().Unix(), OK: true,
-				Nodes: len(fetched.nodes), Route: string(fetched.route), Changed: changed,
-			})
-			a.saveAdvisorHistoryLocked()
 			a.appendLogLine(fmt.Sprintf(
 				"subscription updated group=%s route=%s route_memory=%s nodes=%d changed=%v chain_fronts_kept=%d/%d",
 				a.groups[i].Name, fetched.route, fetched.routeMemory, len(fetched.nodes), changed, kept, total))
@@ -1516,8 +1509,8 @@ func (a *App) logDelaySummary(nodes []*node.Node, results []delay.Result, rescue
 }
 
 func (a *App) recordDelays(results []delay.Result) {
-	// Cancelled rows are dropped before any write: delay table,
-	// DelayAt and DelayErrKind all keep their previous values.
+	// Cancelled rows are dropped before any write: the delay
+	// table keeps its previous values.
 	recordable := delay.RecordableResults(results)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1528,7 +1521,6 @@ func (a *App) recordDelays(results []delay.Result) {
 		a.delays[r.ID] = r.DelayMs
 	}
 	a.saveDelaysLocked()
-	a.recordDelayEvidenceLocked(recordable)
 }
 
 // ClearDelays forgets all measured delays （清空延迟） and deletes
@@ -1537,9 +1529,6 @@ func (a *App) ClearDelays() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.delays = map[string]int{}
-	a.advisorHist.DelayAt = map[string]int64{}
-	a.advisorHist.DelayErrKind = map[string]string{}
-	a.saveAdvisorHistoryLocked()
 	a.clearDelaysFileLocked()
 	return a.statusLocked("延迟已清空")
 }

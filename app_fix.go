@@ -182,7 +182,7 @@ type ClearMissingRefsResult struct {
 }
 
 // ClearMissingChainFrontRefs removes whitelisted missing
-// chain-front references (advisor red rows: one row or clear
+// chain-front references (chain picker red rows: one row or clear
 // all). The settings layer re-validates every target against
 // the current missing list — a resolvable checked front or an
 // unknown ref rejects the whole batch and changes nothing.
@@ -329,22 +329,7 @@ func (a *App) editManualNode(id string, fields *node.EditFields, name string, fr
 		if delay, ok := a.delays[oldID]; ok {
 			delete(a.delays, oldID)
 			a.delays[self.ID()] = delay
-			if a.advisorHist.DelayAt == nil {
-				a.advisorHist.DelayAt = map[string]int64{}
-			}
-			if a.advisorHist.DelayErrKind == nil {
-				a.advisorHist.DelayErrKind = map[string]string{}
-			}
-			if at, hasAt := a.advisorHist.DelayAt[oldID]; hasAt {
-				delete(a.advisorHist.DelayAt, oldID)
-				a.advisorHist.DelayAt[self.ID()] = at
-			}
-			if kind, hasKind := a.advisorHist.DelayErrKind[oldID]; hasKind {
-				delete(a.advisorHist.DelayErrKind, oldID)
-				a.advisorHist.DelayErrKind[self.ID()] = kind
-			}
 			a.saveDelaysLocked()
-			a.saveAdvisorHistoryLocked()
 		}
 	}
 	a.settings.SetChainFronts(name, fronts)
@@ -696,7 +681,6 @@ func (a *App) ruleSetFailMessageLocked(name string, err error) string {
 
 // UpdateAllRuleSets downloads every enabled rule set and summarises
 // successes and failures (failed sets keep their previous file).
-// The advisor refresh action shares this exact path and summary.
 func (a *App) UpdateAllRuleSets() Status {
 	st, _, _ := a.updateAllRuleSets()
 	return st
