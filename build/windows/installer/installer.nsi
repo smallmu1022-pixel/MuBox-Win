@@ -162,6 +162,32 @@ Section "MuBox" SecMain
   nsExec::Exec 'taskkill /IM ${PRODUCT_EXE} /F'
   nsExec::Exec 'taskkill /IM ${PRODUCT_LAUNCHER} /F'
   Sleep 800
+  ; Rollback backup (batch C): before overwriting an existing
+  ; install, snapshot the old MuBox.exe / MuBoxLauncher.exe /
+  ; wintun.dll into $INSTDIR\rollback\ with a SHA-256 manifest,
+  ; so the About page can roll back to this version. The backup
+  ; is done by the NEW launcher extracted to $PLUGINSDIR in its
+  ; hidden --mubox-backup-rollback mode — never by the installed
+  ; launcher, which may predate the rollback feature and would
+  ; just launch MuBox. The previous display version comes from
+  ; the registry value the last install wrote (empty on installs
+  ; old enough to lack it; the backup then records "unknown").
+  ; A backup failure aborts BEFORE anything is overwritten: the
+  ; old version stays installed and runnable, rather than
+  ; updating into a version with no way back. Fresh installs
+  ; (no MuBox.exe yet) skip the backup entirely.
+  ${If} ${FileExists} "$INSTDIR\${PRODUCT_EXE}"
+    ReadRegStr $R1 HKLM "Software\MuBox" "Version"
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\${PRODUCT_LAUNCHER}" "${SOURCE_LAUNCHER}"
+    DetailPrint "正在备份当前版本（用于更新后退回）..."
+    nsExec::ExecToLog '"$PLUGINSDIR\${PRODUCT_LAUNCHER}" --mubox-backup-rollback --install-dir "$INSTDIR" --version "$R1" --source installer'
+    Pop $R2
+    ${If} $R2 != "0"
+      MessageBox MB_ICONSTOP|MB_OK "备份当前版本失败（代码 $R2），已取消安装，旧版本未被覆盖。$\n请确认安装目录可写、磁盘空间充足后重试；MuBox 已被关闭，可从桌面快捷方式重新打开。"
+      Abort
+    ${EndIf}
+  ${EndIf}
   File "/oname=${PRODUCT_EXE}" "${SOURCE_EXE}"
   ; No-shield launcher (asInvoker): shortcuts point here so Windows
   ; does not overlay the UAC shield it puts on requireAdministrator
@@ -221,6 +247,12 @@ Section "Uninstall"
   Delete "$INSTDIR\WINTUN-LICENSE.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
+  ; Rollback backup of the previous version (batch C): part of
+  ; the program install, removed with it. Staging leftovers
+  ; from an interrupted backup/restore go too.
+  RMDir /r "$INSTDIR\rollback"
+  Delete "$INSTDIR\*.rollback-old-*"
+  Delete "$INSTDIR\*.rollback-new-*"
   ; Non-recursive: only removed when empty, so anything the user placed
   ; in the install directory survives. %AppData%\MuBox (nodes/settings)
   ; is intentionally left untouched.

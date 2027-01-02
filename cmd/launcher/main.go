@@ -10,17 +10,42 @@
 // ShellExecute "runas" verb, which raises the usual UAC prompt. TUN
 // behaviour is unchanged: MuBox itself still always runs elevated.
 //
-// Pure syscall, no new dependencies. Built by CI with
-// -ldflags "-s -w -H windowsgui" so no console window flashes.
+// Hidden rollback modes (batch C, never used by shortcuts):
+//
+//	--mubox-backup-rollback --install-dir <dir> --version <v> [--source s]
+//	    Snapshot the installed MuBox.exe / MuBoxLauncher.exe /
+//	    wintun.dll into <dir>/rollback/ with a SHA-256 manifest
+//	    (internal/rollback). The NSIS installer extracts the NEW
+//	    launcher to $PLUGINSDIR and runs this before overwriting,
+//	    so even an install predating the rollback feature gets
+//	    backed up — the old installed launcher is never asked to
+//	    do something it does not understand. Silent; exit code
+//	    0 = backup verified in place, 1 = failed (installer
+//	    aborts before overwriting anything).
+//
+//	--mubox-rollback-execute --install-dir <dir> --wait-pid <pid>
+//	    Restore the backup over the installed trio, fix the
+//	    registry version strings, and relaunch MuBox. Run by the
+//	    app from a temp copy of the launcher (the installed
+//	    launcher is one of the files being replaced) after
+//	    waiting for the MuBox pid to exit. Errors are shown in a
+//	    message box because the app has already quit by then.
+//
+// Built by CI with -ldflags "-s -w -H windowsgui" so no console
+// window flashes.
 package main
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
+
+	"mubox-win/internal/rollback"
 )
 
 var (
@@ -34,6 +59,8 @@ var (
 	procOpenProcessToken    = advapi.NewProc("OpenProcessToken")
 	procGetTokenInformation = advapi.NewProc("GetTokenInformation")
 	procGetCurrentProcess   = kernel.NewProc("GetCurrentProcess")
+	procOpenProcess         = kernel.NewProc("OpenProcess")
+	procWaitForSingleObject = kernel.NewProc("WaitForSingleObject")
 	procCloseHandle         = kernel.NewProc("CloseHandle")
 )
 
@@ -43,6 +70,9 @@ const (
 	tokenQuery     = 0x0008
 	tokenElevation = 20 // TOKEN_INFORMATION_CLASS.TokenElevation
 	errorCancelled = 1223
+
+	synchronizeAccess = 0x00100000 // SYNCHRONIZE
+	waitTimeout       = 0x00000102 // WAIT_TIMEOUT
 )
 
 func messageBox(text string) {
@@ -100,30 +130,22 @@ func quoteArg(arg string) string {
 	return b.String()
 }
 
-func main() {
-	self, err := os.Executable()
-	if err != nil {
-		messageBox("无法定位 MuBox 安装目录，请重新安装 MuBox。")
-		os.Exit(1)
-	}
-	dir := filepath.Dir(self)
+// launchMuBox starts dir/MuBox.exe elevated: directly when this
+// process already is, via the runas verb otherwise. Returns
+// false only on a real failure; a declined UAC prompt is a user
+// choice and reports true (quiet exit), matching the shortcut
+// behaviour this launcher has always had.
+func launchMuBox(dir string, args []string) bool {
 	target := filepath.Join(dir, "MuBox.exe")
-	if _, err := os.Stat(target); err != nil {
-		messageBox("未找到 MuBox.exe（应在启动器同一目录），请重新安装 MuBox。")
-		os.Exit(1)
-	}
-	args := os.Args[1:]
-
 	if isElevated() {
 		cmd := exec.Command(target, args...)
 		cmd.Dir = dir
 		if err := cmd.Start(); err != nil {
 			messageBox("启动 MuBox 失败：" + err.Error())
-			os.Exit(1)
+			return false
 		}
-		return
+		return true
 	}
-
 	quoted := make([]string, len(args))
 	for i, a := range args {
 		quoted[i] = quoteArg(a)
@@ -139,13 +161,136 @@ func main() {
 		uintptr(unsafe.Pointer(workDir)),
 		swShowNormal)
 	if r > 32 {
-		return
+		return true
 	}
-	// The user declined the UAC prompt: exit quietly, that is a choice,
-	// not an error worth a dialog.
 	if errno, ok := callErr.(syscall.Errno); ok && uintptr(errno) == errorCancelled {
-		return
+		return true
 	}
 	messageBox("启动 MuBox 失败，请右键以管理员身份运行 MuBox.exe，或重新安装 MuBox。")
-	os.Exit(1)
+	return false
+}
+
+// flagValue reads "--name value" pairs from the hidden-mode args.
+func flagValue(args []string, name string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == name {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// runBackupMode is --mubox-backup-rollback: silent, exit-code
+// only. The installer shows its own abort message on failure.
+func runBackupMode(args []string) int {
+	dir := flagValue(args, "--install-dir")
+	if dir == "" {
+		return 1
+	}
+	source := flagValue(args, "--source")
+	if source == "" {
+		source = rollback.SourceInstaller
+	}
+	if _, err := rollback.Backup(dir, flagValue(args, "--version"), source); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// waitForPidExit blocks until pid exits or the timeout passes.
+// A pid that cannot be opened is already gone (or not ours to
+// wait on); either way there is nothing to wait for. Returns
+// false on timeout — restoring over a still-running MuBox
+// would fail on locked files and must not be attempted.
+func waitForPidExit(pid int, timeout time.Duration) bool {
+	if pid <= 0 {
+		return true
+	}
+	h, _, _ := procOpenProcess.Call(synchronizeAccess, 0, uintptr(pid))
+	if h == 0 {
+		return true
+	}
+	defer procCloseHandle.Call(h)
+	r, _, _ := procWaitForSingleObject.Call(h, uintptr(timeout/time.Millisecond))
+	return r != waitTimeout
+}
+
+// fixRegistryVersion puts the version strings the installer
+// wrote back to the restored version, so 设置/控制面板 and the
+// next installer's backup version agree with the files on disk.
+// Best effort via reg.exe (this helper runs elevated): a
+// registry miss must not fail an otherwise complete rollback.
+func fixRegistryVersion(version string) {
+	if version == "" || version == "unknown" {
+		return
+	}
+	add := func(key, name, value string) {
+		cmd := exec.Command("reg.exe", "add", key, "/v", name, "/t", "REG_SZ", "/d", value, "/f", "/reg:64")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		_ = cmd.Run()
+	}
+	add(`HKLM\Software\MuBox`, "Version", version)
+	uninstall := `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\MuBox`
+	add(uninstall, "DisplayVersion", version)
+	add(uninstall, "DisplayName", "MuBox "+version)
+}
+
+// runRollbackExecuteMode is --mubox-rollback-execute: wait for
+// MuBox to exit, verify + restore the backup trio, fix the
+// registry version, relaunch. The app has quit by the time this
+// runs, so failures surface as a message box, never silently.
+func runRollbackExecuteMode(args []string) int {
+	dir := flagValue(args, "--install-dir")
+	if dir == "" {
+		messageBox("退回失败：缺少安装目录。当前版本未被替换。")
+		return 1
+	}
+	pid, _ := strconv.Atoi(flagValue(args, "--wait-pid"))
+	if !waitForPidExit(pid, 60*time.Second) {
+		messageBox("退回失败：MuBox 未能退出。请手动退出 MuBox（含托盘）后，在关于页重新点「退回上一版本」。")
+		return 1
+	}
+	// Let WebView2 children / file handles drain after the main
+	// process dies before replacing files.
+	time.Sleep(500 * time.Millisecond)
+	m, err := rollback.Restore(dir)
+	if err != nil {
+		messageBox("退回失败：" + err.Error() + "\n请重新安装 MuBox 恢复；节点与设置在 %AppData%\\MuBox，不受影响。")
+		return 1
+	}
+	fixRegistryVersion(m.Version)
+	if !launchMuBox(dir, nil) {
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	args := os.Args[1:]
+	// Hidden rollback modes first: they carry their own install
+	// dir and must not fall through to the shortcut launch (the
+	// backup mode runs from $PLUGINSDIR, where no MuBox.exe
+	// sibling exists).
+	if len(args) > 0 {
+		switch args[0] {
+		case "--mubox-backup-rollback":
+			os.Exit(runBackupMode(args[1:]))
+		case "--mubox-rollback-execute":
+			os.Exit(runRollbackExecuteMode(args[1:]))
+		}
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		messageBox("无法定位 MuBox 安装目录，请重新安装 MuBox。")
+		os.Exit(1)
+	}
+	dir := filepath.Dir(self)
+	if _, err := os.Stat(filepath.Join(dir, "MuBox.exe")); err != nil {
+		messageBox("未找到 MuBox.exe（应在启动器同一目录），请重新安装 MuBox。")
+		os.Exit(1)
+	}
+	if !launchMuBox(dir, args) {
+		os.Exit(1)
+	}
 }

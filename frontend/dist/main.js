@@ -234,6 +234,14 @@ const I18N = {
     updateLatest: "已是最新版本 {current}。",
     updateCurrentVer: "当前版本", updateLatestVer: "最新版本", updateReleasePage: "发布页",
     updateUnsupported: "此构建不支持检查更新。", updateDownload: "下载安装包", updateLater: "稍后", updateTitle: "发现新版本",
+    rollbackLabel: "退回上一版本", rollbackBtn: "退回 v{version}",
+    rollbackNone: "无可用备份（更新时自动备份上一版本）",
+    rollbackAvailable: "可退回 v{version}（{time} 备份）",
+    rollbackSame: "备份与当前版本相同 v{version}",
+    rollbackInvalid: "备份校验失败，无法退回",
+    rollbackConfirmTitle: "退回上一版本？",
+    rollbackConfirmText: "将断开代理并退出 MuBox，把程序退回 v{version} 后自动重新打开。节点与设置保留不变。",
+    rollbackConfirmBtn: "断开并退回", rollbackUnsupported: "此构建不支持退回上一版本。",
     opFailed: "操作失败：{err}",
     noticeTitle: "提示", errorTitle: "操作失败", connectFailedTitle: "连接失败",
     watchdogTitle: "连接已断开",
@@ -454,6 +462,14 @@ const I18N = {
     updateLatest: "Already on the latest version {current}.",
     updateCurrentVer: "Current version", updateLatestVer: "Latest version", updateReleasePage: "Release page",
     updateUnsupported: "This build does not support checking for updates.", updateDownload: "Download installer", updateLater: "Later", updateTitle: "New version available",
+    rollbackLabel: "Roll Back", rollbackBtn: "Roll back to v{version}",
+    rollbackNone: "No backup available (the previous version is backed up on update)",
+    rollbackAvailable: "v{version} available (backed up {time})",
+    rollbackSame: "Backup is the current version v{version}",
+    rollbackInvalid: "Backup failed verification; rollback unavailable",
+    rollbackConfirmTitle: "Roll back to the previous version?",
+    rollbackConfirmText: "MuBox will disconnect, quit, restore v{version}, and reopen. Nodes and settings are kept.",
+    rollbackConfirmBtn: "Disconnect and roll back", rollbackUnsupported: "This build does not support rollback.",
     opFailed: "Operation failed: {err}",
     noticeTitle: "Notice", errorTitle: "Operation Failed", connectFailedTitle: "Connection Failed",
     watchdogTitle: "Connection Lost",
@@ -534,6 +550,7 @@ function applyLanguage(lang) {
   renderRuleSetTimes();
   if (!$("manualEditPanel").hidden) { captureCandidateChecks(); renderManualCandidates(); }
   if (fullLog) renderLog();
+  if (lastRollbackInfo) renderRollbackInfo(lastRollbackInfo);
   if (lastDnsLeak) renderDnsLeak(lastDnsLeak);
   if (lastIpv6Leak) renderIpv6Leak(lastIpv6Leak);
 }
@@ -786,6 +803,7 @@ const pageHistory = [];
 // 下次进入是初始页面；在途检测用序号作废，迟到结果不再回写已清空的页面（Liu 2026-12-23）
 let diagRunSeq = 0;
 let lastDnsLeak = null;
+let lastRollbackInfo = null; // 关于页退回行状态，applyLanguage 重绘用
 let lastIpv6Leak = null;
 function resetDiagnosePage() {
   diagRunSeq++;
@@ -1501,22 +1519,41 @@ function showNodeContextMenu(x, y, items) {
    第一窗，再以实测卡高+gap 校准 spacer 总高。
    不叠加 content-visibility：窗口内本来就只有几十张，再叠只会
    引入高度估算与滚动跳动，对内存没有额外收益。 */
-function virtualWindowRange(total, cols, pitch, gap, viewTop, viewH, bufferRows) {
+// 硬上限：任何虚拟窗口 DOM 卡数永不超过 64（批次 C）。调用方
+// 传的 maxItems 只能更小；缓冲行算错、窗口异常放大时这道闸
+// 兜底，合并机场几百节点滚动也不会把 DOM 撑爆。
+const VIRTUAL_MAX_ITEMS = 64;
+function virtualWindowRange(total, cols, pitch, gap, viewTop, viewH, bufferRows, maxItems) {
+  const cap = Math.max(1, Math.min(VIRTUAL_MAX_ITEMS,
+    Math.floor(maxItems) > 0 ? Math.floor(maxItems) : VIRTUAL_MAX_ITEMS));
   const rows = Math.ceil(total / cols);
   const totalH = rows > 0 ? rows * pitch - gap : 0;
   if (!total || viewH <= 0 && viewTop > totalH) {
     return { start: 0, end: 0, offsetY: 0, totalH: totalH, rows: rows };
   }
-  let startRow = Math.floor(viewTop / pitch) - bufferRows;
-  let endRow = Math.ceil((viewTop + Math.max(viewH, 0)) / pitch) + bufferRows;
+  const visibleStartRow = Math.floor(viewTop / pitch);
+  const visibleEndRow = Math.ceil((viewTop + Math.max(viewH, 0)) / pitch);
+  let startRow = visibleStartRow - bufferRows;
+  let endRow = visibleEndRow + bufferRows;
   if (endRow <= 0 || startRow >= rows) {
     return { start: 0, end: 0, offsetY: 0, totalH: totalH, rows: rows };
   }
   startRow = Math.max(0, startRow);
   endRow = Math.min(rows, endRow);
+  // 硬上限裁剪：先裁缓冲行（上缓冲优先裁，保住可视区），可视
+  // 行本身就超上限时裁底部——滚动即可露出，DOM 绝不超 cap。
+  const maxRows = Math.max(1, Math.floor(cap / cols));
+  if (endRow - startRow > maxRows) {
+    let excess = (endRow - startRow) - maxRows;
+    const trimTop = Math.min(excess, Math.max(0, visibleStartRow - startRow));
+    startRow += trimTop;
+    excess -= trimTop;
+    endRow -= excess;
+  }
+  const start = startRow * cols;
   return {
-    start: startRow * cols,
-    end: Math.min(total, endRow * cols),
+    start: start,
+    end: Math.min(total, endRow * cols, start + cap),
     offsetY: startRow * pitch,
     totalH: totalH, rows: rows,
   };
@@ -1584,6 +1621,7 @@ function createVirtualList(opts) {
     items: opts.items || [], build: opts.build, refresh: opts.refresh || null,
     dispose: opts.dispose || null,
     gap: opts.gap || 0, pitch: opts.defaultPitch || 52,
+    maxItems: Math.min(VIRTUAL_MAX_ITEMS, opts.maxItems || VIRTUAL_MAX_ITEMS),
     measured: false, start: -1, end: -1, cols: 0,
     // 窗口内元素池（index -> el）：滚动一步只新建进窗的几张、
     // 移除出窗的几张，重叠部分原样复用。旧版每步把整个窗口
@@ -1614,7 +1652,7 @@ function createVirtualList(opts) {
     const bufferRows = Math.max(2, Math.min(5,
       Math.floor((Math.floor(44 / cols) - visibleRows) / 2)));
     const range = virtualWindowRange(st.items.length, cols, st.pitch,
-      st.gap, viewTop, viewH, bufferRows);
+      st.gap, viewTop, viewH, bufferRows, st.maxItems);
     st.spacer.style.height = range.totalH + "px";
     if (virtualReleased) {
       if (st.windowEl.firstChild) st.windowEl.textContent = "";
@@ -2098,6 +2136,7 @@ function renderNodes() {
       spacer: ul, windowEl: win,
       items: sortNodes(items),
       colsFn: nodeLayoutCols,
+      maxItems: 64, // 合并机场虚拟分页硬上限（批次 C）
       defaultPitch: metrics.pitch, gap: metrics.gap,
       build: (n) => buildNodeCard(n, name, mergedOn),
       refresh: refreshNodeCard,
@@ -4183,6 +4222,7 @@ async function loadAppInfo() {
   set("aboutCompany", pick(info, "companyName", "CompanyName"));
   set("aboutLicense", pick(info, "license", "License"));
   set("aboutKernel", pick(info, "kernelVersion", "KernelVersion"));
+  loadRollbackInfo().catch(() => null);
 }
 async function refresh() {
   // Parallel first paint (Liu: 启动慢): the old serial chain —
@@ -4451,4 +4491,60 @@ if ($("downloadUpdateBtn")) $("downloadUpdateBtn").onclick = () => run(async () 
   try {
     await startUpdateDownload((msg) => { $("checkUpdateResult").textContent = msg; });
   } finally { $("downloadUpdateBtn").disabled = false; }
+});
+/* ---------- 更新回滚（批次 C）：关于页退回上一版本 ----------
+   备份由安装器覆盖前 / 应用内更新确认时自动写入安装目录
+   rollback/（exe+launcher+wintun+哈希清单）；这里只读
+   GetRollbackInfo 展示，按钮仅在备份校验通过且版本不同于
+   当前时出现。StartRollback 后端先验哈希、启动退回 helper，
+   成功才断开退出，失败代理不断开。 */
+function renderRollbackInfo(info) {
+  lastRollbackInfo = info;
+  const infoEl = $("rollbackInfo");
+  const btn = $("rollbackBtn");
+  if (!infoEl || !btn) return;
+  const version = info && info.version ? String(info.version) : "";
+  if (!info || !info.available) {
+    infoEl.textContent = t("rollbackNone");
+    btn.hidden = true;
+    return;
+  }
+  if (!info.verified) {
+    infoEl.textContent = t("rollbackInvalid");
+    btn.hidden = true;
+    return;
+  }
+  if (info.sameVersion) {
+    infoEl.textContent = t("rollbackSame", { version: version });
+    btn.hidden = true;
+    return;
+  }
+  const when = info.createdAt ? String(info.createdAt).replace("T", " ").slice(0, 16) : "";
+  infoEl.textContent = t("rollbackAvailable", { version: version, time: when });
+  btn.textContent = t("rollbackBtn", { version: version });
+  btn.hidden = false;
+  btn.disabled = false;
+}
+async function loadRollbackInfo() {
+  if (!hasMethod("GetRollbackInfo")) {
+    renderRollbackInfo(null);
+    return;
+  }
+  renderRollbackInfo(await App().GetRollbackInfo());
+}
+if ($("rollbackBtn")) $("rollbackBtn").onclick = () => run(async () => {
+  const info = lastRollbackInfo;
+  if (!info || !info.verified || info.sameVersion) return;
+  if (!hasMethod("StartRollback")) { setMessage(t("rollbackUnsupported")); return; }
+  const go = await showConfirmDialog(t("rollbackConfirmTitle"),
+    t("rollbackConfirmText", { version: String(info.version || "") }),
+    { confirmLabel: t("rollbackConfirmBtn"), danger: true });
+  if (!go) return;
+  $("rollbackBtn").disabled = true;
+  const res = await App().StartRollback();
+  if (res && res.message) $("rollbackInfo").textContent = String(res.message);
+  if (!res || !res.started) {
+    $("rollbackBtn").disabled = false;
+    loadRollbackInfo().catch(() => null);
+  }
 });

@@ -451,6 +451,20 @@ func (a *App) ConfirmUpdateInstall() UpdateInstallResult {
 			return UpdateInstallResult{Message: "安装包 SHA-256 复核不一致，已取消安装，请重新下载", Version: version}
 		}
 	}
+	// Back up the running version (exe/launcher/wintun + hash
+	// manifest in <installDir>/rollback/) before the installer
+	// overwrites it, so the About page can roll back. Still
+	// connected here: a backup failure aborts the install
+	// without costing the user their connection. The installer
+	// re-backs-up the same files before overwriting (idempotent),
+	// which also covers manual installer runs.
+	if err := a.backupCurrentVersionForUpdate(); err != nil {
+		a.appendLogLine(fmt.Sprintf("update install result=failed err=rollback_backup version=%s", version))
+		return UpdateInstallResult{
+			Message: "备份当前版本失败，已取消安装（代理未断开）；请确认安装目录可写、磁盘空间充足后重新下载更新再试",
+			Path:    path, Version: version,
+		}
+	}
 	a.appendLogLine(fmt.Sprintf("update install result=confirmed version=%s stage=disconnect", version))
 	a.emitUpdateProgress("launching", "正在断开代理并启动安装程序…", 100)
 	a.Disconnect()
