@@ -12,6 +12,7 @@ let pendingSwitchNode = null;
 let testing = false;
 let testingGroupId = ""; // group currently delay-testing (bolt = cancel)
 let lastStatusMessage = "";
+let stateRecoveryShown = false; // .bak 回退提示只弹一次
 let lastExitIp = "";
 let fullLog = "";
 let processFilter = "all";
@@ -959,6 +960,11 @@ function renderStatus(st) {
     setMessage(st.message);
   }
   lastStatusMessage = kernelMissing ? t("kernelMissing") : (st.message || "");
+  // 启动时从 .bak 恢复（或主/备均损坏）：弹窗提示一次，不静默用默认状态
+  if (st.stateRecovery && !stateRecoveryShown) {
+    stateRecoveryShown = true;
+    showMessageDialog(t("noticeTitle"), [st.stateRecovery], { kind: "error" });
+  }
 }
 
 function fmtDuration(ms) {

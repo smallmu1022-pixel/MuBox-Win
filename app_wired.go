@@ -255,6 +255,9 @@ func (a *App) clearDelaysFileLocked() {
 	if err != nil {
 		return
 	}
+	// Remove the .bak mirror too, or loadDelays would
+	// resurrect the cleared delays from the backup.
+	_ = os.Remove(path + ".bak")
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		writeFile600(path, []byte("{}"))
 	}
@@ -267,8 +270,17 @@ func (a *App) loadDelays() {
 	if err != nil {
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	valid := func(data []byte) bool {
+		var m map[string]int
+		return json.Unmarshal(data, &m) == nil && m != nil
+	}
+	data, recovered, bothCorrupt, ok := readStateWithBackup(path, valid)
+	if recovered {
+		a.stateRecoveryNote += "delays.json 主文件损坏，已从备份恢复；"
+	} else if bothCorrupt {
+		a.stateRecoveryNote += "delays.json 主文件与备份均损坏，已使用默认状态；"
+	}
+	if !ok {
 		return
 	}
 	var stored map[string]int

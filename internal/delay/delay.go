@@ -53,6 +53,9 @@ type TagRef struct {
 // Client talks to one clash_api controller, e.g. http://127.0.0.1:19090.
 type Client struct {
 	BaseURL string
+	// Secret is the clash_api secret of the delay core; sent as
+	// "Authorization: Bearer <secret>" when non-empty.
+	Secret string
 	// TestURL is the probe target handed to clash_api (延迟测试地址).
 	// Empty means the package default TestURL constant.
 	TestURL string
@@ -126,6 +129,9 @@ func (c *Client) TestOne(ctx context.Context, tag string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return -1, err
+	}
+	if c != nil && c.Secret != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Secret)
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

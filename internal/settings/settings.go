@@ -193,6 +193,44 @@ func Default() Settings {
 	}
 }
 
+// Clone returns a deep copy: every slice and map (including
+// nested Combo.Fronts and ChainFrontsByExit values) is copied, so
+// a caller mutating the returned settings — the frontend object
+// behind GetSettings, or a SaveSettings argument — can never
+// alias or corrupt the app's live settings.
+func (s Settings) Clone() Settings {
+	out := s
+	out.ChainFronts = append([]string(nil), s.ChainFronts...)
+	if s.ChainFrontsByExit != nil {
+		out.ChainFrontsByExit = make(map[string][]string, len(s.ChainFrontsByExit))
+		for k, v := range s.ChainFrontsByExit {
+			out.ChainFrontsByExit[k] = append([]string(nil), v...)
+		}
+	}
+	out.DirectProcesses = append([]string(nil), s.DirectProcesses...)
+	out.ManualProcesses = append([]string(nil), s.ManualProcesses...)
+	out.ProcessExits = append([]ProcessExit(nil), s.ProcessExits...)
+	if s.RuleSets != nil {
+		out.RuleSets = make(map[string]bool, len(s.RuleSets))
+		for k, v := range s.RuleSets {
+			out.RuleSets[k] = v
+		}
+	}
+	out.BlockProcesses = append([]string(nil), s.BlockProcesses...)
+	out.CustomRules = append([]CustomRule(nil), s.CustomRules...)
+	out.CustomRuleSets = append([]CustomRuleSet(nil), s.CustomRuleSets...)
+	if s.Combos != nil {
+		out.Combos = make([]Combo, len(s.Combos))
+		for i, c := range s.Combos {
+			c.Fronts = append([]string(nil), c.Fronts...)
+			out.Combos[i] = c
+		}
+	}
+	out.FailoverCandidates = append([]string(nil), s.FailoverCandidates...)
+	out.CollapsedGroups = append([]string(nil), s.CollapsedGroups...)
+	return out
+}
+
 // Normalize fills defaults for zero values from older files and
 // canonicalises process names (trimmed, lower-cased, de-duplicated).
 func (s *Settings) Normalize() {

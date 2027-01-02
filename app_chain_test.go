@@ -22,7 +22,7 @@ func TestChainFrontName(t *testing.T) {
 }
 
 func TestCurrentChainFrontSingle(t *testing.T) {
-	name, mode := currentChainFront([]string{"JP日本高速04"})
+	name, mode := currentChainFront([]string{"JP日本高速04"}, "secret")
 	if name != "JP日本高速04" || mode != "single" {
 		t.Errorf("single front = %q/%q, want JP日本高速04/single", name, mode)
 	}

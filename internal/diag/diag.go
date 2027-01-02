@@ -309,6 +309,30 @@ type UpdateResult struct {
 	ReleaseURL     string `json:"releaseUrl"`
 	Notes          string `json:"notes"`
 	DownloadURL    string `json:"downloadUrl"`
+	// SHA256 is the expected installer digest (64 lowercase hex)
+	// when version.json carries "sha256" or the GitHub API asset
+	// carries a "sha256:..." digest; "" = not published, the
+	// download then relies on the domain allowlist + size/MZ
+	// checks only. Never fabricated.
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// NormalizeSHA256 canonicalises a published digest: trims space,
+// strips a "sha256:" prefix and lower-cases. Anything that is
+// not exactly 64 hex chars becomes "" (unusable, treated as
+// unpublished rather than a digest that can never match).
+func NormalizeSHA256(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "sha256:")
+	if len(s) != 64 {
+		return ""
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return ""
+		}
+	}
+	return s
 }
 
 // CompareVersions compares two semver-ish versions ("v1.2.3",
@@ -493,13 +517,13 @@ func applyUpdateVerdict(res *UpdateResult, current, latest string) {
 		// Preview of the next formal, online formal is still the
 		// base (or older): no update, no download button.
 		res.Message = fmt.Sprintf("当前为预览版 v%s，线上最新正式版 v%s", current, latest)
-		res.ReleaseURL, res.DownloadURL = "", ""
+		res.ReleaseURL, res.DownloadURL, res.SHA256 = "", "", ""
 	case err == nil && cmp > 0:
 		res.Message = fmt.Sprintf("当前版本 v%s，高于线上最新正式版 v%s，无需更新", current, latest)
-		res.ReleaseURL, res.DownloadURL = "", ""
+		res.ReleaseURL, res.DownloadURL, res.SHA256 = "", "", ""
 	default:
 		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
-		res.ReleaseURL, res.DownloadURL = "", ""
+		res.ReleaseURL, res.DownloadURL, res.SHA256 = "", "", ""
 	}
 }
 
@@ -546,8 +570,9 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 		HTMLURL string `json:"html_url"`
 		Body    string `json:"body"`
 		Assets  []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
+			Name   string `json:"name"`
+			URL    string `json:"browser_download_url"`
+			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
@@ -565,6 +590,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 	for _, a := range payload.Assets {
 		if a.Name == "MuBox-Slim-Setup.exe" {
 			res.DownloadURL = a.URL
+			res.SHA256 = NormalizeSHA256(a.Digest)
 		}
 	}
 	applyUpdateVerdict(&res, current, latest)
@@ -574,7 +600,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 // CheckUpdateWithFallback follows the Android MuBox-Slim flow:
 // the latest release's version.json asset first, anonymous GitHub
 // API as fallback. version.json shape:
-// {"version":"1.0.0","notes":"...","downloadUrl":"...","releaseUrl":"..."}
+// {"version":"1.0.0","notes":"...","downloadUrl":"...","sha256":"<optional 64-hex>","releaseUrl":"..."}
 func CheckUpdateWithFallback(client *http.Client, versionJSONURL, apiURL, current string) UpdateResult {
 	if res, ok := checkVersionJSON(client, versionJSONURL, current); ok {
 		return res
@@ -609,6 +635,7 @@ func checkVersionJSON(client *http.Client, versionJSONURL, current string) (Upda
 		Notes       string `json:"notes"`
 		Body        string `json:"body"`
 		DownloadURL string `json:"downloadUrl"`
+		SHA256      string `json:"sha256"`
 		URL         string `json:"url"`
 		ReleaseURL  string `json:"releaseUrl"`
 		HTMLURL     string `json:"html_url"`
@@ -632,6 +659,7 @@ func checkVersionJSON(client *http.Client, versionJSONURL, current string) (Upda
 	if res.DownloadURL == "" {
 		res.DownloadURL = payload.URL
 	}
+	res.SHA256 = NormalizeSHA256(payload.SHA256)
 	res.ReleaseURL = payload.ReleaseURL
 	if res.ReleaseURL == "" {
 		res.ReleaseURL = payload.HTMLURL

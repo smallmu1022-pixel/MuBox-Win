@@ -140,7 +140,13 @@ type Options struct {
 	ServerIP map[string]string
 	// ClashAPI enables the local clash_api controller used for traffic
 	// counters and current-front display. Loopback only.
-	ClashAPI        bool
+	ClashAPI bool
+	// ClashSecret, when non-empty and ClashAPI is on, is written
+	// as clash_api.secret: the loopback controller then requires
+	// "Authorization: Bearer <secret>", so another local process
+	// cannot read connections or switch the chain selector. The
+	// app generates it per process start and never persists it.
+	ClashSecret     string
 	MixedListen     string // default 127.0.0.1; 0.0.0.0 when LAN allowed
 	DefaultRule     string // smart-mode final: direct|proxy|reject
 	BypassLAN       *bool  // nil = true (private IPs direct)
@@ -623,9 +629,13 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"cache_file": map[string]any{"enabled": true, "store_fakeip": false},
 	}
 	if opts.ClashAPI {
-		experimental["clash_api"] = map[string]any{
+		clashAPI := map[string]any{
 			"external_controller": "127.0.0.1:9090",
 		}
+		if opts.ClashSecret != "" {
+			clashAPI["secret"] = opts.ClashSecret
+		}
+		experimental["clash_api"] = clashAPI
 	}
 
 	config := map[string]any{
@@ -685,6 +695,16 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 	return GenerateDelayTestWithChainLog(nodes, clashPort, testURL, chainFronts, serverIP, "")
 }
 
+// GenerateDelayTestWithChainLogSecret is
+// GenerateDelayTestWithChainLog with a clash_api secret for the
+// throwaway core and a caller-chosen mixed-inbound port, so
+// concurrent/leftover cores never collide on fixed ports and no
+// other local process can drive the delay controller. mixedPort
+// <= 0 keeps DelayMixedPort.
+func GenerateDelayTestWithChainLogSecret(nodes []*node.Node, clashPort, mixedPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath, secret string) ([]byte, []string, error) {
+	return generateDelayTest(nodes, clashPort, mixedPort, testURL, chainFronts, serverIP, logOutputPath, secret)
+}
+
 // logOptions builds the kernel log block; output only when a path
 // is given (running log on), otherwise stdout as before.
 func logOptions(level, outputPath string) map[string]any {
@@ -700,6 +720,16 @@ func logOptions(level, outputPath string) map[string]any {
 // exit handshake failure (SOCKS auth/timeout) is visible in the
 // running log instead of only clash_api 503/504.
 func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath string) ([]byte, []string, error) {
+	return generateDelayTest(nodes, clashPort, DelayMixedPort, testURL, chainFronts, serverIP, logOutputPath, "")
+}
+
+func generateDelayTest(nodes []*node.Node, clashPort, mixedPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath, secret string) ([]byte, []string, error) {
+	if mixedPort <= 0 {
+		mixedPort = DelayMixedPort
+	}
+	if mixedPort > 65535 {
+		return nil, nil, fmt.Errorf("延迟测试 mixed 端口无效: %d", mixedPort)
+	}
 	if u := strings.TrimSpace(testURL); u != "" {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" ||
@@ -785,7 +815,7 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 		"dns": dns,
 		"inbounds": []map[string]any{{
 			"type": "mixed", "tag": "mixed-in",
-			"listen": "127.0.0.1", "listen_port": DelayMixedPort, "reuse_addr": true,
+			"listen": "127.0.0.1", "listen_port": mixedPort, "reuse_addr": true,
 		}},
 		"outbounds": outbounds,
 		"route": map[string]any{
@@ -800,9 +830,7 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 		},
 		"experimental": map[string]any{
 			"cache_file": map[string]any{"enabled": false, "store_fakeip": false},
-			"clash_api": map[string]any{
-				"external_controller": fmt.Sprintf("127.0.0.1:%d", clashPort),
-			},
+			"clash_api":  delayClashAPI(clashPort, secret),
 		},
 	}
 	raw, err := json.MarshalIndent(config, "", "  ")
@@ -810,6 +838,16 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 		return nil, nil, err
 	}
 	return raw, tags, nil
+}
+
+func delayClashAPI(clashPort int, secret string) map[string]any {
+	m := map[string]any{
+		"external_controller": fmt.Sprintf("127.0.0.1:%d", clashPort),
+	}
+	if secret != "" {
+		m["secret"] = secret
+	}
+	return m
 }
 
 func delayLogLevel(logOutputPath string) string {

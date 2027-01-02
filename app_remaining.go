@@ -25,7 +25,7 @@ import (
 func (a *App) SetCollapsedGroups(ids []string) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.settings.CollapsedGroups = ids
+	a.settings.CollapsedGroups = append([]string(nil), ids...)
 	a.settings.Normalize()
 	a.saveSettingsLocked()
 	return a.statusLocked("")
@@ -192,7 +192,7 @@ func (a *App) SaveCombo(name, exitNode string, fronts []string, mode string) Sta
 			return a.statusLocked("组合前置" + err.Error())
 		}
 	}
-	combo := settings.Combo{Name: name, ExitNode: exitNode, Fronts: fronts, Mode: mode}
+	combo := settings.Combo{Name: name, ExitNode: exitNode, Fronts: append([]string(nil), fronts...), Mode: mode}
 	found := false
 	for i := range a.settings.Combos {
 		if a.settings.Combos[i].Name == name {

@@ -11,6 +11,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -101,13 +104,13 @@ func updateFailMessage(label string, routes []ruleset.Route) string {
 // fetchUpdateAssetURL resolves the installer asset URL+size via
 // the GitHub API on the routed clients (used only when
 // version.json carried no downloadUrl).
-func (a *App) fetchUpdateAssetURL(routes []ruleset.Route) (string, int64, *ruleset.FetchError) {
+func (a *App) fetchUpdateAssetURL(routes []ruleset.Route) (string, int64, string, *ruleset.FetchError) {
 	var lastErr *ruleset.FetchError
 	for _, route := range routes {
 		client := a.updateClient(route, 30*time.Second)
 		req, err := http.NewRequest(http.MethodGet, updateAPIURL, nil)
 		if err != nil {
-			return "", 0, &ruleset.FetchError{Category: "invalid", Label: "下载地址无效"}
+			return "", 0, "", &ruleset.FetchError{Category: "invalid", Label: "下载地址无效"}
 		}
 		req.Header.Set("User-Agent", appinfo.UserAgent())
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -119,9 +122,10 @@ func (a *App) fetchUpdateAssetURL(routes []ruleset.Route) (string, int64, *rules
 		}
 		var payload struct {
 			Assets []struct {
-				Name string `json:"name"`
-				URL  string `json:"browser_download_url"`
-				Size int64  `json:"size"`
+				Name   string `json:"name"`
+				URL    string `json:"browser_download_url"`
+				Size   int64  `json:"size"`
+				Digest string `json:"digest"`
 			} `json:"assets"`
 		}
 		decErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload)
@@ -138,12 +142,12 @@ func (a *App) fetchUpdateAssetURL(routes []ruleset.Route) (string, int64, *rules
 		}
 		for _, as := range payload.Assets {
 			if as.Name == "MuBox-Slim-Setup.exe" && as.URL != "" {
-				return as.URL, as.Size, nil
+				return as.URL, as.Size, diag.NormalizeSHA256(as.Digest), nil
 			}
 		}
-		return "", 0, &ruleset.FetchError{Category: "invalid", Label: "最新发布没有 MuBox-Slim-Setup.exe 安装包"}
+		return "", 0, "", &ruleset.FetchError{Category: "invalid", Label: "最新发布没有 MuBox-Slim-Setup.exe 安装包"}
 	}
-	return "", 0, lastErr
+	return "", 0, "", lastErr
 }
 
 func hostNameOf(rawURL string) string {
@@ -153,14 +157,83 @@ func hostNameOf(rawURL string) string {
 	return ""
 }
 
+// isAllowedUpdateDownloadURL is the installer download
+// allowlist: https only, GitHub release hosts only, and on
+// github.com only this repo's release-download path. A
+// compromised/typosquatted version.json downloadUrl therefore
+// cannot point the installer download at an arbitrary host.
+// Redirects are checked against the same list (the legitimate
+// chain is github.com -> release-assets/objects
+// .githubusercontent.com with a signed path).
+func isAllowedUpdateDownloadURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "github.com":
+		return strings.HasPrefix(u.Path,
+			"/smallmu1022-pixel/MuBox-Win/releases/download/")
+	case "objects.githubusercontent.com",
+		"release-assets.githubusercontent.com":
+		return u.Path != "" && u.Path != "/"
+	}
+	return false
+}
+
+// fileSHA256 recomputes a file's SHA-256 (hex).
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// randomUpdateTempPath returns an unpredictable installer path
+// in the temp dir, so a pre-planted file/symlink at a guessed
+// name cannot be swapped in between download and confirm.
+func randomUpdateTempPath(version string) (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return filepath.Join(os.TempDir(),
+		"MuBox-Slim-Setup-"+version+"-"+hex.EncodeToString(b)+".exe"), nil
+}
+
 // downloadUpdateAsset tries each route in order, streaming to a
-// .part file with progress events. Size (when known) and the MZ
-// header are verified before the file is renamed into place; a
-// failed route leaves no partial installer behind.
-func (a *App) downloadUpdateAsset(assetURL string, assetSize int64, destPath string, routes []ruleset.Route) (ruleset.Route, *ruleset.FetchError) {
+// .part file with progress events. The URL (and every redirect)
+// must pass the GitHub-release allowlist; size (when known),
+// the MZ header and — when published — the SHA-256 digest are
+// verified before the file is renamed into place; a failed
+// route leaves no partial installer behind.
+func (a *App) downloadUpdateAsset(assetURL string, assetSize int64, expectedSHA256, destPath string, routes []ruleset.Route) (ruleset.Route, *ruleset.FetchError) {
+	return a.downloadUpdateAssetAllow(assetURL, assetSize, expectedSHA256, destPath, routes, isAllowedUpdateDownloadURL)
+}
+
+// downloadUpdateAssetAllow is downloadUpdateAsset with an
+// injectable URL policy so tests can use an httptest server;
+// production always passes isAllowedUpdateDownloadURL.
+func (a *App) downloadUpdateAssetAllow(assetURL string, assetSize int64, expectedSHA256, destPath string, routes []ruleset.Route, allow func(string) bool) (ruleset.Route, *ruleset.FetchError) {
+	if len(routes) == 0 {
+		return ruleset.RouteDirect, &ruleset.FetchError{
+			Category: "invalid", Host: hostNameOf(assetURL),
+			Label: "下载地址无效"}
+	}
+	if !allow(assetURL) {
+		return routes[len(routes)-1], &ruleset.FetchError{
+			Category: "invalid", Host: hostNameOf(assetURL),
+			Label: "下载地址不在 GitHub 发布域名白名单内，已取消安装"}
+	}
 	var lastErr *ruleset.FetchError
 	for _, route := range routes {
-		fe := a.downloadUpdateAssetRoute(assetURL, assetSize, destPath, route)
+		fe := a.downloadUpdateAssetRoute(assetURL, assetSize, expectedSHA256, destPath, route, allow)
 		if fe == nil {
 			return route, nil
 		}
@@ -171,10 +244,23 @@ func (a *App) downloadUpdateAsset(assetURL string, assetSize int64, destPath str
 	return routes[len(routes)-1], lastErr
 }
 
-func (a *App) downloadUpdateAssetRoute(assetURL string, assetSize int64, destPath string, route ruleset.Route) *ruleset.FetchError {
+func (a *App) downloadUpdateAssetRoute(assetURL string, assetSize int64, expectedSHA256, destPath string, route ruleset.Route, allow func(string) bool) *ruleset.FetchError {
 	host := hostNameOf(assetURL)
 	client := a.updateClient(route, 0) // bounded by ctx below
 	defer client.CloseIdleConnections()
+	// Every redirect hop must stay on the allowlist (GitHub
+	// release downloads redirect github.com ->
+	// release-assets.githubusercontent.com; anything else is
+	// refused before the request is made).
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return fmt.Errorf("too many redirects")
+		}
+		if !allow(req.URL.String()) {
+			return fmt.Errorf("redirect to non-allowlisted host %s", req.URL.Hostname())
+		}
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
@@ -203,6 +289,7 @@ func (a *App) downloadUpdateAssetRoute(assetURL string, assetSize int64, destPat
 		return &ruleset.FetchError{Category: "io", Label: "保存安装包失败", Host: host}
 	}
 	a.emitUpdateProgress("downloading", "正在下载更新…", 0)
+	hasher := sha256.New()
 	buf := make([]byte, 256<<10)
 	var written int64
 	lastPercent := -1
@@ -214,6 +301,7 @@ func (a *App) downloadUpdateAssetRoute(assetURL string, assetSize int64, destPat
 				_ = os.Remove(partPath)
 				return &ruleset.FetchError{Category: "io", Label: "保存安装包失败", Host: host}
 			}
+			hasher.Write(buf[:n])
 			written += int64(n)
 			if written > 200<<20 {
 				_ = f.Close()
@@ -251,6 +339,13 @@ func (a *App) downloadUpdateAssetRoute(assetURL string, assetSize int64, destPat
 		return &ruleset.FetchError{Category: "invalid", Host: host,
 			Label: fmt.Sprintf("安装包大小不一致（%d/%d），已取消安装", written, expected)}
 	}
+	if want := diag.NormalizeSHA256(expectedSHA256); want != "" {
+		if got := hex.EncodeToString(hasher.Sum(nil)); got != want {
+			_ = os.Remove(partPath)
+			return &ruleset.FetchError{Category: "invalid", Host: host,
+				Label: "安装包 SHA-256 校验不一致，已取消安装"}
+		}
+	}
 	head := make([]byte, 2)
 	if hf, err := os.Open(partPath); err == nil {
 		_, _ = hf.Read(head)
@@ -282,18 +377,21 @@ func (a *App) DownloadAndInstallUpdate() UpdateInstallResult {
 		return UpdateInstallResult{Message: res.Message}
 	}
 	routes := a.updateRoutes()
-	assetURL, assetSize := res.DownloadURL, int64(0)
+	assetURL, assetSize, assetSHA := res.DownloadURL, int64(0), res.SHA256
 	if assetURL == "" {
 		var fe *ruleset.FetchError
-		assetURL, assetSize, fe = a.fetchUpdateAssetURL(routes)
+		assetURL, assetSize, assetSHA, fe = a.fetchUpdateAssetURL(routes)
 		if fe != nil {
 			a.appendLogLine(fmt.Sprintf("update download route=%s result=failed err=%s host=%s",
 				routes[len(routes)-1], fe.Category, fe.Host))
 			return UpdateInstallResult{Message: updateFailMessage(fe.Label, routes)}
 		}
 	}
-	path := filepath.Join(os.TempDir(), "MuBox-Slim-Setup-"+res.LatestVersion+".exe")
-	route, fe := a.downloadUpdateAsset(assetURL, assetSize, path, routes)
+	path, perr := randomUpdateTempPath(res.LatestVersion)
+	if perr != nil {
+		return UpdateInstallResult{Message: "下载更新失败：无法生成临时文件名"}
+	}
+	route, fe := a.downloadUpdateAsset(assetURL, assetSize, assetSHA, path, routes)
 	if fe != nil {
 		return UpdateInstallResult{Message: updateFailMessage(fe.Label, routes)}
 	}
@@ -303,6 +401,7 @@ func (a *App) DownloadAndInstallUpdate() UpdateInstallResult {
 	}
 	a.mu.Lock()
 	a.pendingUpdatePath, a.pendingUpdateVersion = path, res.LatestVersion
+	a.pendingUpdateSHA256 = diag.NormalizeSHA256(assetSHA)
 	a.mu.Unlock()
 	a.emitUpdateProgress("ready", "安装包已就绪，等待确认安装…", 100)
 	return UpdateInstallResult{
@@ -316,7 +415,7 @@ func (a *App) DownloadAndInstallUpdate() UpdateInstallResult {
 func (a *App) CancelUpdateInstall() UpdateInstallResult {
 	a.mu.Lock()
 	version := a.pendingUpdateVersion
-	a.pendingUpdatePath, a.pendingUpdateVersion = "", ""
+	a.pendingUpdatePath, a.pendingUpdateVersion, a.pendingUpdateSHA256 = "", "", ""
 	a.mu.Unlock()
 	a.appendLogLine(fmt.Sprintf("update install result=cancelled version=%s", version))
 	return UpdateInstallResult{Message: "已取消安装，代理未断开，安装包保留在临时目录", Version: version}
@@ -330,8 +429,8 @@ func (a *App) CancelUpdateInstall() UpdateInstallResult {
 // files being overwritten.
 func (a *App) ConfirmUpdateInstall() UpdateInstallResult {
 	a.mu.Lock()
-	path, version := a.pendingUpdatePath, a.pendingUpdateVersion
-	a.pendingUpdatePath, a.pendingUpdateVersion = "", ""
+	path, version, wantSHA := a.pendingUpdatePath, a.pendingUpdateVersion, a.pendingUpdateSHA256
+	a.pendingUpdatePath, a.pendingUpdateVersion, a.pendingUpdateSHA256 = "", "", ""
 	a.mu.Unlock()
 	if path == "" {
 		return UpdateInstallResult{Message: "没有待安装的更新包，请重新下载"}
@@ -342,6 +441,15 @@ func (a *App) ConfirmUpdateInstall() UpdateInstallResult {
 	if !validInstallerFile(path) {
 		a.appendLogLine(fmt.Sprintf("update install result=failed err=invalid_installer version=%s", version))
 		return UpdateInstallResult{Message: "已下载的安装包已失效，请重新下载", Version: version}
+	}
+	// Recompute the digest at confirm time: the parked temp
+	// file may have been swapped/truncated since download.
+	if wantSHA != "" {
+		gotSHA, herr := fileSHA256(path)
+		if herr != nil || gotSHA != wantSHA {
+			a.appendLogLine(fmt.Sprintf("update install result=failed err=sha256_mismatch version=%s", version))
+			return UpdateInstallResult{Message: "安装包 SHA-256 复核不一致，已取消安装，请重新下载", Version: version}
+		}
 	}
 	a.appendLogLine(fmt.Sprintf("update install result=confirmed version=%s stage=disconnect", version))
 	a.emitUpdateProgress("launching", "正在断开代理并启动安装程序…", 100)

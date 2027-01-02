@@ -13,7 +13,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -414,6 +416,9 @@ func (a *App) RenameGroup(id, name string) Status {
 				n.Source = g.Name
 			}
 		}
+		// Persist: groups + node Source live in nodes.json; a
+		// rename that only changed memory reverted on restart.
+		a.saveNodesLocked()
 		return a.statusLocked("分组已改名为「" + g.Name + "」")
 	}
 	return a.statusLocked("分组不存在")
@@ -1039,7 +1044,48 @@ func (a *App) SelectFastestInGroup(groupID string) Status {
 
 // ---------- delay test (TCP ping + core URL test) ----------
 
-const delayClashPort = 19090
+// snapshotNodes deep-copies nodes (JSON round-trip: every Node
+// field is exported) so a delay test measures the nodes as they
+// were when it started — a concurrent subscription update /
+// edit mutating the live nodes cannot change targets mid-test
+// or race the test goroutines. Caller holds a.mu.
+func snapshotNodes(nodes []*node.Node) []*node.Node {
+	out := make([]*node.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		data, err := json.Marshal(n)
+		if err != nil {
+			cp := *n
+			out = append(out, &cp)
+			continue
+		}
+		var cp node.Node
+		if json.Unmarshal(data, &cp) != nil {
+			shallow := *n
+			out = append(out, &shallow)
+			continue
+		}
+		out = append(out, &cp)
+	}
+	return out
+}
+
+// allocateFreeLoopbackPort reserves-then-releases an ephemeral
+// loopback port for the throwaway delay core, so it never
+// collides with a leftover/concurrent core on a fixed port.
+// The tiny TOCTOU window is covered by runDelayCore retrying
+// engine start on a fresh port.
+func allocateFreeLoopbackPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port, nil
+}
 
 // nodesInGroupLocked returns enabled nodes of one group only.
 // Manual group id "manual" also covers legacy nodes with empty
@@ -1105,6 +1151,7 @@ func (a *App) testDelays(groupID string) []delay.Result {
 			}
 		}
 	}
+	nodes = snapshotNodes(nodes)
 	a.mu.Unlock()
 	return a.runDelayTest(nodes)
 }
@@ -1117,8 +1164,8 @@ func (a *App) TestNodeDelay(id string) delay.Result {
 		a.mu.Unlock()
 		return delay.Result{ID: id, DelayMs: -1, Error: "节点不存在"}
 	}
-	n := a.nodes[idx]
-	disabled := a.nodeDisabledLocked(n)
+	n := snapshotNodes([]*node.Node{a.nodes[idx]})[0]
+	disabled := a.nodeDisabledLocked(a.nodes[idx])
 	a.mu.Unlock()
 	if disabled {
 		return delay.Result{ID: id, Name: n.Name, DelayMs: -1,
@@ -1198,6 +1245,20 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	if len(nodes) == 0 {
 		return []delay.Result{}
 	}
+	// Single-flight: a second concurrent test would overwrite
+	// delayCancel, double-emit progress and race recordDelays.
+	// Reject it explicitly (results are NOT recorded, so stored
+	// delays survive) instead of queueing a stale test behind
+	// the running one.
+	if !a.delayRunMu.TryLock() {
+		results := make([]delay.Result, len(nodes))
+		for i, n := range nodes {
+			results[i] = delay.Result{ID: n.ID(), Name: n.Name, DelayMs: -1,
+				Error: "已有测速正在进行，请等待完成或先取消"}
+		}
+		return results
+	}
+	defer a.delayRunMu.Unlock()
 	a.mu.Lock()
 	timeoutMs := a.settings.LatencyTimeout
 	concurrency := a.settings.LatencyConcurrency
@@ -1357,7 +1418,6 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 	delayTestURL string, timeoutMs, concurrency int,
 	onResult func(delay.Result),
 ) ([]delay.Result, string) {
-	engine := core.New()
 	a.mu.Lock()
 	runningLog := a.settings.RunningLog
 	a.mu.Unlock()
@@ -1373,30 +1433,73 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 			_ = os.WriteFile(p, nil, 0o600)
 		}
 	}
-	cfg, tags, err := configgen.GenerateDelayTestWithChainLog(nodes, delayClashPort, delayTestURL, chainFronts, serverIP, logOutputPath)
-	if err != nil {
-		return nil, err.Error()
+	// Fresh secret per throwaway core: its clash_api requires
+	// the Bearer token, like the main core's.
+	secret, serr := newClashSecret()
+	if serr != nil {
+		return nil, "生成测速核心密钥失败: " + serr.Error()
 	}
-	if err := engine.Start(cfg); err != nil {
-		return nil, "测速核心启动失败: " + err.Error()
+	// Dynamic clash+mixed ports (never the old fixed
+	// 19090/19091): a leftover core or another app holding the
+	// fixed port used to fail every HY2 rescue. Start is
+	// retried on fresh ports to cover the allocate-then-bind
+	// race.
+	var engine core.Engine
+	var tags []string
+	var clashPort int
+	var startErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		var mixedPort int
+		clashPort, startErr = allocateFreeLoopbackPort()
+		if startErr != nil {
+			break
+		}
+		mixedPort, startErr = allocateFreeLoopbackPort()
+		if startErr != nil {
+			break
+		}
+		if mixedPort == clashPort {
+			continue
+		}
+		var cfg []byte
+		cfg, tags, startErr = configgen.GenerateDelayTestWithChainLogSecret(
+			nodes, clashPort, mixedPort, delayTestURL, chainFronts, serverIP, logOutputPath, secret)
+		if startErr != nil {
+			return nil, startErr.Error()
+		}
+		engine = core.New()
+		if startErr = engine.Start(cfg); startErr == nil {
+			break
+		}
+		_ = engine.Stop()
+		engine = nil
+	}
+	if engine == nil {
+		if startErr == nil {
+			startErr = fmt.Errorf("无法分配测速端口")
+		}
+		return nil, "测速核心启动失败: " + startErr.Error()
 	}
 	defer engine.Stop()
 
 	client := &delay.Client{
-		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", delayClashPort),
+		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", clashPort),
+		Secret:            secret,
 		TimeoutMsOverride: timeoutMs,
 		TestURL:           delayTestURL,
 	}
 	ready := false
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, herr := (&http.Client{Timeout: time.Second}).Get(
-			client.BaseURL + "/proxies")
-		if herr == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				ready = true
-				break
+		req, rerr := clashRequest(http.MethodGet, client.BaseURL+"/proxies", secret, nil)
+		if rerr == nil {
+			resp, herr := (&http.Client{Timeout: time.Second}).Do(req)
+			if herr == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					ready = true
+					break
+				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)

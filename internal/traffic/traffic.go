@@ -138,7 +138,7 @@ func (t *Tracker) Unmarshal(data []byte) error {
 		return err
 	}
 	t.Day, t.Upload, t.Download = d.Day, d.Upload, d.Download
-	t.byDomain, t.byProcess, t.byOutbound = d.Domains, d.Processes, d.Outbounds
+	t.byDomain, t.byProcess, t.byOutbound = capBuckets(d.Domains), capBuckets(d.Processes), capBuckets(d.Outbounds)
 	t.connSeen = nil
 	t.hasLast = false
 	t.rollover()

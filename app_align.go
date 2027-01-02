@@ -111,7 +111,7 @@ func (a *App) autoUpdateLoop() {
 	}
 }
 
-var secretJSONRe = regexp.MustCompile(`(?i)("(?:uuid|password|username|public_key|short_id)"\s*:\s*")[^"]*(")`)
+var secretJSONRe = regexp.MustCompile(`(?i)("(?:uuid|password|username|public_key|short_id|secret)"\s*:\s*")[^"]*(")`)
 
 // ExportRunningConfig returns the generated sing-box config with
 // credentials masked, for diagnostics (Android 查看运行配置）.

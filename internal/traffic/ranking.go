@@ -9,6 +9,23 @@ import (
 // domain / process / outbound attribution.
 const Unknown = "未知"
 
+// Other is the overflow bucket: once a dimension holds
+// MaxRankingBuckets keys, new keys fold into Other instead of
+// growing the map (and traffic.json) without bound — a day of
+// browsing can mint tens of thousands of distinct domains.
+// Totals are preserved; only per-key attribution past the cap
+// is merged.
+const Other = "其他"
+
+// MaxRankingBuckets caps each ranking dimension's key count
+// (including Unknown/Other).
+const MaxRankingBuckets = 512
+
+// MaxTrackedConnections caps live per-connection baselines kept
+// from one snapshot; excess new connections are not attributed
+// (their bytes still count in the Observe totals).
+const MaxTrackedConnections = 8192
+
 // Connection is one entry of the clash_api /connections snapshot. The
 // JSON tags match the kernel payload, so the caller can decode
 // {"connections":[...]} straight into []Connection and hand it to
@@ -170,10 +187,59 @@ func (t *Tracker) clearRanking() {
 }
 
 func addTo(m map[string]Bucket, key string, up, down int64) {
+	if _, ok := m[key]; !ok && key != Other {
+		// Reserve one slot for Other itself: folding only at
+		// len == cap would let Other become bucket cap+1.
+		_, hasOther := m[Other]
+		if len(m) >= MaxRankingBuckets || (!hasOther && len(m) >= MaxRankingBuckets-1) {
+			key = Other
+		}
+	}
 	b := m[key]
 	b.Upload += up
 	b.Download += down
 	m[key] = b
+}
+
+// capBuckets folds an oversized loaded bucket map down to
+// MaxRankingBuckets keys, keeping the largest and merging the
+// rest into Other (a traffic.json written before the cap, or by
+// hand, must not resurrect an unbounded map).
+func capBuckets(m map[string]Bucket) map[string]Bucket {
+	if len(m) <= MaxRankingBuckets {
+		return m
+	}
+	type kv struct {
+		k string
+		b Bucket
+	}
+	all := make([]kv, 0, len(m))
+	for k, b := range m {
+		if k != Other {
+			all = append(all, kv{k, b})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].b.Total() != all[j].b.Total() {
+			return all[i].b.Total() > all[j].b.Total()
+		}
+		return all[i].k < all[j].k
+	})
+	out := make(map[string]Bucket, MaxRankingBuckets)
+	keep := MaxRankingBuckets - 1 // reserve one slot for Other
+	if keep > len(all) {
+		keep = len(all)
+	}
+	for _, e := range all[:keep] {
+		out[e.k] = e.b
+	}
+	other := m[Other]
+	for _, e := range all[keep:] {
+		other.Upload += e.b.Upload
+		other.Download += e.b.Download
+	}
+	out[Other] = other
+	return out
 }
 
 // ObserveConnections folds one full clash_api /connections snapshot
@@ -211,6 +277,9 @@ func (t *Tracker) ObserveConnections(conns []Connection) {
 			down = 0
 		}
 		base, seen := t.connSeen[c.ID]
+		if !seen && len(t.connSeen) >= MaxTrackedConnections {
+			continue // over cap: totals still count via Observe
+		}
 		if !seen {
 			t.connSeen[c.ID] = connBaseline{
 				up: up, down: down,

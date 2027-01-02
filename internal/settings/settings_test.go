@@ -149,3 +149,22 @@ func TestRuleSetIntervalNormalizeClamp(t *testing.T) {
 		}
 	}
 }
+
+// Clone is deep: slices, maps and nested combo fronts.
+func TestSettingsCloneDeep(t *testing.T) {
+	s := Settings{
+		ChainFronts:       []string{"a"},
+		ChainFrontsByExit: map[string][]string{"e": {"f"}},
+		RuleSets:          map[string]bool{"ads": true},
+		Combos:            []Combo{{Name: "c", Fronts: []string{"x"}}},
+	}
+	c := s.Clone()
+	c.ChainFronts[0] = "MUT"
+	c.ChainFrontsByExit["e"][0] = "MUT"
+	c.RuleSets["ads"] = false
+	c.Combos[0].Fronts[0] = "MUT"
+	if s.ChainFronts[0] != "a" || s.ChainFrontsByExit["e"][0] != "f" ||
+		!s.RuleSets["ads"] || s.Combos[0].Fronts[0] != "x" {
+		t.Fatalf("clone aliased original: %+v", s)
+	}
+}

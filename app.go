@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,6 +56,10 @@ type Status struct {
 	SpeedDown     int64    `json:"speedDown"`
 	ExitIP        string   `json:"exitIp"`
 	ConnectedAt   int64    `json:"connectedAt"`
+	// StateRecovery is non-empty when startup had to fall back
+	// to a .bak state file (or both copies were unreadable), so
+	// the UI can prompt instead of silently showing defaults.
+	StateRecovery string `json:"stateRecovery,omitempty"`
 }
 
 // ImportSummary reports an import outcome without echoing credentials.
@@ -121,8 +128,27 @@ type App struct {
 	saveMu            sync.Mutex     // orders async nodes.json writes
 	saveGen           uint64
 	saveWritten       uint64
-	frontNameCache    string // clash_api current-front cache (status poll)
-	frontNameAt       time.Time
+	// Async-save accounting for exit flush: savePending counts
+	// in-flight async writes, saveIdleCh closes when it reaches
+	// zero. Guarded by saveStateMu (not mu: quit must flush
+	// without holding the app lock).
+	saveStateMu sync.Mutex
+	savePending int
+	saveIdleCh  chan struct{}
+	// clashSecret is generated once per process start and
+	// injected into the core config (clash_api.secret); every
+	// in-app clash_api client sends it as a Bearer token. Never
+	// persisted or logged.
+	clashSecret string
+	// stateRecoveryNote mirrors Status.StateRecovery.
+	stateRecoveryNote string
+	// delayRunMu is the delay-test single-flight gate.
+	delayRunMu sync.Mutex
+	// trafficPolling guards against overlapping traffic polls
+	// (old + new poll goroutines across a restart).
+	trafficPolling atomic.Bool
+	frontNameCache string // clash_api current-front cache (status poll)
+	frontNameAt    time.Time
 	// DNS pin fallback (Beta3): connectGen increments on every
 	// start/disconnect so a post-connect probe from a superseded
 	// connection can never trigger a fallback rebuild against the
@@ -138,14 +164,17 @@ type App struct {
 	// after confirmation). Path never comes from the frontend.
 	pendingUpdatePath    string
 	pendingUpdateVersion string
+	pendingUpdateSHA256  string // expected digest, re-verified at confirm
 	// ruleSetAutoLastAttempt backs off failed automatic
 	// rule-set updates (in-memory; a restart retries once).
 	ruleSetAutoLastAttempt map[string]time.Time
 }
 
 func NewApp() *App {
+	secret, _ := newClashSecret() // empty on rand failure: buildConfig retries and errors explicitly
 	return &App{
-		selected: -1, engine: core.New(),
+		clashSecret: secret,
+		selected:    -1, engine: core.New(),
 		settings: settings.Default(), traffic: traffic.New(),
 		fronts: frontcache.New(), delays: map[string]int{}, groups: []group.Group{group.ManualGroup()},
 	}
@@ -158,6 +187,9 @@ func (a *App) startup(ctx context.Context) {
 	// from before an upgrade install otherwise looks exactly like
 	// "the fix does not work") and whether the Job Object bound.
 	a.appendLogLine(fmt.Sprintf("start version=%s pid=%d job_bound=%v", appinfo.Version, os.Getpid(), winreg.JobBound()))
+	if a.stateRecoveryNote != "" {
+		a.appendLogLine("state recovery: " + a.stateRecoveryNote)
+	}
 	a.restoreWindowState(ctx)
 	tray.SetConnected(false) // grey-ring cat until a connect succeeds
 	go a.runTray()
@@ -314,6 +346,12 @@ func (a *App) quitBody() {
 		case <-done:
 		case <-time.After(1500 * time.Millisecond):
 		}
+		// Flush async state writes (nodes.json selection/group
+		// edits) before dying: the watchdog bounds this to the
+		// remaining window, so a hung disk cannot block exit.
+		if !a.flushPendingSaves(time.Second) {
+			a.appendLogLine("quit: async save flush timed out")
+		}
 		tray.RemoveIcon()
 		killed := winreg.KillWebViewChildren()
 		a.appendLogLine(fmt.Sprintf("quit: exit process group webview_killed=%d", killed))
@@ -345,9 +383,93 @@ func (a *App) armExitWatchdog() {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.mu.Lock()
 	a.stopTrafficPoll()
+	a.mu.Unlock()
 	_ = a.engine.Stop()
 	a.saveTraffic()
+	if !a.flushPendingSaves(2 * time.Second) {
+		a.appendLogLine("shutdown: async save flush timed out")
+	}
+}
+
+// beginAsyncSave/endAsyncSave bracket one async state write;
+// flushPendingSaves waits (bounded) for all of them. A plain
+// sync.WaitGroup cannot be used: Add may race Wait when the
+// counter is zero (a save triggered while quit is flushing).
+func (a *App) beginAsyncSave() {
+	a.saveStateMu.Lock()
+	if a.savePending == 0 {
+		a.saveIdleCh = make(chan struct{})
+	}
+	a.savePending++
+	a.saveStateMu.Unlock()
+}
+
+func (a *App) endAsyncSave() {
+	a.saveStateMu.Lock()
+	a.savePending--
+	if a.savePending == 0 && a.saveIdleCh != nil {
+		close(a.saveIdleCh)
+	}
+	a.saveStateMu.Unlock()
+}
+
+// flushPendingSaves reports whether every async save finished
+// within timeout (timeout <= 0 waits without bound).
+func (a *App) flushPendingSaves(timeout time.Duration) bool {
+	a.saveStateMu.Lock()
+	if a.savePending == 0 {
+		a.saveStateMu.Unlock()
+		return true
+	}
+	ch := a.saveIdleCh
+	a.saveStateMu.Unlock()
+	if timeout <= 0 {
+		<-ch
+		return true
+	}
+	select {
+	case <-ch:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// newClashSecret returns a fresh 256-bit hex clash_api secret.
+func newClashSecret() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// ensureClashSecretLocked returns the per-process clash_api
+// secret, generating it on first use (tests construct App
+// directly, bypassing NewApp). Caller holds a.mu.
+func (a *App) ensureClashSecretLocked() (string, error) {
+	if a.clashSecret == "" {
+		s, err := newClashSecret()
+		if err != nil {
+			return "", fmt.Errorf("生成 clash_api 密钥失败: %w", err)
+		}
+		a.clashSecret = s
+	}
+	return a.clashSecret, nil
+}
+
+// clashRequest builds a clash_api request carrying the secret.
+func clashRequest(method, url, secret string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequest(method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if secret != "" {
+		req.Header.Set("Authorization", "Bearer "+secret)
+	}
+	return req, nil
 }
 
 // ---------- import / nodes ----------
@@ -472,11 +594,12 @@ func (a *App) DeleteNode(index int) Status {
 
 // ---------- settings ----------
 
-// GetSettings returns current settings.
+// GetSettings returns a deep copy of current settings: the
+// frontend object must never alias live slices/maps.
 func (a *App) GetSettings() settings.Settings {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.settings
+	return a.settings.Clone()
 }
 
 // SaveSettings persists settings. While connected, changes that need a
@@ -495,7 +618,7 @@ func (a *App) SaveSettings(s settings.Settings) Status {
 	if s.AutoDirectVersion < a.settings.AutoDirectVersion {
 		s.AutoDirectVersion = a.settings.AutoDirectVersion
 	}
-	a.settings = s
+	a.settings = s.Clone() // never alias the caller's slices/maps
 	a.saveSettingsLocked()
 	if err := a.applyAutoStartLocked(); err != nil {
 		return a.statusLocked("开机自启设置失败：" + err.Error())
@@ -761,6 +884,10 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 			pinnedHosts = append(pinnedHosts, job.n.Server)
 		}
 	}
+	clashSecret, serr := a.ensureClashSecretLocked()
+	if serr != nil {
+		return nil, nil, nil, serr
+	}
 	cfg, err := configgen.Generate(exit, configgen.Options{
 		MixedPort:       a.settings.ProxyPort,
 		MixedListen:     mixedListen,
@@ -782,6 +909,7 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 		RuleSetLocalPaths: a.localRuleSetPathsLocked(),
 		ServerIP:          serverIP,
 		ClashAPI:          true,
+		ClashSecret:       clashSecret,
 		LogLevel:          logLevel,
 		LogOutputPath:     logOutputPath,
 		// 接通轮 settings, passed through verbatim (A 路 configgen
@@ -926,7 +1054,7 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 		if a.selected >= 0 && a.selected < len(a.nodes) {
 			exitName = a.nodes[a.selected].Name
 		}
-		go a.chainProbeAsync(port, testURL, exitName, frontNames, a.activeChainLabels, gen, pinnedHosts, pinFallback)
+		go a.chainProbeAsync(port, testURL, exitName, frontNames, a.activeChainLabels, gen, pinnedHosts, pinFallback, a.clashSecret)
 	}
 	takeover := "TUN"
 	if a.settings.TakeoverMode == "proxy" {
@@ -1034,6 +1162,7 @@ func (a *App) statusLocked(message string) Status {
 		TrafficDown:   down,
 	}
 	st.SpeedUp, st.SpeedDown, st.ExitIP = a.speedUp, a.speedDown, a.exitIP
+	st.StateRecovery = a.stateRecoveryNote
 	st.ConnectedAt = a.connectedAt
 	if a.selected >= 0 && a.selected < len(a.nodes) {
 		sel := a.nodes[a.selected]
@@ -1077,9 +1206,9 @@ func (a *App) currentFront() string {
 	// Nested selector: a pinned front-* wins; "front" means the
 	// urltest group is in charge, so ask it. Single-front chains
 	// have neither group and fall through to "".
-	now := clashNow("detour-sel")
+	now := clashNow("detour-sel", a.clashSecret)
 	if now == "front" || now == "" {
-		now = clashNow("front")
+		now = clashNow("front", a.clashSecret)
 	}
 	// clash_api reports the outbound tag (front-N); map back to name.
 	var idx int
@@ -1100,30 +1229,75 @@ func (a *App) currentFront() string {
 // carried DNS fine, log 2026-12-23 13:44). The own-process rule
 // is scoped to tun-in, so mixed-inbound traffic truly traverses
 // the selected exit/chain. Disconnected: direct system route.
+// exitIPEndpoints are tried in order; each must return HTTP 200
+// with a bare IP body. One endpoint being blocked/reset on the
+// exit network must not blank the exit IP (api.ipify.org direct
+// was actively refused on Liu's network, 2026-12-23).
+var exitIPEndpoints = []string{
+	"https://api.ipify.org",
+	"https://api64.ipify.org",
+	"https://api.ip.sb/ip",
+}
+
+// fetchExitIP tries each endpoint until one returns HTTP 200
+// with a parseable IP. Non-200, HTML error pages and garbage
+// bodies are failures, never displayed as an "IP".
+func fetchExitIP(client *http.Client, endpoints []string) (string, error) {
+	var lastErr error
+	for _, ep := range endpoints {
+		resp, err := client.Get(ep)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 128))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("%s 返回 HTTP %d", ep, resp.StatusCode)
+			continue
+		}
+		if rerr != nil {
+			lastErr = rerr
+			continue
+		}
+		ip := strings.TrimSpace(string(body))
+		if net.ParseIP(ip) == nil {
+			lastErr = fmt.Errorf("%s 返回的不是 IP 地址", ep)
+			continue
+		}
+		return ip, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有可用的出口 IP 查询地址")
+	}
+	return "", lastErr
+}
+
 func (a *App) ExitIP() string {
 	a.mu.Lock()
 	running := a.engine.Running()
 	port := a.settings.ProxyPort
+	gen := a.connectGen
 	a.mu.Unlock()
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 6 * time.Second}
 	if running && port > 0 {
 		if proxyURL, perr := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port)); perr == nil {
 			client.Transport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
 		}
 	}
-	resp, err := client.Get("https://api.ipify.org")
+	ip, err := fetchExitIP(client, exitIPEndpoints)
 	if err != nil {
 		return "查询失败: " + err.Error()
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 128))
-	if err != nil {
-		return "查询失败: " + err.Error()
-	}
-	ip := strings.TrimSpace(string(body))
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Generation guard: the connection switched/disconnected
+	// while querying, so this IP belongs to a dead exit and
+	// must neither be cached nor shown as the current one.
+	if gen != a.connectGen {
+		return "查询失败: 连接已切换，请重新查询"
+	}
 	a.exitIP = ip
-	a.mu.Unlock()
 	return ip
 }
 
@@ -1404,6 +1578,8 @@ func (a *App) startTrafficPollLocked() {
 	a.stopTrafficPoll()
 	stop := make(chan struct{})
 	a.stopPoll = stop
+	gen := a.connectGen
+	secret := a.clashSecret
 	go func() {
 		ticker := time.NewTicker(trafficPollInterval)
 		defer ticker.Stop()
@@ -1412,12 +1588,15 @@ func (a *App) startTrafficPollLocked() {
 			case <-stop:
 				return
 			case <-ticker.C:
-				a.pollTrafficOnce()
+				a.pollTrafficOnce(stop, gen, secret)
 			}
 		}
 	}()
 }
 
+// stopTrafficPoll stops the current poll goroutine. Caller
+// holds a.mu (start/disconnect/shutdown all do), so stopPoll
+// identity is stable for the generation guard below.
 func (a *App) stopTrafficPoll() {
 	if a.stopPoll != nil {
 		close(a.stopPoll)
@@ -1425,23 +1604,46 @@ func (a *App) stopTrafficPoll() {
 	}
 }
 
-func (a *App) pollTrafficOnce() {
+// pollTrafficOnce fetches one clash_api counter snapshot.
+// Race guards: (1) single-flight — an old and a new poll
+// goroutine across a restart never fetch/apply concurrently;
+// (2) identity+generation — a snapshot fetched for a superseded
+// connection (disconnect/restart while the HTTP call was in
+// flight) is discarded, never folded into the new connection's
+// speed/traffic. HTTP non-200 (e.g. 401 after a secret rotation
+// mismatch) is likewise discarded.
+func (a *App) pollTrafficOnce(stop chan struct{}, gen uint64, secret string) {
+	if !a.trafficPolling.CompareAndSwap(false, true) {
+		return
+	}
+	defer a.trafficPolling.Store(false)
 	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:9090/connections")
+	req, err := clashRequest(http.MethodGet, "http://127.0.0.1:9090/connections", secret, nil)
+	if err != nil {
+		return
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
 	var body struct {
 		UploadTotal   int64                `json:"uploadTotal"`
 		DownloadTotal int64                `json:"downloadTotal"`
 		Connections   []traffic.Connection `json:"connections"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&body) != nil {
 		return
 	}
 	upTotal, downTotal := body.UploadTotal, body.DownloadTotal
 	a.mu.Lock()
+	if a.stopPoll != stop || gen != a.connectGen || !a.engine.Running() {
+		a.mu.Unlock()
+		return // superseded connection: discard the snapshot
+	}
 	now := time.Now()
 	if !a.lastPoll.IsZero() && upTotal >= a.lastUp && downTotal >= a.lastDown {
 		secs := now.Sub(a.lastPoll).Seconds()
@@ -1584,9 +1786,113 @@ type storedState struct {
 	SelectedID string `json:"selectedId"`
 }
 
+// writeFile600 atomically persists data at path (0600) and
+// mirrors it to path+".bak": write a temp file in the same
+// directory, fsync, rename over the target — a crash/power cut
+// mid-write leaves either the old or the new file, never a
+// truncated one. The .bak mirror of the last successful write
+// is what loadState falls back to when the main file is later
+// corrupted. Errors are logged (running.log, unconditional:
+// losing nodes/settings silently is exactly the failure that
+// must leave evidence) and returned by writeFile600Err.
 func writeFile600(path string, data []byte) {
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	_ = os.WriteFile(path, data, 0o600)
+	if err := writeFile600Err(path, data); err != nil {
+		logPersistError(path, err)
+	}
+}
+
+func writeFile600Err(path string, data []byte) error {
+	if err := atomicWrite600(path, data); err != nil {
+		return err
+	}
+	if err := atomicWrite600(path+".bak", data); err != nil {
+		return fmt.Errorf("写入备份 %s.bak: %w", filepath.Base(path), err)
+	}
+	return nil
+}
+
+func atomicWrite600(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".mubox-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }() // no-op after rename
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	syncDirBestEffort(dir)
+	return nil
+}
+
+// syncDirBestEffort fsyncs the directory so the rename itself
+// survives a power cut where the platform supports it (Windows
+// directory handles cannot be synced this way; ignored there).
+func syncDirBestEffort(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// logPersistError appends one unconditional running.log line
+// for a failed state write. It must not call writeFile600 or
+// take a.mu (callers may hold it); file name only, never data.
+func logPersistError(path string, err error) {
+	logPath, cerr := configFilePath("running.log")
+	if cerr != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(logPath), 0o700)
+	f, ferr := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if ferr != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "%s persist write failed file=%s err=%v\n",
+		time.Now().Format("2006-01-02 15:04:05"), filepath.Base(path), err)
+}
+
+// readStateWithBackup reads path, validating with valid (nil =
+// any readable content). When the main file is missing or
+// invalid but path+".bak" is valid, the backup content is
+// returned with recovered=true. When both exist but neither is
+// valid, bothCorrupt=true so the caller can prompt instead of
+// silently starting from defaults. A plain first run (neither
+// file exists) returns ok=false with no flags.
+func readStateWithBackup(path string, valid func([]byte) bool) (data []byte, recovered, bothCorrupt, ok bool) {
+	main, mainErr := os.ReadFile(path)
+	if mainErr == nil && (valid == nil || valid(main)) {
+		return main, false, false, true
+	}
+	bak, bakErr := os.ReadFile(path + ".bak")
+	if bakErr == nil && (valid == nil || valid(bak)) {
+		return bak, true, false, true
+	}
+	if mainErr == nil || bakErr == nil {
+		// Something existed but nothing usable.
+		return nil, false, true, false
+	}
+	return nil, false, false, false
 }
 
 func (a *App) saveNodesLocked() {
@@ -1613,7 +1919,9 @@ func (a *App) saveNodesLocked() {
 		// reverting a newer selection.
 		a.saveGen++
 		gen := a.saveGen
+		a.beginAsyncSave()
 		go func() {
+			defer a.endAsyncSave()
 			a.saveMu.Lock()
 			defer a.saveMu.Unlock()
 			if gen < a.saveWritten {
@@ -1655,61 +1963,83 @@ func (a *App) loadState() {
 	a.groups = []group.Group{group.ManualGroup()}
 	selectedName := ""
 	selectedID := ""
+	// noteRecovery records a .bak fallback (or double
+	// corruption) for the log + Status.StateRecovery prompt.
+	noteRecovery := func(file string, recovered, bothCorrupt bool) {
+		switch {
+		case recovered:
+			a.stateRecoveryNote += file + " 主文件损坏，已从备份恢复；"
+		case bothCorrupt:
+			a.stateRecoveryNote += file + " 主文件与备份均损坏，已使用默认状态；"
+		}
+	}
 	if path, err := configFilePath("nodes.json"); err == nil {
-		if data, err := os.ReadFile(path); err == nil {
+		validNodes := func(data []byte) bool {
 			var st storedState
-			if json.Unmarshal(data, &st) == nil && st.Nodes != nil {
-				selectedName = st.SelectedName
-				selectedID = st.SelectedID
-				if len(st.Groups) > 0 {
-					a.groups = st.Groups
-				} else {
-					// Pre-group format: rebuild subscription groups
-					// from saved URLs, matched to nodes by source host.
-					for _, subURL := range st.Subs {
-						name := subURL
-						if u, uerr := url.Parse(subURL); uerr == nil && u.Host != "" {
-							name = u.Host
+			if json.Unmarshal(data, &st) == nil &&
+				(st.Nodes != nil || len(st.Groups) > 0 || st.Subs != nil) {
+				return true
+			}
+			var raws []string
+			return json.Unmarshal(data, &raws) == nil
+		}
+		if data, recovered, bothCorrupt, ok := readStateWithBackup(path, validNodes); ok || bothCorrupt {
+			noteRecovery("nodes.json", recovered, bothCorrupt)
+			if ok {
+				var st storedState
+				if json.Unmarshal(data, &st) == nil && st.Nodes != nil {
+					selectedName = st.SelectedName
+					selectedID = st.SelectedID
+					if len(st.Groups) > 0 {
+						a.groups = st.Groups
+					} else {
+						// Pre-group format: rebuild subscription groups
+						// from saved URLs, matched to nodes by source host.
+						for _, subURL := range st.Subs {
+							name := subURL
+							if u, uerr := url.Parse(subURL); uerr == nil && u.Host != "" {
+								name = u.Host
+							}
+							a.groups = append(a.groups, group.Group{
+								ID: group.NewID(), Name: name,
+								Kind: group.KindSubscription, URL: subURL,
+								Enabled: true,
+							})
 						}
-						a.groups = append(a.groups, group.Group{
-							ID: group.NewID(), Name: name,
-							Kind: group.KindSubscription, URL: subURL,
-							Enabled: true,
-						})
 					}
-				}
-				a.ensureManualLocked()
-				bySource := map[string]string{}
-				for _, g := range a.groups {
-					if g.Kind == group.KindSubscription {
-						bySource[g.Name] = g.ID
-						if u, uerr := url.Parse(g.URL); uerr == nil {
-							bySource[u.Host] = g.ID
-						}
-					}
-				}
-				for _, sn := range st.Nodes {
-					if n, perr := node.ParseLink(sn.Raw); perr == nil && !node.IsInfoNode(n) {
-						n.Source = sn.Source
-						n.GroupID = sn.GroupID
-						if n.GroupID == "" {
-							if gid, ok := bySource[sn.Source]; ok {
-								n.GroupID = gid
-							} else {
-								n.GroupID = group.ManualGroupID
+					a.ensureManualLocked()
+					bySource := map[string]string{}
+					for _, g := range a.groups {
+						if g.Kind == group.KindSubscription {
+							bySource[g.Name] = g.ID
+							if u, uerr := url.Parse(g.URL); uerr == nil {
+								bySource[u.Host] = g.ID
 							}
 						}
-						a.nodes = append(a.nodes, n)
 					}
-				}
-			} else {
-				// Phase-1 format: plain []string of links.
-				var raws []string
-				if json.Unmarshal(data, &raws) == nil {
-					for _, raw := range raws {
-						if n, perr := node.ParseLink(raw); perr == nil && !node.IsInfoNode(n) {
-							n.GroupID = group.ManualGroupID
+					for _, sn := range st.Nodes {
+						if n, perr := node.ParseLink(sn.Raw); perr == nil && !node.IsInfoNode(n) {
+							n.Source = sn.Source
+							n.GroupID = sn.GroupID
+							if n.GroupID == "" {
+								if gid, ok := bySource[sn.Source]; ok {
+									n.GroupID = gid
+								} else {
+									n.GroupID = group.ManualGroupID
+								}
+							}
 							a.nodes = append(a.nodes, n)
+						}
+					}
+				} else {
+					// Phase-1 format: plain []string of links.
+					var raws []string
+					if json.Unmarshal(data, &raws) == nil {
+						for _, raw := range raws {
+							if n, perr := node.ParseLink(raw); perr == nil && !node.IsInfoNode(n) {
+								n.GroupID = group.ManualGroupID
+								a.nodes = append(a.nodes, n)
+							}
 						}
 					}
 				}
@@ -1735,43 +2065,58 @@ func (a *App) loadState() {
 		a.selected = 0
 	}
 	if path, err := configFilePath("settings.json"); err == nil {
-		if data, err := os.ReadFile(path); err == nil {
+		validSettings := func(data []byte) bool {
 			var s settings.Settings
-			if json.Unmarshal(data, &s) == nil {
-				// Fill defaults for keys older files do not have
-				// (booleans would otherwise read as false).
-				var raw map[string]json.RawMessage
-				_ = json.Unmarshal(data, &raw)
-				d := settings.Default()
-				if _, ok := raw["followSystem"]; !ok {
-					s.FollowSystem = d.FollowSystem
+			var raw map[string]json.RawMessage
+			return json.Unmarshal(data, &s) == nil &&
+				json.Unmarshal(data, &raw) == nil && raw != nil
+		}
+		if data, recovered, bothCorrupt, ok := readStateWithBackup(path, validSettings); ok || bothCorrupt {
+			noteRecovery("settings.json", recovered, bothCorrupt)
+			if ok {
+				var s settings.Settings
+				if json.Unmarshal(data, &s) == nil {
+					// Fill defaults for keys older files do not have
+					// (booleans would otherwise read as false).
+					var raw map[string]json.RawMessage
+					_ = json.Unmarshal(data, &raw)
+					d := settings.Default()
+					if _, ok := raw["followSystem"]; !ok {
+						s.FollowSystem = d.FollowSystem
+					}
+					if _, ok := raw["closeToTray"]; !ok {
+						s.CloseToTray = d.CloseToTray
+					}
+					if _, ok := raw["bypassLan"]; !ok {
+						s.BypassLAN = d.BypassLAN
+					}
+					if _, ok := raw["dnsCache"]; !ok {
+						s.DNSCache = d.DNSCache
+					}
+					if _, ok := raw["ruleSetAutoUpdate"]; !ok {
+						s.RuleSetAutoUpdate = d.RuleSetAutoUpdate
+					}
+					if _, ok := raw["autoCheckUpdate"]; !ok {
+						s.AutoCheckUpdate = d.AutoCheckUpdate
+					}
+					if _, ok := raw["backupDnsEnabled"]; !ok {
+						s.BackupDNSEnabled = true
+					}
+					s.Normalize()
+					a.settings = s
 				}
-				if _, ok := raw["closeToTray"]; !ok {
-					s.CloseToTray = d.CloseToTray
-				}
-				if _, ok := raw["bypassLan"]; !ok {
-					s.BypassLAN = d.BypassLAN
-				}
-				if _, ok := raw["dnsCache"]; !ok {
-					s.DNSCache = d.DNSCache
-				}
-				if _, ok := raw["ruleSetAutoUpdate"]; !ok {
-					s.RuleSetAutoUpdate = d.RuleSetAutoUpdate
-				}
-				if _, ok := raw["autoCheckUpdate"]; !ok {
-					s.AutoCheckUpdate = d.AutoCheckUpdate
-				}
-				if _, ok := raw["backupDnsEnabled"]; !ok {
-					s.BackupDNSEnabled = true
-				}
-				s.Normalize()
-				a.settings = s
 			}
 		}
 	}
 	if path, err := configFilePath("traffic.json"); err == nil {
-		if data, err := os.ReadFile(path); err == nil {
-			_ = a.traffic.Unmarshal(data)
+		validTraffic := func(data []byte) bool {
+			return traffic.New().Unmarshal(data) == nil
+		}
+		if data, recovered, bothCorrupt, ok := readStateWithBackup(path, validTraffic); ok || bothCorrupt {
+			noteRecovery("traffic.json", recovered, bothCorrupt)
+			if ok {
+				_ = a.traffic.Unmarshal(data)
+			}
 		}
 	}
 	a.loadDelays()
