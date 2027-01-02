@@ -756,6 +756,7 @@ function normalizeSettings(s) {
   s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
   s.tunMtuAuto = bool(s.tunMtuAuto, false);
   s.tunStrictRoute = bool(s.tunStrictRoute, false);
+  // UDP NAT / HY2 高级项已隐藏：默认值后台保留自动
   s.tunUdpTimeoutSec = [60,180,300,600].includes(s.tunUdpTimeoutSec) ? s.tunUdpTimeoutSec : 300;
   s.tunUdpNatMax = [0,4096,8192,16384].includes(s.tunUdpNatMax) ? s.tunUdpNatMax : 0;
   s.tunUdpFiltering = ["endpoint_independent","address_dependent","address_and_port_dependent"].includes(s.tunUdpFiltering) ? s.tunUdpFiltering : "endpoint_independent";
@@ -2596,12 +2597,6 @@ $("takeoverMode").onchange = () => run(async () => { if (!settings) return; sett
 $("tunMtu").onchange = () => run(async () => { if (!settings) return; settings.tunMtu = parseInt($("tunMtu").value, 10); await saveSettings(); });
 bindSwitch("tunMtuAuto", "tunMtuAuto");
 bindSwitch("tunStrictRoute", "tunStrictRoute");
-$("tunUdpTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.tunUdpTimeoutSec = parseInt($("tunUdpTimeoutSec").value, 10); await saveSettings(); });
-$("tunUdpNatMax").onchange = () => run(async () => { if (!settings) return; settings.tunUdpNatMax = parseInt($("tunUdpNatMax").value, 10); await saveSettings(); });
-$("tunUdpFiltering").onchange = () => run(async () => { if (!settings) return; settings.tunUdpFiltering = $("tunUdpFiltering").value; await saveSettings(); });
-$("hy2BbrProfile").onchange = () => run(async () => { if (!settings) return; settings.hy2BbrProfile = $("hy2BbrProfile").value; await saveSettings(); });
-bindNumber("hy2UpMbps", "hy2UpMbps", 0, 10000);
-bindNumber("hy2DownMbps", "hy2DownMbps", 0, 10000);
 $("frontBandwidthBtn").onclick = () => run(async () => {
   const btn = $("frontBandwidthBtn"), out = $("frontBandwidthResult");
   btn.disabled = true; out.hidden = false; out.textContent = t("frontBandwidthRunning");
@@ -2725,12 +2720,6 @@ function syncSettingsUI() {
   $("tunMtu").value = String(settings.tunMtu);
   $("tunMtuAuto").checked = !!settings.tunMtuAuto;
   $("tunStrictRoute").checked = !!settings.tunStrictRoute;
-  $("tunUdpTimeoutSec").value = String(settings.tunUdpTimeoutSec);
-  $("tunUdpNatMax").value = String(settings.tunUdpNatMax);
-  $("tunUdpFiltering").value = settings.tunUdpFiltering;
-  $("hy2BbrProfile").value = settings.hy2BbrProfile || "";
-  $("hy2UpMbps").value = settings.hy2UpMbps;
-  $("hy2DownMbps").value = settings.hy2DownMbps;
   $("autoStart").checked = settings.autoStart;
   $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;

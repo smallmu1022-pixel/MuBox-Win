@@ -401,30 +401,6 @@
           <span class="switch"><input type="checkbox" id="tunStrictRoute" /><span class="track"></span></span>
         </label>
         <div class="editRow">
-          <span class="rowText"><span data-i18n="tunUdpTimeout">UDP NAT 超时</span><span class="rowSub" data-i18n="tunUdpTimeoutSub">UDP 映射保留时长，默认 300 秒，重连生效</span></span>
-          <select id="tunUdpTimeoutSec"><option value="60">60s</option><option value="180">180s</option><option value="300">300s</option><option value="600">600s</option></select>
-        </div>
-        <div class="editRow">
-          <span class="rowText"><span data-i18n="tunUdpNatMax">UDP NAT 会话上限</span><span class="rowSub" data-i18n="tunUdpNatMaxSub">默认自动（按内存 4096–16384），重连生效</span></span>
-          <select id="tunUdpNatMax"><option value="0" data-i18n="tunUdpNatAuto">自动</option><option value="4096">4096</option><option value="8192">8192</option><option value="16384">16384</option></select>
-        </div>
-        <div class="editRow">
-          <span class="rowText"><span data-i18n="tunUdpFiltering">UDP NAT 过滤</span><span class="rowSub" data-i18n="tunUdpFilteringSub">默认端点无关（兼容性最好），重连生效</span></span>
-          <select id="tunUdpFiltering"><option value="endpoint_independent" data-i18n="udpFilterEndpoint">端点无关</option><option value="address_dependent" data-i18n="udpFilterAddress">地址相关</option><option value="address_and_port_dependent" data-i18n="udpFilterAddrPort">地址+端口相关</option></select>
-        </div>
-        <div class="editRow">
-          <span class="rowText"><span data-i18n="hy2Bbr">HY2 BBR 档位</span><span class="rowSub" data-i18n="hy2BbrSub">仅对未自带档位的 Hysteria2 节点生效，节点自带值优先，默认跟随节点，重连生效</span></span>
-          <select id="hy2BbrProfile"><option value="" data-i18n="hy2BbrFollow">跟随节点</option><option value="conservative">conservative</option><option value="standard">standard</option><option value="aggressive">aggressive</option></select>
-        </div>
-        <div class="editRow">
-          <span class="rowText"><span data-i18n="hy2Up">HY2 上行带宽 (Mbps)</span><span class="rowSub" data-i18n="hy2BandwidthSub">0 = 跟随节点/BBR；上下行都填会启用 Brutal 拥塞控制，节点自带值优先，重连生效</span></span>
-          <input id="hy2UpMbps" type="number" min="0" max="10000" value="0" />
-        </div>
-        <div class="editRow">
-          <span class="rowText"><span data-i18n="hy2Down">HY2 下行带宽 (Mbps)</span><span class="rowSub" data-i18n="hy2BandwidthSub">0 = 跟随节点/BBR；上下行都填会启用 Brutal 拥塞控制，节点自带值优先，重连生效</span></span>
-          <input id="hy2DownMbps" type="number" min="0" max="10000" value="0" />
-        </div>
-        <div class="editRow">
           <span class="rowText"><span data-i18n="frontBandwidth">前置带宽测速</span><span class="rowSub" data-i18n="frontBandwidthSub">连接链式代理后手动测每个前置经出口的下载速率（每前置约 8MB），只推荐不自动切换</span></span>
           <button id="frontBandwidthBtn" class="smallBtn" type="button" data-i18n="frontBandwidthRun">开始测速</button>
         </div>
