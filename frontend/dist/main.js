@@ -129,9 +129,19 @@ const I18N = {
     defaultRule: "默认规则", defaultRuleSub: "未命中任何规则时的处理（智能分流）",
     ruleDirect: "直连", ruleProxy: "代理", ruleBlock: "拦截",
     delayTestUrl: "延迟测试地址", delayTestUrlSub: "测速时请求的地址，返回 204 视为可达",
-    tunStack: "TUN 协议栈", tunStackSub: "吞吐对比档位，修改后断开重连生效",
-    tunStackDefault: "默认新栈（推荐）", tunStackSystem: "system 旧栈",
     tunMtu: "TUN MTU", tunMtuSub: "吞吐对比档位，修改后断开重连生效",
+    tunMtuAuto: "MTU 自动探测", tunMtuAutoSub: "连接时按物理网卡 MTU 推算（1500 网卡 = 1400），探测不到回退 1400，默认关，重连生效",
+    tunStrictRoute: "严格路由防泄漏", tunStrictRouteSub: "strict_route：拦截 TUN 外流量防 DNS 泄漏；个别电脑会连不上网，默认关，重连生效",
+    tunUdpTimeout: "UDP NAT 超时", tunUdpTimeoutSub: "UDP 映射保留时长，默认 300 秒，重连生效",
+    tunUdpNatMax: "UDP NAT 会话上限", tunUdpNatMaxSub: "默认自动（按内存 4096–16384），重连生效", tunUdpNatAuto: "自动",
+    tunUdpFiltering: "UDP NAT 过滤", tunUdpFilteringSub: "默认端点无关（兼容性最好），重连生效",
+    udpFilterEndpoint: "端点无关", udpFilterAddress: "地址相关", udpFilterAddrPort: "地址+端口相关",
+    hy2Bbr: "HY2 BBR 档位", hy2BbrSub: "仅对未自带档位的 Hysteria2 节点生效，节点自带值优先，默认跟随节点，重连生效", hy2BbrFollow: "跟随节点",
+    hy2Up: "HY2 上行带宽 (Mbps)", hy2Down: "HY2 下行带宽 (Mbps)",
+    hy2BandwidthSub: "0 = 跟随节点/BBR；上下行都填会启用 Brutal 拥塞控制，节点自带值优先，重连生效",
+    frontBandwidth: "前置带宽测速", frontBandwidthSub: "连接链式代理后手动测每个前置经出口的下载速率（每前置约 8MB），只推荐不自动切换",
+    frontBandwidthRun: "开始测速", frontBandwidthRunning: "测速中…（逐个前置下载约 8MB）",
+    frontBandwidthLine: "{name}：{mbps} Mbps", frontBandwidthFail: "{name}：失败（{err}）",
     blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
     bypassLan: "绕过局域网", bypassLanSub: "局域网 / 私有地址直连",
     icmpEcho: "ICMP Echo 分流", icmpEchoSub: "处理 Ping（ICMP Echo）流量，改动需重连生效",
@@ -305,9 +315,19 @@ const I18N = {
     defaultRule: "Default Rule", defaultRuleSub: "For traffic matching no rule (smart routing)",
     ruleDirect: "Direct", ruleProxy: "Proxy", ruleBlock: "Block",
     delayTestUrl: "Delay Test URL", delayTestUrlSub: "URL requested by delay tests; 204 means reachable",
-    tunStack: "TUN Stack", tunStackSub: "Throughput A/B option; disconnect and reconnect to apply",
-    tunStackDefault: "Default new stack (recommended)", tunStackSystem: "system (old stack)",
     tunMtu: "TUN MTU", tunMtuSub: "Throughput A/B option; disconnect and reconnect to apply",
+    tunMtuAuto: "MTU Auto-Probe", tunMtuAutoSub: "Derive from the physical adapter MTU at connect (1500 adapter = 1400); falls back to 1400; off by default; reconnect to apply",
+    tunStrictRoute: "Strict Route (Anti-Leak)", tunStrictRouteSub: "strict_route blocks traffic outside the TUN against DNS leaks; may break connectivity on some PCs; off by default; reconnect to apply",
+    tunUdpTimeout: "UDP NAT Timeout", tunUdpTimeoutSub: "How long UDP mappings are kept; default 300s; reconnect to apply",
+    tunUdpNatMax: "UDP NAT Session Cap", tunUdpNatMaxSub: "Auto by default (4096-16384 by memory); reconnect to apply", tunUdpNatAuto: "Auto",
+    tunUdpFiltering: "UDP NAT Filtering", tunUdpFilteringSub: "Endpoint-independent by default (best compatibility); reconnect to apply",
+    udpFilterEndpoint: "Endpoint-independent", udpFilterAddress: "Address-dependent", udpFilterAddrPort: "Address+port-dependent",
+    hy2Bbr: "HY2 BBR Profile", hy2BbrSub: "Only for Hysteria2 nodes without their own profile; node values win; follows the node by default; reconnect to apply", hy2BbrFollow: "Follow node",
+    hy2Up: "HY2 Up Bandwidth (Mbps)", hy2Down: "HY2 Down Bandwidth (Mbps)",
+    hy2BandwidthSub: "0 = follow node/BBR; setting both enables Brutal congestion control; node values win; reconnect to apply",
+    frontBandwidth: "Front Bandwidth Test", frontBandwidthSub: "After connecting a chain, manually measure each front's download rate through the exit (about 8 MB per front); recommends only, never auto-switches",
+    frontBandwidthRun: "Run Test", frontBandwidthRunning: "Testing... (downloading about 8 MB per front)",
+    frontBandwidthLine: "{name}: {mbps} Mbps", frontBandwidthFail: "{name}: failed ({err})",
     blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
     bypassLan: "Bypass LAN", bypassLanSub: "LAN / private addresses go direct",
     icmpEcho: "ICMP Echo Routing", icmpEchoSub: "Handle Ping (ICMP Echo) traffic; reconnect to apply",
@@ -649,8 +669,16 @@ function normalizeSettings(s) {
   delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
-  s.tunStack = ["default","system"].includes(s.tunStack) ? s.tunStack : "default";
+  delete s.tunStack; // 已删除旧栈选项：旧存档残留值一律丢弃（新栈唯一）
   s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
+  s.tunMtuAuto = bool(s.tunMtuAuto, false);
+  s.tunStrictRoute = bool(s.tunStrictRoute, false);
+  s.tunUdpTimeoutSec = [60,180,300,600].includes(s.tunUdpTimeoutSec) ? s.tunUdpTimeoutSec : 300;
+  s.tunUdpNatMax = [0,4096,8192,16384].includes(s.tunUdpNatMax) ? s.tunUdpNatMax : 0;
+  s.tunUdpFiltering = ["endpoint_independent","address_dependent","address_and_port_dependent"].includes(s.tunUdpFiltering) ? s.tunUdpFiltering : "endpoint_independent";
+  s.hy2BbrProfile = ["","conservative","standard","aggressive"].includes(s.hy2BbrProfile) ? s.hy2BbrProfile : "";
+  s.hy2UpMbps = Math.min(10000, Math.max(0, Math.round(num(s.hy2UpMbps, 0))));
+  s.hy2DownMbps = Math.min(10000, Math.max(0, Math.round(num(s.hy2DownMbps, 0))));
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
   s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
@@ -2440,8 +2468,28 @@ $("autoStartNoConnect").onchange = () => run(async () => {
 });
 bindSwitch("startMinimized", "startMinimized");
 $("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
-$("tunStack").onchange = () => run(async () => { if (!settings) return; settings.tunStack = $("tunStack").value; await saveSettings(); });
 $("tunMtu").onchange = () => run(async () => { if (!settings) return; settings.tunMtu = parseInt($("tunMtu").value, 10); await saveSettings(); });
+bindSwitch("tunMtuAuto", "tunMtuAuto");
+bindSwitch("tunStrictRoute", "tunStrictRoute");
+$("tunUdpTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.tunUdpTimeoutSec = parseInt($("tunUdpTimeoutSec").value, 10); await saveSettings(); });
+$("tunUdpNatMax").onchange = () => run(async () => { if (!settings) return; settings.tunUdpNatMax = parseInt($("tunUdpNatMax").value, 10); await saveSettings(); });
+$("tunUdpFiltering").onchange = () => run(async () => { if (!settings) return; settings.tunUdpFiltering = $("tunUdpFiltering").value; await saveSettings(); });
+$("hy2BbrProfile").onchange = () => run(async () => { if (!settings) return; settings.hy2BbrProfile = $("hy2BbrProfile").value; await saveSettings(); });
+bindNumber("hy2UpMbps", "hy2UpMbps", 0, 10000);
+bindNumber("hy2DownMbps", "hy2DownMbps", 0, 10000);
+$("frontBandwidthBtn").onclick = () => run(async () => {
+  const btn = $("frontBandwidthBtn"), out = $("frontBandwidthResult");
+  btn.disabled = true; out.hidden = false; out.textContent = t("frontBandwidthRunning");
+  try {
+    const report = await App().MeasureFrontBandwidth();
+    const lines = (report.results || []).map((r) => r.error
+      ? t("frontBandwidthFail", { name: r.name, err: r.error })
+      : t("frontBandwidthLine", { name: r.name, mbps: r.mbps.toFixed(1) }));
+    if (report.message) lines.push(report.message);
+    out.textContent = lines.join("\n");
+    out.style.whiteSpace = "pre-line";
+  } finally { btn.disabled = false; }
+});
 $("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
 $("saveCustomRules").onclick = () => run(async () => {
   if (!settings) return;
@@ -2549,8 +2597,15 @@ function syncSettingsUI() {
   $("backupDns").value = settings.backupDns;
   $("dnsStrategy").value = settings.dnsStrategy;
   $("takeoverMode").value = settings.takeoverMode;
-  $("tunStack").value = settings.tunStack;
   $("tunMtu").value = String(settings.tunMtu);
+  $("tunMtuAuto").checked = !!settings.tunMtuAuto;
+  $("tunStrictRoute").checked = !!settings.tunStrictRoute;
+  $("tunUdpTimeoutSec").value = String(settings.tunUdpTimeoutSec);
+  $("tunUdpNatMax").value = String(settings.tunUdpNatMax);
+  $("tunUdpFiltering").value = settings.tunUdpFiltering;
+  $("hy2BbrProfile").value = settings.hy2BbrProfile || "";
+  $("hy2UpMbps").value = settings.hy2UpMbps;
+  $("hy2DownMbps").value = settings.hy2DownMbps;
   $("autoStart").checked = settings.autoStart;
   $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;

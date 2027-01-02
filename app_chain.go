@@ -37,12 +37,11 @@ func selectDetourMember(member, secret string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := clashHTTPClient(2 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	drainClose(resp.Body, 4096)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("clash_api select %s: HTTP %d", member, resp.StatusCode)
 	}
@@ -220,23 +219,24 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 
 // clashNow returns the "now" member of a clash_api proxy group.
 func clashNow(group, secret string) string {
-	client := &http.Client{Timeout: 800 * time.Millisecond}
 	req, err := clashRequest(http.MethodGet, "http://127.0.0.1:9090/proxies/"+group, secret, nil)
 	if err != nil {
 		return ""
 	}
-	resp, err := client.Do(req)
+	resp, err := clashHTTPClient(800 * time.Millisecond).Do(req)
 	if err != nil {
 		return ""
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		drainClose(resp.Body, 4096)
 		return ""
 	}
 	var body struct {
 		Now string `json:"now"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+	decodeErr := json.NewDecoder(resp.Body).Decode(&body)
+	drainClose(resp.Body, 4096)
+	if decodeErr != nil {
 		return ""
 	}
 	return strings.TrimSpace(body.Now)

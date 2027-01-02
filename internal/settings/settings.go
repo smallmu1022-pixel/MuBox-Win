@@ -37,15 +37,25 @@ const (
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
 	// sing-box 1.15: sing-tun ships a new TCP/IP stack used when
-	// the deprecated "stack" option is absent; stack:"system"
-	// selects the old system stack. gvisor/mixed need the
-	// with_gvisor build tag (not in our build) and would only
-	// warn + fall back, so they are NOT offered as档位.
-	DefaultTunStack     = "default" // new sing-tun stack, no stack field written
-	DefaultTunMTU       = 1400      // current TUN MTU
-	DNSStrategyAuto     = "auto"
-	DNSStrategyIPv4Only = "ipv4_only"
-	DNSStrategyIPv6Only = "ipv6_only"
+	// the deprecated "stack" option is absent. Batch 3: only
+	// the new stack remains — the old system stack
+	// option/setting/code are deleted, and a stale tunStack
+	// key in an old settings file is ignored on load (never
+	// written back), so an old "system" value migrates to the
+	// new stack without crashing.
+	DefaultTunMTU        = 1400 // current TUN MTU
+	DefaultTunUDPTimeout = 300  // seconds; kernel default udp_timeout 5m
+	DefaultUDPFiltering  = "endpoint_independent"
+	UDPFilteringEndpoint = "endpoint_independent"
+	UDPFilteringAddress  = "address_dependent"
+	UDPFilteringAddrPort = "address_and_port_dependent"
+	Hy2BBRConservative   = "conservative"
+	Hy2BBRStandard       = "standard"
+	Hy2BBRAggressive     = "aggressive"
+	MaxHy2Mbps           = 10000
+	DNSStrategyAuto      = "auto"
+	DNSStrategyIPv4Only  = "ipv4_only"
+	DNSStrategyIPv6Only  = "ipv6_only"
 )
 
 // ProcessExit pins one process to a named exit node (smart mode only).
@@ -135,13 +145,39 @@ type Settings struct {
 	// candidates gain the same merged view. Display only — nodes,
 	// groups and subscription updates stay per-group.
 	MergedSubscriptions bool `json:"mergedSubscriptions"`
-	// Throughput A/B knobs (Beta5, Liu speed-test round). Defaults
-	// equal the previous hard-coded behaviour exactly: default
-	// (new sing-tun) stack, MTU 1400. Changing either needs a
-	// reconnect to take effect. (Stale keys from removed knobs in
-	// old settings files are ignored on load.)
-	TunStack string `json:"tunStack"` // default (new sing-tun stack) | system (old stack)
-	TunMTU   int    `json:"tunMtu"`   // 1280|1400|1500
+	// TUN + throughput knobs (batch 3). Every default equals
+	// the previous hard-coded behaviour exactly; each knob is
+	// an opt-in A/B档位 and needs a reconnect to take effect.
+	// TunMTU 1280|1400|1500 manual档位; TunMTUAuto probes the
+	// physical interface MTU at connect time instead (default
+	// OFF, fallback 1400, manual档位 untouched).
+	TunMTU     int  `json:"tunMtu"` // 1280|1400|1500
+	TunMTUAuto bool `json:"tunMtuAuto"`
+	// TunStrictRoute writes strict_route:true (Windows WFP
+	// anti-leak). Default OFF: on Liu's PC it blocked the
+	// core's own egress (2026-12-23, connected but no
+	// webpage), so it stays an explicit opt-in test档位,
+	// never a new default.
+	TunStrictRoute bool `json:"tunStrictRoute"`
+	// TunUDPTimeoutSec is the TUN UDP NAT expiration
+	// (udp_timeout): 60|180|300|600, default 300 = kernel 5m.
+	TunUDPTimeoutSec int `json:"tunUdpTimeoutSec"`
+	// TunUDPNATMax caps UDP NAT sessions (udp_nat_max);
+	// 0 = kernel auto (4096..16384 by memory), else
+	// 4096|8192|16384.
+	TunUDPNATMax int `json:"tunUdpNatMax"`
+	// TunUDPFiltering is udp_filtering; udp_mapping stays
+	// endpoint_independent always (the old
+	// endpoint_independent_nat flag is a no-op since 1.14).
+	TunUDPFiltering string `json:"tunUdpFiltering"`
+	// Hysteria2 congestion档位, applied only where the node
+	// itself does not specify the field (node values win).
+	// Hy2BBRProfile "" = node/kernel default (standard);
+	// Hy2Up/DownMbps 0 = node value / BBR (setting both >0
+	// switches nodes without bandwidth to Hysteria Brutal CC).
+	Hy2BBRProfile string `json:"hy2BbrProfile"`
+	Hy2UpMbps     int    `json:"hy2UpMbps"`
+	Hy2DownMbps   int    `json:"hy2DownMbps"`
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -256,7 +292,8 @@ func Default() Settings {
 		DNSStrategy:  DefaultDNSStrategy,
 		DelayTestURL: DefaultDelayTestURL,
 		TakeoverMode: "tun", DNSTimeoutSec: 10,
-		TunStack: DefaultTunStack, TunMTU: DefaultTunMTU,
+		TunMTU: DefaultTunMTU, TunUDPTimeoutSec: DefaultTunUDPTimeout,
+		TunUDPFiltering: DefaultUDPFiltering,
 	}
 }
 
@@ -397,23 +434,39 @@ func (s *Settings) Normalize() {
 	default:
 		s.TakeoverMode = "tun"
 	}
-	// Throughput A/B knobs: old files lack the fields (zero
-	// values) and any illegal value falls back to the previous
+	// TUN/throughput knobs: old files lack the fields (zero
+	// values; a stale tunStack key is simply not a field any
+	// more) and any illegal value falls back to the previous
 	// hard-coded behaviour, never to an untested档位.
-	s.TunStack = strings.ToLower(strings.TrimSpace(s.TunStack))
-	switch s.TunStack {
-	case "default", "system":
-	default:
-		// Includes stale gvisor/mixed values: without with_gvisor
-		// they would silently fall back in the kernel, so the
-		// setting itself falls back to default explicitly.
-		s.TunStack = DefaultTunStack
-	}
 	switch s.TunMTU {
 	case 1280, 1400, 1500:
 	default:
 		s.TunMTU = DefaultTunMTU
 	}
+	switch s.TunUDPTimeoutSec {
+	case 60, 180, 300, 600:
+	default:
+		s.TunUDPTimeoutSec = DefaultTunUDPTimeout
+	}
+	switch s.TunUDPNATMax {
+	case 0, 4096, 8192, 16384:
+	default:
+		s.TunUDPNATMax = 0
+	}
+	s.TunUDPFiltering = strings.ToLower(strings.TrimSpace(s.TunUDPFiltering))
+	switch s.TunUDPFiltering {
+	case UDPFilteringEndpoint, UDPFilteringAddress, UDPFilteringAddrPort:
+	default:
+		s.TunUDPFiltering = DefaultUDPFiltering
+	}
+	s.Hy2BBRProfile = strings.ToLower(strings.TrimSpace(s.Hy2BBRProfile))
+	switch s.Hy2BBRProfile {
+	case "", Hy2BBRConservative, Hy2BBRStandard, Hy2BBRAggressive:
+	default:
+		s.Hy2BBRProfile = ""
+	}
+	s.Hy2UpMbps = clampHy2Mbps(s.Hy2UpMbps)
+	s.Hy2DownMbps = clampHy2Mbps(s.Hy2DownMbps)
 	switch s.DNSTimeoutSec {
 	case 3, 5, 10, 20:
 	default:
@@ -551,16 +604,7 @@ func (s *Settings) Normalize() {
 	}
 }
 
-// EffectiveTunStack returns the whitelisted TUN stack even when
-// Normalize has not run (connect log / configgen input).
-func (s Settings) EffectiveTunStack() string {
-	if strings.EqualFold(strings.TrimSpace(s.TunStack), "system") {
-		return "system"
-	}
-	return DefaultTunStack
-}
-
-// EffectiveTunMTU returns the whitelisted TUN MTU.
+// EffectiveTunMTU returns the whitelisted manual TUN MTU.
 func (s Settings) EffectiveTunMTU() int {
 	switch s.TunMTU {
 	case 1280, 1500:
@@ -569,6 +613,65 @@ func (s Settings) EffectiveTunMTU() int {
 		return DefaultTunMTU
 	}
 }
+
+// EffectiveTunUDPTimeoutSec returns the whitelisted UDP NAT
+// timeout even when Normalize has not run.
+func (s Settings) EffectiveTunUDPTimeoutSec() int {
+	switch s.TunUDPTimeoutSec {
+	case 60, 180, 600:
+		return s.TunUDPTimeoutSec
+	default:
+		return DefaultTunUDPTimeout
+	}
+}
+
+// EffectiveTunUDPNATMax returns the whitelisted NAT session cap
+// (0 = kernel auto).
+func (s Settings) EffectiveTunUDPNATMax() int {
+	switch s.TunUDPNATMax {
+	case 4096, 8192, 16384:
+		return s.TunUDPNATMax
+	default:
+		return 0
+	}
+}
+
+// EffectiveTunUDPFiltering returns the whitelisted UDP NAT
+// filtering behaviour.
+func (s Settings) EffectiveTunUDPFiltering() string {
+	switch strings.ToLower(strings.TrimSpace(s.TunUDPFiltering)) {
+	case UDPFilteringAddress, UDPFilteringAddrPort:
+		return strings.ToLower(strings.TrimSpace(s.TunUDPFiltering))
+	default:
+		return DefaultUDPFiltering
+	}
+}
+
+// EffectiveHy2BBRProfile returns the whitelisted HY2 BBR
+// profile ("" = node/kernel default).
+func (s Settings) EffectiveHy2BBRProfile() string {
+	switch strings.ToLower(strings.TrimSpace(s.Hy2BBRProfile)) {
+	case Hy2BBRConservative, Hy2BBRStandard, Hy2BBRAggressive:
+		return strings.ToLower(strings.TrimSpace(s.Hy2BBRProfile))
+	default:
+		return ""
+	}
+}
+
+func clampHy2Mbps(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > MaxHy2Mbps {
+		return MaxHy2Mbps
+	}
+	return v
+}
+
+// EffectiveHy2UpMbps / EffectiveHy2DownMbps return the clamped
+// HY2 bandwidth档位 (0 = node value / BBR).
+func (s Settings) EffectiveHy2UpMbps() int   { return clampHy2Mbps(s.Hy2UpMbps) }
+func (s Settings) EffectiveHy2DownMbps() int { return clampHy2Mbps(s.Hy2DownMbps) }
 
 // FrontNamesFor returns the saved chain fronts for one exit node.
 func (s Settings) FrontNamesFor(exitName string) []string {

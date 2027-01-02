@@ -1495,9 +1495,9 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 	for time.Now().Before(deadline) {
 		req, rerr := clashRequest(http.MethodGet, client.BaseURL+"/proxies", secret, nil)
 		if rerr == nil {
-			resp, herr := (&http.Client{Timeout: time.Second}).Do(req)
+			resp, herr := clashHTTPClient(time.Second).Do(req)
 			if herr == nil {
-				resp.Body.Close()
+				drainClose(resp.Body, 4096)
 				if resp.StatusCode == http.StatusOK {
 					ready = true
 					break

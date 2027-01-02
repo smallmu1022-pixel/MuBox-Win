@@ -68,11 +68,24 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+// sharedTransport pools clash_api connections across every
+// probe: a full-group delay test fires hundreds of requests at
+// one loopback controller, and per-probe transports (or an
+// undrained body) turned each into a fresh TCP handshake.
+var sharedTransport = &http.Transport{
+	MaxIdleConns:        32,
+	MaxIdleConnsPerHost: 32,
+	IdleConnTimeout:     90 * time.Second,
+}
+
 func (c *Client) httpClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: time.Duration(c.timeoutMs()+1500) * time.Millisecond}
+	return &http.Client{
+		Timeout:   time.Duration(c.timeoutMs()+1500) * time.Millisecond,
+		Transport: sharedTransport,
+	}
 }
 
 // MaxTimeoutMs bounds the probe timeout: the core clash_api delay
@@ -140,8 +153,11 @@ func (c *Client) TestOne(ctx context.Context, tag string) (int, error) {
 		}
 		return -1, err
 	}
-	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	// Drain any remainder so the connection returns to the
+	// shared pool for the next probe.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg := strings.TrimSpace(string(body))
 		if msg != "" {

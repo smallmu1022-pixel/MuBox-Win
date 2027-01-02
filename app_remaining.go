@@ -6,7 +6,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -358,20 +357,15 @@ func probeViaProxyErrTimeout(port int, testURL string, timeout time.Duration) er
 	if testURL == "" {
 		testURL = "https://www.gstatic.com/generate_204"
 	}
-	proxyURL, err := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
-	if err != nil {
-		return err
-	}
-	client := &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
-	}
+	// Shared per-port pool: repeated chain/health probes reuse
+	// the pooled connection through the mixed inbound instead
+	// of paying a fresh handshake chain every probe.
+	client := &http.Client{Timeout: timeout, Transport: proxyTransport(port)}
 	resp, err := client.Get(testURL)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	drainClose(resp.Body, 4096)
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		return fmt.Errorf("probe HTTP %d", resp.StatusCode)
 	}

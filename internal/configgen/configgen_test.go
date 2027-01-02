@@ -34,8 +34,15 @@ func TestGenerateGlobalTUN(t *testing.T) {
 	if tun["type"] != "tun" || tun["auto_route"] != true || tun["strict_route"] != false {
 		t.Fatalf("tun inbound wrong: %v", tun)
 	}
-	if tun["interface_name"] != "MuBox" || tun["endpoint_independent_nat"] != true {
-		t.Fatalf("tun adapter must be the stable MuBox name with endpoint-independent NAT: %v", tun)
+	if tun["interface_name"] != "MuBox" || tun["udp_mapping"] != "endpoint_independent" ||
+		tun["udp_filtering"] != "endpoint_independent" || tun["udp_timeout"] != "300s" {
+		t.Fatalf("tun adapter must be the stable MuBox name with endpoint-independent UDP NAT: %v", tun)
+	}
+	if _, has := tun["stack"]; has {
+		t.Fatalf("tun must never write a stack field (new sing-tun stack only): %v", tun)
+	}
+	if _, has := tun["endpoint_independent_nat"]; has {
+		t.Fatalf("endpoint_independent_nat is a no-op since 1.14 and must not be emitted: %v", tun)
 	}
 	mixed := inbounds[1].(map[string]any)
 	if mixed["listen_port"] != float64(2080) || mixed["listen"] != "127.0.0.1" {

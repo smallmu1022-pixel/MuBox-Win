@@ -176,6 +176,11 @@ type App struct {
 	// the earlier one with stale data). Guarded by subUpdateMu.
 	subUpdateMu sync.Mutex
 	subUpdating map[string]bool
+	// frontBWmu is the manual front-bandwidth single-flight gate.
+	frontBWmu sync.Mutex
+	// activeTunMTU is the MTU the running config was built
+	// with (manual档位 or auto-probed), for the connect log.
+	activeTunMTU int
 }
 
 func NewApp() *App {
@@ -899,6 +904,21 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 	if serr != nil {
 		return nil, nil, nil, serr
 	}
+	// TUN MTU: manual档位 by default; auto-probe only when
+	// enabled (default off), falling back to 1400 with the
+	// reason in the log either way so a speed run can be
+	// matched to the exact MTU that was applied.
+	tunMTU := a.settings.EffectiveTunMTU()
+	if a.settings.TunMTUAuto {
+		probed, iface := probeAutoTunMTU()
+		tunMTU = probed
+		if iface != "" {
+			a.logLocked(fmt.Sprintf("tun_mtu_auto iface=%s applied=%d", iface, probed))
+		} else {
+			a.logLocked("tun_mtu_auto fallback=1400 (no usable physical interface)")
+		}
+	}
+	a.activeTunMTU = tunMTU
 	cfg, err := configgen.Generate(exit, configgen.Options{
 		MixedPort:       a.settings.ProxyPort,
 		MixedListen:     mixedListen,
@@ -935,8 +955,14 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 		BlockProcesses:     a.settings.BlockProcesses,
 		CustomRules:        customRulesForConfig(a.settings.CustomRules),
 		DNSTimeoutSec:      a.settings.DNSTimeoutSec,
-		TunStack:           a.settings.EffectiveTunStack(),
-		TunMTU:             a.settings.EffectiveTunMTU(),
+		TunMTU:             tunMTU,
+		TunStrictRoute:     a.settings.TunStrictRoute,
+		TunUDPTimeoutSec:   a.settings.EffectiveTunUDPTimeoutSec(),
+		TunUDPNATMax:       a.settings.EffectiveTunUDPNATMax(),
+		TunUDPFiltering:    a.settings.EffectiveTunUDPFiltering(),
+		Hy2BBRProfile:      a.settings.EffectiveHy2BBRProfile(),
+		Hy2UpMbps:          a.settings.EffectiveHy2UpMbps(),
+		Hy2DownMbps:        a.settings.EffectiveHy2DownMbps(),
 	})
 	return cfg, frontNames, pinnedHosts, err
 }
@@ -1031,9 +1057,9 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	if a.activeMode == settings.ModeSmart {
 		modeName = "智能分流"
 	}
-	// Throughput A/B档位 in the connect line so Liu's speed-test
-	// runs can be matched to the exact stack/MTU档位.
-	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d tun_stack=%s tun_mtu=%d", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds(), a.settings.EffectiveTunStack(), a.settings.EffectiveTunMTU()))
+	// TUN档位 in the connect line so speed-test runs can be
+	// matched to the exact MTU/strict-route档位 applied.
+	a.logLocked(fmt.Sprintf("connected mode=%s takeover=%s total_ms=%d tun_mtu=%d tun_mtu_auto=%v strict_route=%v udp_timeout=%ds", a.activeMode, a.settings.TakeoverMode, time.Since(connectStart).Milliseconds(), a.activeTunMTU, a.settings.TunMTUAuto, a.settings.TunStrictRoute, a.settings.EffectiveTunUDPTimeoutSec()))
 	if a.settings.TakeoverMode == "proxy" {
 		// Pure proxy only listens on the mixed port: browsers
 		// show no traffic in core.log until pointed at it.
@@ -1262,7 +1288,7 @@ func fetchExitIP(client *http.Client, endpoints []string) (string, error) {
 			continue
 		}
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 128))
-		_ = resp.Body.Close()
+		drainClose(resp.Body, 4096) // return the connection to the shared pool
 		if resp.StatusCode != http.StatusOK {
 			lastErr = fmt.Errorf("%s 返回 HTTP %d", ep, resp.StatusCode)
 			continue
@@ -1290,11 +1316,9 @@ func (a *App) ExitIP() string {
 	port := a.settings.ProxyPort
 	gen := a.connectGen
 	a.mu.Unlock()
-	client := &http.Client{Timeout: 6 * time.Second}
+	client := &http.Client{Timeout: 6 * time.Second, Transport: directTransport}
 	if running && port > 0 {
-		if proxyURL, perr := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port)); perr == nil {
-			client.Transport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
-		}
+		client.Transport = proxyTransport(port)
 	}
 	ip, err := fetchExitIP(client, exitIPEndpoints)
 	if err != nil {
@@ -1717,17 +1741,16 @@ func (a *App) pollTrafficOnce(stop chan struct{}, gen uint64, secret string) {
 		return
 	}
 	defer a.trafficPolling.Store(false)
-	client := &http.Client{Timeout: 2 * time.Second}
 	req, err := clashRequest(http.MethodGet, "http://127.0.0.1:9090/connections", secret, nil)
 	if err != nil {
 		return
 	}
-	resp, err := client.Do(req)
+	resp, err := clashHTTPClient(2 * time.Second).Do(req)
 	if err != nil {
 		return
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		drainClose(resp.Body, 4096)
 		return
 	}
 	var body struct {
@@ -1735,7 +1758,11 @@ func (a *App) pollTrafficOnce(stop chan struct{}, gen uint64, secret string) {
 		DownloadTotal int64                `json:"downloadTotal"`
 		Connections   []traffic.Connection `json:"connections"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&body) != nil {
+	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&body)
+	// Drain the remainder so the 1s poll reuses one connection
+	// instead of dialing clash_api fresh every second.
+	drainClose(resp.Body, 8<<20)
+	if decodeErr != nil {
 		return
 	}
 	upTotal, downTotal := body.UploadTotal, body.DownloadTotal
