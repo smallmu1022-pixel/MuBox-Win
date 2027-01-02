@@ -12,6 +12,7 @@ let pendingSwitchNode = null;
 let testing = false;
 let testingGroupId = ""; // group currently delay-testing (bolt = cancel)
 let lastStatusMessage = "";
+let stateRecoveryShown = false; // .bak 回退提示只弹一次
 let lastExitIp = "";
 let fullLog = "";
 let processFilter = "all";
@@ -128,9 +129,19 @@ const I18N = {
     defaultRule: "默认规则", defaultRuleSub: "未命中任何规则时的处理（智能分流）",
     ruleDirect: "直连", ruleProxy: "代理", ruleBlock: "拦截",
     delayTestUrl: "延迟测试地址", delayTestUrlSub: "测速时请求的地址，返回 204 视为可达",
-    tunStack: "TUN 协议栈", tunStackSub: "吞吐对比档位，修改后断开重连生效",
-    tunStackDefault: "默认新栈（推荐）", tunStackSystem: "system 旧栈",
     tunMtu: "TUN MTU", tunMtuSub: "吞吐对比档位，修改后断开重连生效",
+    tunMtuAuto: "MTU 自动探测", tunMtuAutoSub: "连接时按物理网卡 MTU 推算（1500 网卡 = 1400），探测不到回退 1400，默认关，重连生效",
+    tunStrictRoute: "严格路由防泄漏", tunStrictRouteSub: "strict_route：拦截 TUN 外流量防 DNS 泄漏；个别电脑会连不上网，默认关，重连生效",
+    tunUdpTimeout: "UDP NAT 超时", tunUdpTimeoutSub: "UDP 映射保留时长，默认 300 秒，重连生效",
+    tunUdpNatMax: "UDP NAT 会话上限", tunUdpNatMaxSub: "默认自动（按内存 4096–16384），重连生效", tunUdpNatAuto: "自动",
+    tunUdpFiltering: "UDP NAT 过滤", tunUdpFilteringSub: "默认端点无关（兼容性最好），重连生效",
+    udpFilterEndpoint: "端点无关", udpFilterAddress: "地址相关", udpFilterAddrPort: "地址+端口相关",
+    hy2Bbr: "HY2 BBR 档位", hy2BbrSub: "仅对未自带档位的 Hysteria2 节点生效，节点自带值优先，默认跟随节点，重连生效", hy2BbrFollow: "跟随节点",
+    hy2Up: "HY2 上行带宽 (Mbps)", hy2Down: "HY2 下行带宽 (Mbps)",
+    hy2BandwidthSub: "0 = 跟随节点/BBR；上下行都填会启用 Brutal 拥塞控制，节点自带值优先，重连生效",
+    frontBandwidth: "前置带宽测速", frontBandwidthSub: "连接链式代理后手动测每个前置经出口的下载速率（每前置约 8MB），只推荐不自动切换",
+    frontBandwidthRun: "开始测速", frontBandwidthRunning: "测速中…（逐个前置下载约 8MB）",
+    frontBandwidthLine: "{name}：{mbps} Mbps", frontBandwidthFail: "{name}：失败（{err}）",
     blockQuic: "屏蔽 QUIC", blockQuicSub: "拦截 UDP 443，迫使浏览器回落 TCP",
     bypassLan: "绕过局域网", bypassLanSub: "局域网 / 私有地址直连",
     icmpEcho: "ICMP Echo 分流", icmpEchoSub: "处理 Ping（ICMP Echo）流量，改动需重连生效",
@@ -168,7 +179,36 @@ const I18N = {
     diagConnFail: "查询失败（未连接或网络不通）",
     dnsLeak: "DNS 泄露检测", dnsLeakSub: "检测解析服务器是否与出口一致，泄露时给出判定",
     dnsLeakBtn: "开始检测", dnsLeakChecking: "检测中…",
-    dnsLeakUnsupported: "此构建不支持 DNS 泄露检测。",
+        dnsLeakUnsupported: "此构建不支持 DNS 泄露检测。",
+    ipv6Leak: "IPv6 泄露检测", ipv6LeakSub: "检测 IPv6 是否经代理出口、是否会原生直连泄露",
+    ipv6LeakBtn: "开始检测", ipv6LeakChecking: "检测中…",
+    ipv6LeakUnsupported: "此构建不支持 IPv6 泄露检测。",
+    leakBadgeNoLeak: "未泄露", leakBadgeLeakRisk: "泄露风险", leakBadgeEvidence: "推断未泄露",
+    leakBadgeInconclusive: "无法判定", leakBadgeDisconnected: "未连接",
+    leakBadgeNoSurface: "无泄漏面", leakBadgeBrokenV6: "IPv6 不通",
+    dnsVerdictNoLeak: "解析器出口（{ips}）与出口 IP（{exit}）一致，未见 DNS 泄露。",
+    dnsVerdictLeakRisk: "解析器出口（{ips}）与出口 IP（{exit}）不一致，存在 DNS 泄露风险；也可能是远程 DoH 服务商出口与节点出口不同，请结合远程 DNS 检查判断。",
+    dnsVerdictEvidence: "whoami 服务全部失败（{n} 个），没有实测到解析器出口；但远程 DoH 正常且系统 DNS 经 TUN 进入核心，推断未见泄露——这是推断，不是实测，服务恢复后请复测。",
+    dnsVerdictInconclusive: "无法判定：证据不足（whoami 失败 {n} 个），请结合下方明细判断。",
+    dnsVerdictDisconnected: "未连接：系统解析器出口为本地网络出口，连接后再检测才能判断是否泄露。",
+    ipv6VerdictNoSurface: "本机没有全局 IPv6 地址，没有原生 IPv6 泄漏面。",
+    ipv6VerdictDisconnected: "未连接：连接后再检测才能判断 IPv6 是否泄露（当前原生 IPv6 出口：{native}）。",
+    ipv6VerdictLeakRiskNative: "当前接管模式不是 TUN，未走代理的应用可经原生 IPv6（{native}）直连，存在 IPv6 泄露风险；切换 TUN 接管可捕获 IPv6 流量。",
+    ipv6VerdictLeakRiskSame: "代理 IPv6 出口与原生 IPv6 出口相同（{addr}），IPv6 可能未真正经节点出口，请检查链路。",
+    ipv6VerdictNoLeak: "IPv6 经代理出口（{proxy}），未见 IPv6 泄露。",
+    ipv6VerdictEvidence: "解析策略为仅 IPv4：AAAA 查询被拦截、应用拿不到 IPv6 地址，字面 IPv6 流量由 TUN 捕获；推断未见 IPv6 泄露（代理 IPv6 探针因此无法实测，这不是泄漏）。",
+    ipv6VerdictBroken: "IPv6 地址已放行但代理 IPv6 出口不通（原生 IPv6 可达）：IPv6 目标会失败或重试，这不是泄漏；可将解析策略切为仅 IPv4 避免等待。",
+    ipv6VerdictInconclusive: "无法判定：IPv6 探针证据不足（端点可能不可达），请结合下方明细判断。",
+    lblResolverEgress: "解析器出口", lblNativeV6: "原生 IPv6 出口", lblProxyV6: "代理 IPv6 出口",
+    lblGlobalV6: "本机全局 IPv6", lblTakeoverMode: "接管模式", lblDnsStrategy: "解析策略",
+    lblStrictRoute: "严格路由", lblViaSystem: "系统解析器", lblViaDirect: "直查",
+    lblRemoteDns: "远程 DNS", lblLocalDns: "本地 DNS", lblBackupDns: "备用 DNS",
+    lblOn: "开", lblOff: "关", lblNone: "无",
+    lblTakeoverTun: "TUN", lblTakeoverProxy: "代理", lblTakeoverSystem: "系统代理",
+    lblStrategyPreferIpv4: "自动（双栈，IPv4 优先）",
+    leakErrTimeout: "查询超时", leakErrNoIp: "回答中无可用 IP", leakErrNotRun: "未执行查询",
+    leakErrDns: "域名解析失败", leakErrConnect: "连接失败", leakErrHttp: "HTTP 错误",
+    leakErrNotV6: "返回的不是 IPv6 地址", leakErrNotConnected: "未连接，未测",
     routeTest: "路由测试", routeTestSub: "输入域名或 IP（可选进程名），查看命中的规则与出口",
     routeTestTargetPh: "域名或 IP，如 www.google.com",
     routeTestProcessPh: "进程名（可选），如 chrome.exe",
@@ -194,8 +234,19 @@ const I18N = {
     updateLatest: "已是最新版本 {current}。",
     updateCurrentVer: "当前版本", updateLatestVer: "最新版本", updateReleasePage: "发布页",
     updateUnsupported: "此构建不支持检查更新。", updateDownload: "下载安装包", updateLater: "稍后", updateTitle: "发现新版本",
+    rollbackLabel: "退回上一版本", rollbackBtn: "退回 v{version}",
+    rollbackNone: "无可用备份（更新时自动备份上一版本）",
+    rollbackAvailable: "可退回 v{version}（{time} 备份）",
+    rollbackSame: "备份与当前版本相同 v{version}",
+    rollbackInvalid: "备份校验失败，无法退回",
+    rollbackConfirmTitle: "退回上一版本？",
+    rollbackConfirmText: "将断开代理并退出 MuBox，把程序退回 v{version} 后自动重新打开。节点与设置保留不变。",
+    rollbackConfirmBtn: "断开并退回", rollbackUnsupported: "此构建不支持退回上一版本。",
     opFailed: "操作失败：{err}",
     noticeTitle: "提示", errorTitle: "操作失败", connectFailedTitle: "连接失败",
+    watchdogTitle: "连接已断开",
+    watchdogBody1: "内核连续 3 次探活失败（每 3 秒一次，约 {sec} 秒窗口），已自动恢复系统代理并断开连接。",
+    watchdogBody2: "这不是 kill switch：窗口内流量可能已失败或直连。恢复系统代理后流量走直连，请重新连接后再使用。",
     addedFiltered: "新增 {added} 个，过滤 {skipped} 个，共 {total} 个。",
     errorsPrefix: "错误：{errors}", cannotEmpty: "不能为空，已恢复原值。",
     confirmUpdateAll: "更新全部订阅？", updatingAllSubs: "正在更新全部订阅…",
@@ -304,9 +355,19 @@ const I18N = {
     defaultRule: "Default Rule", defaultRuleSub: "For traffic matching no rule (smart routing)",
     ruleDirect: "Direct", ruleProxy: "Proxy", ruleBlock: "Block",
     delayTestUrl: "Delay Test URL", delayTestUrlSub: "URL requested by delay tests; 204 means reachable",
-    tunStack: "TUN Stack", tunStackSub: "Throughput A/B option; disconnect and reconnect to apply",
-    tunStackDefault: "Default new stack (recommended)", tunStackSystem: "system (old stack)",
     tunMtu: "TUN MTU", tunMtuSub: "Throughput A/B option; disconnect and reconnect to apply",
+    tunMtuAuto: "MTU Auto-Probe", tunMtuAutoSub: "Derive from the physical adapter MTU at connect (1500 adapter = 1400); falls back to 1400; off by default; reconnect to apply",
+    tunStrictRoute: "Strict Route (Anti-Leak)", tunStrictRouteSub: "strict_route blocks traffic outside the TUN against DNS leaks; may break connectivity on some PCs; off by default; reconnect to apply",
+    tunUdpTimeout: "UDP NAT Timeout", tunUdpTimeoutSub: "How long UDP mappings are kept; default 300s; reconnect to apply",
+    tunUdpNatMax: "UDP NAT Session Cap", tunUdpNatMaxSub: "Auto by default (4096-16384 by memory); reconnect to apply", tunUdpNatAuto: "Auto",
+    tunUdpFiltering: "UDP NAT Filtering", tunUdpFilteringSub: "Endpoint-independent by default (best compatibility); reconnect to apply",
+    udpFilterEndpoint: "Endpoint-independent", udpFilterAddress: "Address-dependent", udpFilterAddrPort: "Address+port-dependent",
+    hy2Bbr: "HY2 BBR Profile", hy2BbrSub: "Only for Hysteria2 nodes without their own profile; node values win; follows the node by default; reconnect to apply", hy2BbrFollow: "Follow node",
+    hy2Up: "HY2 Up Bandwidth (Mbps)", hy2Down: "HY2 Down Bandwidth (Mbps)",
+    hy2BandwidthSub: "0 = follow node/BBR; setting both enables Brutal congestion control; node values win; reconnect to apply",
+    frontBandwidth: "Front Bandwidth Test", frontBandwidthSub: "After connecting a chain, manually measure each front's download rate through the exit (about 8 MB per front); recommends only, never auto-switches",
+    frontBandwidthRun: "Run Test", frontBandwidthRunning: "Testing... (downloading about 8 MB per front)",
+    frontBandwidthLine: "{name}: {mbps} Mbps", frontBandwidthFail: "{name}: failed ({err})",
     blockQuic: "Block QUIC", blockQuicSub: "Block UDP 443 so browsers fall back to TCP",
     bypassLan: "Bypass LAN", bypassLanSub: "LAN / private addresses go direct",
     icmpEcho: "ICMP Echo Routing", icmpEchoSub: "Handle Ping (ICMP Echo) traffic; reconnect to apply",
@@ -345,7 +406,36 @@ const I18N = {
     diagConnFail: "Check failed (not connected or network unreachable)",
     dnsLeak: "DNS Leak Test", dnsLeakSub: "Check whether resolvers match the exit; gives a verdict on leaks",
     dnsLeakBtn: "Run Test", dnsLeakChecking: "Testing…",
-    dnsLeakUnsupported: "This build does not support the DNS leak test.",
+        dnsLeakUnsupported: "This build does not support the DNS leak test.",
+    ipv6Leak: "IPv6 Leak Test", ipv6LeakSub: "Check whether IPv6 exits via the proxy or could leak natively",
+    ipv6LeakBtn: "Run Test", ipv6LeakChecking: "Testing…",
+    ipv6LeakUnsupported: "This build does not support the IPv6 leak test.",
+    leakBadgeNoLeak: "No leak", leakBadgeLeakRisk: "Leak risk", leakBadgeEvidence: "Inferred safe",
+    leakBadgeInconclusive: "Inconclusive", leakBadgeDisconnected: "Disconnected",
+    leakBadgeNoSurface: "No surface", leakBadgeBrokenV6: "IPv6 broken",
+    dnsVerdictNoLeak: "Resolver egress ({ips}) matches the exit IP ({exit}); no DNS leak seen.",
+    dnsVerdictLeakRisk: "Resolver egress ({ips}) differs from the exit IP ({exit}); DNS leak risk. It may also be the remote DoH provider egress differing from the node exit — check the remote DNS result.",
+    dnsVerdictEvidence: "All whoami services failed ({n}); no resolver egress was measured. Remote DoH works and system DNS enters the core via TUN, so no leak is inferred — an inference, not a measurement; retest when services recover.",
+    dnsVerdictInconclusive: "Inconclusive: not enough evidence ({n} whoami failures); see details below.",
+    dnsVerdictDisconnected: "Disconnected: the system resolver egress is the local network egress; connect and retest to judge leakage.",
+    ipv6VerdictNoSurface: "This machine has no global IPv6 address, so there is no native IPv6 leak surface.",
+    ipv6VerdictDisconnected: "Disconnected: connect and retest to judge IPv6 leakage (current native IPv6 egress: {native}).",
+    ipv6VerdictLeakRiskNative: "Takeover mode is not TUN: apps that ignore the proxy can go direct via native IPv6 ({native}); IPv6 leak risk. TUN takeover captures IPv6 traffic.",
+    ipv6VerdictLeakRiskSame: "Proxy IPv6 egress equals the native IPv6 egress ({addr}); IPv6 may not really exit via the node — check the chain.",
+    ipv6VerdictNoLeak: "IPv6 exits via the proxy ({proxy}); no IPv6 leak seen.",
+    ipv6VerdictEvidence: "Resolution strategy is IPv4 only: AAAA queries are intercepted so apps get no IPv6 addresses, and literal IPv6 traffic is captured by TUN; no IPv6 leak inferred (the proxy IPv6 probe therefore cannot measure — that is not a leak).",
+    ipv6VerdictBroken: "IPv6 addresses are allowed but the proxy IPv6 egress fails (native IPv6 works): IPv6 destinations will fail or retry. This is not a leak; switch the strategy to IPv4 only to avoid waits.",
+    ipv6VerdictInconclusive: "Inconclusive: IPv6 probe evidence is insufficient (endpoints may be unreachable); see details below.",
+    lblResolverEgress: "Resolver egress", lblNativeV6: "Native IPv6 egress", lblProxyV6: "Proxy IPv6 egress",
+    lblGlobalV6: "Global IPv6 addresses", lblTakeoverMode: "Takeover mode", lblDnsStrategy: "Resolution strategy",
+    lblStrictRoute: "Strict route", lblViaSystem: "system resolver", lblViaDirect: "direct query",
+    lblRemoteDns: "Remote DNS", lblLocalDns: "Local DNS", lblBackupDns: "Backup DNS",
+    lblOn: "On", lblOff: "Off", lblNone: "None",
+    lblTakeoverTun: "TUN", lblTakeoverProxy: "Proxy", lblTakeoverSystem: "System proxy",
+    lblStrategyPreferIpv4: "Auto (dual-stack, IPv4 first)",
+    leakErrTimeout: "Query timed out", leakErrNoIp: "No usable IP in answer", leakErrNotRun: "Not run",
+    leakErrDns: "DNS resolution failed", leakErrConnect: "Connection failed", leakErrHttp: "HTTP error",
+    leakErrNotV6: "Reply was not an IPv6 address", leakErrNotConnected: "Not connected, not tested",
     routeTest: "Route Test", routeTestSub: "Enter a domain or IP (optional process) to see the matched rule and exit",
     routeTestTargetPh: "Domain or IP, e.g. www.google.com",
     routeTestProcessPh: "Process name (optional), e.g. chrome.exe",
@@ -372,8 +462,19 @@ const I18N = {
     updateLatest: "Already on the latest version {current}.",
     updateCurrentVer: "Current version", updateLatestVer: "Latest version", updateReleasePage: "Release page",
     updateUnsupported: "This build does not support checking for updates.", updateDownload: "Download installer", updateLater: "Later", updateTitle: "New version available",
+    rollbackLabel: "Roll Back", rollbackBtn: "Roll back to v{version}",
+    rollbackNone: "No backup available (the previous version is backed up on update)",
+    rollbackAvailable: "v{version} available (backed up {time})",
+    rollbackSame: "Backup is the current version v{version}",
+    rollbackInvalid: "Backup failed verification; rollback unavailable",
+    rollbackConfirmTitle: "Roll back to the previous version?",
+    rollbackConfirmText: "MuBox will disconnect, quit, restore v{version}, and reopen. Nodes and settings are kept.",
+    rollbackConfirmBtn: "Disconnect and roll back", rollbackUnsupported: "This build does not support rollback.",
     opFailed: "Operation failed: {err}",
     noticeTitle: "Notice", errorTitle: "Operation Failed", connectFailedTitle: "Connection Failed",
+    watchdogTitle: "Connection Lost",
+    watchdogBody1: "The core failed 3 liveness probes in a row (one every 3s, about a {sec}s window). The system proxy has been restored and the connection closed.",
+    watchdogBody2: "This is not a kill switch: traffic in that window may have failed or gone direct. Traffic now goes direct; reconnect before use.",
     addedFiltered: "Added {added}, filtered {skipped}, {total} total.",
     errorsPrefix: "Errors: {errors}", cannotEmpty: "Cannot be empty; restored the previous value.",
     confirmUpdateAll: "Update all subscriptions?", updatingAllSubs: "Updating all subscriptions…",
@@ -449,6 +550,9 @@ function applyLanguage(lang) {
   renderRuleSetTimes();
   if (!$("manualEditPanel").hidden) { captureCandidateChecks(); renderManualCandidates(); }
   if (fullLog) renderLog();
+  if (lastRollbackInfo) renderRollbackInfo(lastRollbackInfo);
+  if (lastDnsLeak) renderDnsLeak(lastDnsLeak);
+  if (lastIpv6Leak) renderIpv6Leak(lastIpv6Leak);
 }
 /* 后端结果字段防御式读取：兼容 camelCase / PascalCase 等大小写变体 */
 function pick(obj) {
@@ -648,8 +752,17 @@ function normalizeSettings(s) {
   delete s.excludeSystemProcesses; // 已删除功能：旧存档残留值一律丢弃
   s.delayTestUrl = str(s.delayTestUrl, "https://www.gstatic.com/generate_204");
   s.takeoverMode = ["tun","proxy","system"].includes(s.takeoverMode) ? s.takeoverMode : "tun";
-  s.tunStack = ["default","system"].includes(s.tunStack) ? s.tunStack : "default";
+  delete s.tunStack; // 已删除旧栈选项：旧存档残留值一律丢弃（新栈唯一）
   s.tunMtu = [1280,1400,1500].includes(s.tunMtu) ? s.tunMtu : 1400;
+  s.tunMtuAuto = bool(s.tunMtuAuto, false);
+  s.tunStrictRoute = bool(s.tunStrictRoute, false);
+  // UDP NAT / HY2 高级项已隐藏：默认值后台保留自动
+  s.tunUdpTimeoutSec = [60,180,300,600].includes(s.tunUdpTimeoutSec) ? s.tunUdpTimeoutSec : 300;
+  s.tunUdpNatMax = [0,4096,8192,16384].includes(s.tunUdpNatMax) ? s.tunUdpNatMax : 0;
+  s.tunUdpFiltering = ["endpoint_independent","address_dependent","address_and_port_dependent"].includes(s.tunUdpFiltering) ? s.tunUdpFiltering : "endpoint_independent";
+  s.hy2BbrProfile = ["","conservative","standard","aggressive"].includes(s.hy2BbrProfile) ? s.hy2BbrProfile : "";
+  s.hy2UpMbps = Math.min(10000, Math.max(0, Math.round(num(s.hy2UpMbps, 0))));
+  s.hy2DownMbps = Math.min(10000, Math.max(0, Math.round(num(s.hy2DownMbps, 0))));
   s.blockProcesses = Array.isArray(s.blockProcesses) ? s.blockProcesses : [];
   s.customRules = Array.isArray(s.customRules) ? s.customRules : [];
   s.dnsTimeoutSec = [3,5,10,20].includes(s.dnsTimeoutSec) ? s.dnsTimeoutSec : 10;
@@ -690,9 +803,13 @@ const pageHistory = [];
 // 网络诊断：点返回（或切走）恢复原样——清空全部检测结果/输入、收起排行与运行配置，
 // 下次进入是初始页面；在途检测用序号作废，迟到结果不再回写已清空的页面（Liu 2026-12-23）
 let diagRunSeq = 0;
+let lastDnsLeak = null;
+let lastRollbackInfo = null; // 关于页退回行状态，applyLanguage 重绘用
+let lastIpv6Leak = null;
 function resetDiagnosePage() {
   diagRunSeq++;
-  ["diagConnResult", "dnsLeakResult", "diagRouteResult", "dnsQueryResult",
+  ["diagConnResult", "dnsLeakVerdict", "dnsLeakDetail", "ipv6LeakVerdict",
+   "ipv6LeakDetail", "diagRouteResult", "dnsQueryResult",
    "trafficRankResult", "exportConfigResult"].forEach((id) => {
     const el = $(id); if (el) el.textContent = "";
   });
@@ -705,7 +822,13 @@ function resetDiagnosePage() {
     if (el) el.hidden = true;
     if (btn) { btn.hidden = true; btn.textContent = "折叠"; btn.setAttribute("aria-expanded", "true"); }
   });
-  const leakBtn = $("dnsLeakBtn"); if (leakBtn) leakBtn.disabled = false;
+  ["dnsLeakBadge", "ipv6LeakBadge"].forEach((id) => {
+    const el = $(id); if (el) { el.hidden = true; el.textContent = ""; el.className = "leakBadge"; }
+  });
+  lastDnsLeak = null; lastIpv6Leak = null;
+  ["dnsLeakBtn", "ipv6LeakBtn"].forEach((id) => {
+    const btn = $(id); if (btn) btn.disabled = false;
+  });
   const content = document.querySelector(".content");
   if (content) content.scrollTop = 0;
 }
@@ -959,6 +1082,11 @@ function renderStatus(st) {
     setMessage(st.message);
   }
   lastStatusMessage = kernelMissing ? t("kernelMissing") : (st.message || "");
+  // 启动时从 .bak 恢复（或主/备均损坏）：弹窗提示一次，不静默用默认状态
+  if (st.stateRecovery && !stateRecoveryShown) {
+    stateRecoveryShown = true;
+    showMessageDialog(t("noticeTitle"), [st.stateRecovery], { kind: "error" });
+  }
 }
 
 function fmtDuration(ms) {
@@ -1047,8 +1175,12 @@ $("catBtn").onclick = () => run(async () => {
   connecting = true;
   renderStatus(status || {});
   try {
-    const op = (status && status.connected) ? App().Disconnect() : App().Connect();
-    const st = await Promise.race([op, new Promise((_, rej) => setTimeout(() => rej(new Error("连接超时，请重试")), 20000))]);
+    // No frontend-invented timeout: the backend connect may
+    // legitimately take longer than any UI guess, and declaring
+    // "连接超时" while it later succeeds (or is still working)
+    // is a fake state. Stay in the honest connecting state
+    // until the backend itself returns, then render its status.
+    const st = await ((status && status.connected) ? App().Disconnect() : App().Connect());
     connecting = false;
     renderStatus(st);
     if (st && st.message) setMessage(st.message);
@@ -1388,22 +1520,41 @@ function showNodeContextMenu(x, y, items) {
    第一窗，再以实测卡高+gap 校准 spacer 总高。
    不叠加 content-visibility：窗口内本来就只有几十张，再叠只会
    引入高度估算与滚动跳动，对内存没有额外收益。 */
-function virtualWindowRange(total, cols, pitch, gap, viewTop, viewH, bufferRows) {
+// 硬上限：任何虚拟窗口 DOM 卡数永不超过 64（批次 C）。调用方
+// 传的 maxItems 只能更小；缓冲行算错、窗口异常放大时这道闸
+// 兜底，合并机场几百节点滚动也不会把 DOM 撑爆。
+const VIRTUAL_MAX_ITEMS = 64;
+function virtualWindowRange(total, cols, pitch, gap, viewTop, viewH, bufferRows, maxItems) {
+  const cap = Math.max(1, Math.min(VIRTUAL_MAX_ITEMS,
+    Math.floor(maxItems) > 0 ? Math.floor(maxItems) : VIRTUAL_MAX_ITEMS));
   const rows = Math.ceil(total / cols);
   const totalH = rows > 0 ? rows * pitch - gap : 0;
   if (!total || viewH <= 0 && viewTop > totalH) {
     return { start: 0, end: 0, offsetY: 0, totalH: totalH, rows: rows };
   }
-  let startRow = Math.floor(viewTop / pitch) - bufferRows;
-  let endRow = Math.ceil((viewTop + Math.max(viewH, 0)) / pitch) + bufferRows;
+  const visibleStartRow = Math.floor(viewTop / pitch);
+  const visibleEndRow = Math.ceil((viewTop + Math.max(viewH, 0)) / pitch);
+  let startRow = visibleStartRow - bufferRows;
+  let endRow = visibleEndRow + bufferRows;
   if (endRow <= 0 || startRow >= rows) {
     return { start: 0, end: 0, offsetY: 0, totalH: totalH, rows: rows };
   }
   startRow = Math.max(0, startRow);
   endRow = Math.min(rows, endRow);
+  // 硬上限裁剪：先裁缓冲行（上缓冲优先裁，保住可视区），可视
+  // 行本身就超上限时裁底部——滚动即可露出，DOM 绝不超 cap。
+  const maxRows = Math.max(1, Math.floor(cap / cols));
+  if (endRow - startRow > maxRows) {
+    let excess = (endRow - startRow) - maxRows;
+    const trimTop = Math.min(excess, Math.max(0, visibleStartRow - startRow));
+    startRow += trimTop;
+    excess -= trimTop;
+    endRow -= excess;
+  }
+  const start = startRow * cols;
   return {
-    start: startRow * cols,
-    end: Math.min(total, endRow * cols),
+    start: start,
+    end: Math.min(total, endRow * cols, start + cap),
     offsetY: startRow * pitch,
     totalH: totalH, rows: rows,
   };
@@ -1471,6 +1622,7 @@ function createVirtualList(opts) {
     items: opts.items || [], build: opts.build, refresh: opts.refresh || null,
     dispose: opts.dispose || null,
     gap: opts.gap || 0, pitch: opts.defaultPitch || 52,
+    maxItems: Math.min(VIRTUAL_MAX_ITEMS, opts.maxItems || VIRTUAL_MAX_ITEMS),
     measured: false, start: -1, end: -1, cols: 0,
     // 窗口内元素池（index -> el）：滚动一步只新建进窗的几张、
     // 移除出窗的几张，重叠部分原样复用。旧版每步把整个窗口
@@ -1501,7 +1653,7 @@ function createVirtualList(opts) {
     const bufferRows = Math.max(2, Math.min(5,
       Math.floor((Math.floor(44 / cols) - visibleRows) / 2)));
     const range = virtualWindowRange(st.items.length, cols, st.pitch,
-      st.gap, viewTop, viewH, bufferRows);
+      st.gap, viewTop, viewH, bufferRows, st.maxItems);
     st.spacer.style.height = range.totalH + "px";
     if (virtualReleased) {
       if (st.windowEl.firstChild) st.windowEl.textContent = "";
@@ -1985,6 +2137,7 @@ function renderNodes() {
       spacer: ul, windowEl: win,
       items: sortNodes(items),
       colsFn: nodeLayoutCols,
+      maxItems: 64, // 合并机场虚拟分页硬上限（批次 C）
       defaultPitch: metrics.pitch, gap: metrics.gap,
       build: (n) => buildNodeCard(n, name, mergedOn),
       refresh: refreshNodeCard,
@@ -2163,6 +2316,17 @@ try {
     // Scheduler updated rule sets in the background: reload the
     // 上次更新 times instead of showing the startup snapshot.
     window.runtime.EventsOn("ruleset-updated", () => { loadRuleSets(false).catch(() => null); });
+    // Disconnect watchdog: core died/wedged, backend already
+    // restored the system proxy. Show the disconnected status and
+    // pop the dialog (backend brings the window forward first);
+    // wording states the ~9s window and that it is not a kill
+    // switch, never implying traffic was blocked.
+    window.runtime.EventsOn("connection-watchdog", (ev) => {
+      if (ev && ev.status) renderStatus(ev.status);
+      const sec = ev && typeof ev.windowSeconds === "number" ? ev.windowSeconds : 9;
+      showMessageDialog(t("watchdogTitle"),
+        [t("watchdogBody1", { sec }), t("watchdogBody2")], { kind: "error" });
+    });
     window.runtime.EventsOn("window-visibility", (hidden) => {
       trayHidden = !!hidden;
       if (trayHidden) releaseVirtualDom();
@@ -2430,8 +2594,22 @@ $("autoStartNoConnect").onchange = () => run(async () => {
 });
 bindSwitch("startMinimized", "startMinimized");
 $("takeoverMode").onchange = () => run(async () => { if (!settings) return; settings.takeoverMode = $("takeoverMode").value; await saveSettings(); });
-$("tunStack").onchange = () => run(async () => { if (!settings) return; settings.tunStack = $("tunStack").value; await saveSettings(); });
 $("tunMtu").onchange = () => run(async () => { if (!settings) return; settings.tunMtu = parseInt($("tunMtu").value, 10); await saveSettings(); });
+bindSwitch("tunMtuAuto", "tunMtuAuto");
+bindSwitch("tunStrictRoute", "tunStrictRoute");
+$("frontBandwidthBtn").onclick = () => run(async () => {
+  const btn = $("frontBandwidthBtn"), out = $("frontBandwidthResult");
+  btn.disabled = true; out.hidden = false; out.textContent = t("frontBandwidthRunning");
+  try {
+    const report = await App().MeasureFrontBandwidth();
+    const lines = (report.results || []).map((r) => r.error
+      ? t("frontBandwidthFail", { name: r.name, err: r.error })
+      : t("frontBandwidthLine", { name: r.name, mbps: r.mbps.toFixed(1) }));
+    if (report.message) lines.push(report.message);
+    out.textContent = lines.join("\n");
+    out.style.whiteSpace = "pre-line";
+  } finally { btn.disabled = false; }
+});
 $("dnsTimeoutSec").onchange = () => run(async () => { if (!settings) return; settings.dnsTimeoutSec = parseInt($("dnsTimeoutSec").value, 10); await saveSettings(); });
 $("saveCustomRules").onclick = () => run(async () => {
   if (!settings) return;
@@ -2539,8 +2717,9 @@ function syncSettingsUI() {
   $("backupDns").value = settings.backupDns;
   $("dnsStrategy").value = settings.dnsStrategy;
   $("takeoverMode").value = settings.takeoverMode;
-  $("tunStack").value = settings.tunStack;
   $("tunMtu").value = String(settings.tunMtu);
+  $("tunMtuAuto").checked = !!settings.tunMtuAuto;
+  $("tunStrictRoute").checked = !!settings.tunStrictRoute;
   $("autoStart").checked = settings.autoStart;
   $("autoStartNoConnect").checked = settings.autoStartNoConnect;
   $("startMinimized").checked = settings.startMinimized;
@@ -2714,44 +2893,174 @@ $("diagRouteBtn").onclick = () => run(async () => {
   if (detail !== undefined) lines.push(t("lblDetail") + "：" + detail);
   $("diagRouteResult").textContent = lines.length ? lines.join("\n") : JSON.stringify(res || {});
 });
+/* ---------- DNS / IPv6 泄漏双卡 ---------- */
+// 判定文案由结构化 level + 参数在前端按当前语言渲染；后端
+// verdict 中文句只作旧构建兜底。hideExitIp 时出口/解析器/原生
+// 与代理 IPv6 全部遮蔽，徽章与等级照常显示。
+function maskLeakIp(ip) {
+  if (!ip) return "—";
+  return (settings && settings.hideExitIp) ? t("exitIpHidden") : String(ip);
+}
+function maskLeakIps(ips) {
+  if (!Array.isArray(ips) || !ips.length) return "—";
+  if (settings && settings.hideExitIp) return t("exitIpHidden");
+  return ips.join(", ");
+}
+function leakBadge(el, level) {
+  const map = {
+    "no-leak": ["leakBadgeNoLeak", "ok"], "no-surface": ["leakBadgeNoSurface", "ok"],
+    "evidence-no-leak": ["leakBadgeEvidence", "warn"],
+    "leak-risk": ["leakBadgeLeakRisk", "bad"], "broken-v6": ["leakBadgeBrokenV6", "warn"],
+    "inconclusive": ["leakBadgeInconclusive", "warn"],
+    "disconnected": ["leakBadgeDisconnected", ""],
+  };
+  const entry = map[level];
+  if (!entry) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = t(entry[0]);
+  el.className = "leakBadge" + (entry[1] ? " " + entry[1] : "");
+}
+function leakRow(parent, label, value) {
+  const row = document.createElement("div"); row.className = "leakRow";
+  const l = document.createElement("span"); l.className = "leakRowLabel"; l.textContent = label;
+  const v = document.createElement("span"); v.className = "leakRowValue"; v.textContent = value;
+  row.append(l, v); parent.appendChild(row);
+}
+function leakErrorText(check) {
+  const codes = {
+    "timeout": "leakErrTimeout", "no-ip": "leakErrNoIp", "not-run": "leakErrNotRun",
+    "dns": "leakErrDns", "connect": "leakErrConnect", "http": "leakErrHttp",
+    "not-v6": "leakErrNotV6", "not-connected": "leakErrNotConnected",
+  };
+  const code = pick(check, "errorCode");
+  if (code && codes[code]) return t(codes[code]);
+  return pick(check, "error") || "";
+}
+function renderDnsLeak(res) {
+  const level = pick(res, "verdictLevel", "level") || "";
+  leakBadge($("dnsLeakBadge"), level);
+  const ips = maskLeakIps(pick(res, "resolverIps"));
+  const exit = maskLeakIp(pick(res, "exitIp", "exitIP"));
+  const n = pick(res, "failedCount") || 0;
+  const verdicts = {
+    "no-leak": () => t("dnsVerdictNoLeak", { ips, exit }),
+    "leak-risk": () => t("dnsVerdictLeakRisk", { ips, exit }),
+    "evidence-no-leak": () => t("dnsVerdictEvidence", { n }),
+    "inconclusive": () => t("dnsVerdictInconclusive", { n }),
+    "disconnected": () => t("dnsVerdictDisconnected"),
+  };
+  $("dnsLeakVerdict").textContent =
+    verdicts[level] ? verdicts[level]() : (pick(res, "verdict") || "");
+  const detail = $("dnsLeakDetail");
+  detail.textContent = "";
+  if (pick(res, "exitIp", "exitIP")) leakRow(detail, t("lblExitIp"), exit);
+  const kindLabels = {
+    system: () => t("lblSystemResolver"), remote: () => t("lblRemoteDns"),
+    local: () => t("lblLocalDns"), backup: () => t("lblBackupDns"),
+  };
+  (pick(res, "checks") || []).forEach((check) => {
+    const kind = pick(check, "kind") || "";
+    const label = kindLabels[kind] ? kindLabels[kind]() : (pick(check, "name") || kind);
+    const answers = pick(check, "answers") || [];
+    const err = leakErrorText(check);
+    let value = kind === "system" ? maskLeakIps(answers)
+      : (answers.length ? answers.join(", ") : "—");
+    const server = pick(check, "server");
+    if (kind !== "system" && server) value = server + " → " + value;
+    const latency = pick(check, "latencyMs");
+    if (latency) value += " · " + latency + " ms";
+    if (err) value += (value === "—" ? "" : " · ") + t("lblError") + "：" + err;
+    leakRow(detail, label, value);
+  });
+  (pick(res, "whoami") || []).forEach((check) => {
+    const via = pick(check, "direct") ? t("lblViaDirect") : t("lblViaSystem");
+    const label = (pick(check, "name") || "whoami") + "（" + via + "）";
+    const answers = pick(check, "answers") || [];
+    const err = leakErrorText(check);
+    let value = answers.length ? maskLeakIps(answers) : "—";
+    const latency = pick(check, "latencyMs");
+    if (latency) value += " · " + latency + " ms";
+    if (err) value += (value === "—" ? "" : " · ") + t("lblError") + "：" + err;
+    leakRow(detail, label, value);
+  });
+}
+function renderIpv6Leak(res) {
+  const level = pick(res, "level", "verdictLevel") || "";
+  leakBadge($("ipv6LeakBadge"), level);
+  const native = pick(res, "native") || {};
+  const proxy = pick(res, "proxy") || {};
+  const nativeAddr = pick(native, "address") || "";
+  const proxyAddr = pick(proxy, "address") || "";
+  let verdict = "";
+  if (level === "no-surface") verdict = t("ipv6VerdictNoSurface");
+  else if (level === "disconnected") {
+    verdict = t("ipv6VerdictDisconnected", { native: maskLeakIp(nativeAddr) });
+  } else if (level === "leak-risk" && proxyAddr && proxyAddr === nativeAddr) {
+    verdict = t("ipv6VerdictLeakRiskSame", { addr: maskLeakIp(proxyAddr) });
+  } else if (level === "leak-risk") {
+    verdict = t("ipv6VerdictLeakRiskNative", { native: maskLeakIp(nativeAddr) });
+  } else if (level === "no-leak") {
+    verdict = t("ipv6VerdictNoLeak", { proxy: maskLeakIp(proxyAddr) });
+  } else if (level === "evidence-no-leak") verdict = t("ipv6VerdictEvidence");
+  else if (level === "broken-v6") verdict = t("ipv6VerdictBroken");
+  else if (level === "inconclusive") verdict = t("ipv6VerdictInconclusive");
+  else verdict = pick(res, "verdict") || "";
+  $("ipv6LeakVerdict").textContent = verdict;
+  const detail = $("ipv6LeakDetail");
+  detail.textContent = "";
+  const globals = pick(res, "globalAddresses") || [];
+  leakRow(detail, t("lblGlobalV6"),
+    globals.length ? maskLeakIps(globals) : t("lblNone"));
+  const probeValue = (check, addr) => {
+    const err = leakErrorText(check);
+    let value = addr ? maskLeakIp(addr) : "—";
+    const latency = pick(check, "latencyMs");
+    if (latency) value += " · " + latency + " ms";
+    if (err) value += (value === "—" ? "" : " · ") + t("lblError") + "：" + err;
+    return value;
+  };
+  leakRow(detail, t("lblNativeV6"), probeValue(native, nativeAddr));
+  leakRow(detail, t("lblProxyV6"), probeValue(proxy, proxyAddr));
+  const takeover = pick(res, "takeoverMode") || "";
+  const takeoverLabels = { tun: "lblTakeoverTun", proxy: "lblTakeoverProxy", system: "lblTakeoverSystem" };
+  leakRow(detail, t("lblTakeoverMode"),
+    takeoverLabels[takeover] ? t(takeoverLabels[takeover]) : (takeover || "—"));
+  const strategy = pick(res, "effectiveStrategy") || "";
+  const strategyLabels = {
+    ipv4_only: "strategyIpv4Only", ipv6_only: "strategyIpv6Only",
+    prefer_ipv4: "lblStrategyPreferIpv4", auto: "strategyAuto",
+  };
+  leakRow(detail, t("lblDnsStrategy"),
+    strategyLabels[strategy] ? t(strategyLabels[strategy]) : (strategy || "—"));
+  leakRow(detail, t("lblStrictRoute"),
+    pick(res, "strictRoute") ? t("lblOn") : t("lblOff"));
+}
 $("dnsLeakBtn").onclick = () => run(async () => {
-  if (!hasMethod("DNSLeakTest")) { $("dnsLeakResult").textContent = t("dnsLeakUnsupported"); return; }
+  if (!hasMethod("DNSLeakTest")) { $("dnsLeakVerdict").textContent = t("dnsLeakUnsupported"); return; }
   const seq = diagRunSeq;
   $("dnsLeakBtn").disabled = true;
-  $("dnsLeakResult").textContent = t("dnsLeakChecking");
+  $("dnsLeakVerdict").textContent = t("dnsLeakChecking");
   try {
     const res = await App().DNSLeakTest();
     if (seq !== diagRunSeq) return;
-    const lines = [];
-    const verdict = pick(res, "verdict", "result", "message");
-    const resolver = pick(res, "systemResolver", "resolver", "systemDns");
-    const exitIp = pick(res, "exitIp", "exitIP", "ip");
-    if (verdict !== undefined) lines.push(t("lblVerdict") + "：" + verdict);
-    if (resolver !== undefined) lines.push(t("lblSystemResolver") + "：" + resolver);
-    if (exitIp !== undefined) {
-      lines.push(t("lblExitIp") + "：" + ((settings && settings.hideExitIp) ? t("exitIpHidden") : exitIp));
-    }
-    const items = pick(res, "checks", "items", "servers", "results");
-    if (Array.isArray(items)) {
-      items.forEach((it) => {
-        if (!it || typeof it !== "object") { lines.push(String(it)); return; }
-        const parts = [];
-        const server = pick(it, "server", "resolver", "address", "name");
-        const answers = pick(it, "answers", "answer", "ips", "result");
-        const latency = pick(it, "latencyMs", "latency", "ms", "durationMs");
-        const error = pick(it, "error", "err");
-        if (server !== undefined) parts.push(t("lblServer") + " " + server);
-        if (answers !== undefined) {
-          parts.push(t("lblAnswers") + " " + (Array.isArray(answers) ? answers.join(", ") : answers));
-        }
-        if (latency !== undefined) parts.push(t("lblLatency") + " " + latency + " ms");
-        if (error !== undefined) parts.push(t("lblError") + " " + error);
-        if (parts.length) lines.push(parts.join(" · "));
-      });
-    }
-    $("dnsLeakResult").textContent = lines.length ? lines.join("\n") : JSON.stringify(res || {});
+    lastDnsLeak = res;
+    renderDnsLeak(res);
   } finally {
     $("dnsLeakBtn").disabled = false;
+  }
+});
+$("ipv6LeakBtn").onclick = () => run(async () => {
+  if (!hasMethod("IPv6LeakTest")) { $("ipv6LeakVerdict").textContent = t("ipv6LeakUnsupported"); return; }
+  const seq = diagRunSeq;
+  $("ipv6LeakBtn").disabled = true;
+  $("ipv6LeakVerdict").textContent = t("ipv6LeakChecking");
+  try {
+    const res = await App().IPv6LeakTest();
+    if (seq !== diagRunSeq) return;
+    lastIpv6Leak = res;
+    renderIpv6Leak(res);
+  } finally {
+    $("ipv6LeakBtn").disabled = false;
   }
 });
 let updateDownloading = false;
@@ -3902,6 +4211,7 @@ async function loadAppInfo() {
   set("aboutCompany", pick(info, "companyName", "CompanyName"));
   set("aboutLicense", pick(info, "license", "License"));
   set("aboutKernel", pick(info, "kernelVersion", "KernelVersion"));
+  loadRollbackInfo().catch(() => null);
 }
 async function refresh() {
   // Parallel first paint (Liu: 启动慢): the old serial chain —
@@ -4170,4 +4480,60 @@ if ($("downloadUpdateBtn")) $("downloadUpdateBtn").onclick = () => run(async () 
   try {
     await startUpdateDownload((msg) => { $("checkUpdateResult").textContent = msg; });
   } finally { $("downloadUpdateBtn").disabled = false; }
+});
+/* ---------- 更新回滚（批次 C）：关于页退回上一版本 ----------
+   备份由安装器覆盖前 / 应用内更新确认时自动写入安装目录
+   rollback/（exe+launcher+wintun+哈希清单）；这里只读
+   GetRollbackInfo 展示，按钮仅在备份校验通过且版本不同于
+   当前时出现。StartRollback 后端先验哈希、启动退回 helper，
+   成功才断开退出，失败代理不断开。 */
+function renderRollbackInfo(info) {
+  lastRollbackInfo = info;
+  const infoEl = $("rollbackInfo");
+  const btn = $("rollbackBtn");
+  if (!infoEl || !btn) return;
+  const version = info && info.version ? String(info.version) : "";
+  if (!info || !info.available) {
+    infoEl.textContent = t("rollbackNone");
+    btn.hidden = true;
+    return;
+  }
+  if (!info.verified) {
+    infoEl.textContent = t("rollbackInvalid");
+    btn.hidden = true;
+    return;
+  }
+  if (info.sameVersion) {
+    infoEl.textContent = t("rollbackSame", { version: version });
+    btn.hidden = true;
+    return;
+  }
+  const when = info.createdAt ? String(info.createdAt).replace("T", " ").slice(0, 16) : "";
+  infoEl.textContent = t("rollbackAvailable", { version: version, time: when });
+  btn.textContent = t("rollbackBtn", { version: version });
+  btn.hidden = false;
+  btn.disabled = false;
+}
+async function loadRollbackInfo() {
+  if (!hasMethod("GetRollbackInfo")) {
+    renderRollbackInfo(null);
+    return;
+  }
+  renderRollbackInfo(await App().GetRollbackInfo());
+}
+if ($("rollbackBtn")) $("rollbackBtn").onclick = () => run(async () => {
+  const info = lastRollbackInfo;
+  if (!info || !info.verified || info.sameVersion) return;
+  if (!hasMethod("StartRollback")) { setMessage(t("rollbackUnsupported")); return; }
+  const go = await showConfirmDialog(t("rollbackConfirmTitle"),
+    t("rollbackConfirmText", { version: String(info.version || "") }),
+    { confirmLabel: t("rollbackConfirmBtn"), danger: true });
+  if (!go) return;
+  $("rollbackBtn").disabled = true;
+  const res = await App().StartRollback();
+  if (res && res.message) $("rollbackInfo").textContent = String(res.message);
+  if (!res || !res.started) {
+    $("rollbackBtn").disabled = false;
+    loadRollbackInfo().catch(() => null);
+  }
 });

@@ -223,3 +223,20 @@ func TestTimeoutClampedToInt16Bound(t *testing.T) {
 		t.Fatalf("timeoutMs=%d want 5000", c2.timeoutMs())
 	}
 }
+
+// The delay client sends the clash_api secret as a Bearer token.
+func TestTestOneSendsSecret(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		fmt.Fprint(w, `{"delay":42}`)
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, Secret: "s3cr3t"}
+	if ms, err := c.TestOne(context.Background(), "test-0"); err != nil || ms != 42 {
+		t.Fatalf("TestOne = %d, %v", ms, err)
+	}
+	if gotAuth != "Bearer s3cr3t" {
+		t.Fatalf("Authorization = %q", gotAuth)
+	}
+}

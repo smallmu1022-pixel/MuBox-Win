@@ -55,3 +55,37 @@ func HasGlobalIPv6() bool {
 	}
 	return false
 }
+
+// GlobalIPv6Addresses lists the global unicast IPv6 addresses on
+// up, non-loopback interfaces (the MuBox TUN fd00::/126 ULA never
+// qualifies). Empty means this machine has no native IPv6 surface
+// to leak through. Order follows interface enumeration; duplicates
+// are removed.
+func GlobalIPv6Addresses() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if ok && ipnet.IP.To4() == nil && ipnet.IP.IsGlobalUnicast() {
+				s := ipnet.IP.String()
+				if !seen[s] {
+					seen[s] = true
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}

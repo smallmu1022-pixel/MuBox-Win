@@ -794,3 +794,22 @@ func TestCheckUpdateBeta3ToFormal(t *testing.T) {
 		t.Fatalf("1.0.3Beta3 must rank below 1.0.4, cmp=%d", cmp)
 	}
 }
+
+// version.json sha256 is carried through (normalised); a
+// malformed digest is dropped, never half-trusted.
+func TestCheckUpdateVersionJSONSHA256(t *testing.T) {
+	good := strings.Repeat("ab", 32)
+	vj := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"1.1.0","downloadUrl":"https://github.com/smallmu1022-pixel/MuBox-Win/releases/download/v1.1.0/MuBox-Slim-Setup.exe","sha256":"` + strings.ToUpper(good) + `"}`))
+	}))
+	defer vj.Close()
+	res := CheckUpdateWithFallback(nil, vj.URL, "", "1.0.0")
+	if !res.HasUpdate || res.SHA256 != good {
+		t.Fatalf("sha256 result = %+v", res)
+	}
+	if NormalizeSHA256("sha256:"+good) != good ||
+		NormalizeSHA256("xyz") != "" ||
+		NormalizeSHA256(strings.Repeat("g", 64)) != "" {
+		t.Fatal("NormalizeSHA256 boundary wrong")
+	}
+}

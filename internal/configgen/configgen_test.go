@@ -34,8 +34,15 @@ func TestGenerateGlobalTUN(t *testing.T) {
 	if tun["type"] != "tun" || tun["auto_route"] != true || tun["strict_route"] != false {
 		t.Fatalf("tun inbound wrong: %v", tun)
 	}
-	if tun["interface_name"] != "MuBox" || tun["endpoint_independent_nat"] != true {
-		t.Fatalf("tun adapter must be the stable MuBox name with endpoint-independent NAT: %v", tun)
+	if tun["interface_name"] != "MuBox" || tun["udp_mapping"] != "endpoint_independent" ||
+		tun["udp_filtering"] != "endpoint_independent" || tun["udp_timeout"] != "300s" {
+		t.Fatalf("tun adapter must be the stable MuBox name with endpoint-independent UDP NAT: %v", tun)
+	}
+	if _, has := tun["stack"]; has {
+		t.Fatalf("tun must never write a stack field (new sing-tun stack only): %v", tun)
+	}
+	if _, has := tun["endpoint_independent_nat"]; has {
+		t.Fatalf("endpoint_independent_nat is a no-op since 1.14 and must not be emitted: %v", tun)
 	}
 	mixed := inbounds[1].(map[string]any)
 	if mixed["listen_port"] != float64(2080) || mixed["listen"] != "127.0.0.1" {
@@ -126,5 +133,36 @@ func TestCustomRulesBlockAndNoTun(t *testing.T) {
 	}
 	if strings.Contains(s, `"type": "tun"`) {
 		t.Fatal("pure-proxy mode must not create TUN inbound")
+	}
+}
+
+// Invalid custom-rule values are skipped at generation (strict
+// port parse, CIDR/domain validation) instead of reaching the
+// kernel and failing the whole connect; valid rules survive.
+func TestCustomRulesInvalidSkipped(t *testing.T) {
+	raw, err := Generate(testNode(t), Options{
+		Smart: true, TUNEnabled: true,
+		CustomRules: []CustomRule{
+			{Type: "port", Value: "80abc", Outbound: "direct"},
+			{Type: "port", Value: "8443", Outbound: "direct"},
+			{Type: "ip_cidr", Value: "10.0.0.1", Outbound: "direct"},
+			{Type: "ip_cidr", Value: "10.0.0.0/8", Outbound: "direct"},
+			{Type: "domain", Value: "https://bad.example", Outbound: "proxy"},
+			{Type: "domain_suffix", Value: "good.example", Outbound: "proxy"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, bad := range []string{"80abc", `"10.0.0.1"`, "https://bad.example"} {
+		if strings.Contains(s, bad) {
+			t.Fatalf("invalid rule value emitted: %s in %s", bad, s)
+		}
+	}
+	for _, good := range []string{"8443", "10.0.0.0/8", "good.example"} {
+		if !strings.Contains(s, good) {
+			t.Fatalf("valid rule missing %s in %s", good, s)
+		}
 	}
 }

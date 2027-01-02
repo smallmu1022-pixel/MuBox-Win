@@ -8,6 +8,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -165,22 +167,22 @@ func (a *App) DNSLeakTest() diag.DNSLeakResult {
 	}
 
 	type job struct {
-		name, server string
-		run          func() ([]string, int64, error)
+		kind, name, server string
+		run                func() ([]string, int64, error)
 	}
 	jobs := []job{
-		{"系统解析器", "多 whoami 服务", func() ([]string, int64, error) {
+		{"system", "系统解析器", "多 whoami 服务", func() ([]string, int64, error) {
 			return nil, 0, nil // replaced by ProbeWhoami below
 		}},
-		{"远程 DNS", remoteDNS, func() ([]string, int64, error) {
+		{"remote", "远程 DNS", remoteDNS, func() ([]string, int64, error) {
 			return diag.ProbeDoH(nil, remoteDNS, 4*time.Second)
 		}},
-		{"本地 DNS", localDNS, func() ([]string, int64, error) {
+		{"local", "本地 DNS", localDNS, func() ([]string, int64, error) {
 			return diag.ProbeDoH(nil, localDNS, 4*time.Second)
 		}},
 	}
 	if backupEnabled {
-		jobs = append(jobs, job{"备用 DNS", backupDNS, func() ([]string, int64, error) {
+		jobs = append(jobs, job{"backup", "备用 DNS", backupDNS, func() ([]string, int64, error) {
 			return diag.ProbeDoH(nil, backupDNS, 4*time.Second)
 		}})
 	}
@@ -193,7 +195,7 @@ func (a *App) DNSLeakTest() diag.DNSLeakResult {
 			defer wg.Done()
 			answers, latency, err := j.run()
 			check := diag.DNSCheck{
-				Name: j.name, Server: j.server,
+				Name: j.name, Server: j.server, Kind: j.kind,
 				Answers: []string{}, LatencyMs: latency,
 			}
 			if err != nil {
@@ -220,6 +222,80 @@ func (a *App) DNSLeakTest() diag.DNSLeakResult {
 		ExitIP:    exitIP,
 		Checks:    checks,
 		Verdict:   assessment.Verdict, VerdictLevel: assessment.Level,
+		ResolverIPs: assessment.ResolverIPs,
+		FailedCount: assessment.FailedCount,
+		DoHOK:       dohOK, ViaTUN: viaTUN,
+		Whoami: whoami,
+	}
+}
+
+// IPv6LeakTest probes native and through-proxy IPv6 egress plus
+// the machine's global IPv6 addresses, then judges with
+// diag.AssessIPv6. The native probe forces tcp6 with no proxy: in
+// TUN mode it measures MuBox's own direct egress (own-process
+// rule), which the verdict wording never presents as other apps
+// leaking. The proxy probe goes through the mixed inbound so it
+// really traverses the selected exit/chain.
+func (a *App) IPv6LeakTest() diag.IPv6LeakResult {
+	a.mu.Lock()
+	connected := a.engine.Running()
+	takeover := a.settings.TakeoverMode
+	strategy := a.settings.EffectiveDNSStrategy()
+	strict := a.settings.TunStrictRoute
+	port := a.settings.ProxyPort
+	gen := a.connectGen
+	a.mu.Unlock()
+
+	global := settings.GlobalIPv6Addresses()
+	if global == nil {
+		global = []string{}
+	}
+	nativeClient := &http.Client{Transport: &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp6", addr)
+		},
+	}}
+	var native, proxy diag.IPv6Check
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		native = diag.ProbeIPv6Echo(context.Background(), "native",
+			nativeClient, diag.IPv6EchoEndpoints, 6*time.Second)
+	}()
+	if connected && port > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			proxy = diag.ProbeIPv6Echo(context.Background(), "proxy",
+				&http.Client{Transport: proxyTransport(port)},
+				diag.IPv6EchoEndpoints, 6*time.Second)
+		}()
+	} else {
+		proxy = diag.IPv6Check{Kind: "proxy", ErrorCode: "not-connected",
+			Error: "未连接，未测代理 IPv6 出口"}
+	}
+	wg.Wait()
+
+	a.mu.Lock()
+	switched := gen != a.connectGen
+	a.mu.Unlock()
+	level, verdict := diag.AssessIPv6(diag.IPv6Evidence{
+		Connected: connected, TakeoverMode: takeover,
+		EffectiveStrategy: strategy, StrictRoute: strict,
+		GlobalAddresses: global, Native: native, Proxy: proxy,
+	})
+	if switched {
+		level = "inconclusive"
+		verdict = "无法判定：检测期间连接已切换，请重新检测"
+	}
+	return diag.IPv6LeakResult{
+		Connected: connected, Level: level, Verdict: verdict,
+		TakeoverMode: takeover, EffectiveStrategy: strategy,
+		StrictRoute: strict, GlobalAddresses: global,
+		Native: native, Proxy: proxy,
 	}
 }
 
@@ -255,6 +331,9 @@ func (a *App) clearDelaysFileLocked() {
 	if err != nil {
 		return
 	}
+	// Remove the .bak mirror too, or loadDelays would
+	// resurrect the cleared delays from the backup.
+	_ = os.Remove(path + ".bak")
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		writeFile600(path, []byte("{}"))
 	}
@@ -267,8 +346,17 @@ func (a *App) loadDelays() {
 	if err != nil {
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	valid := func(data []byte) bool {
+		var m map[string]int
+		return json.Unmarshal(data, &m) == nil && m != nil
+	}
+	data, recovered, bothCorrupt, ok := readStateWithBackup(path, valid)
+	if recovered {
+		a.stateRecoveryNote += "delays.json 主文件损坏，已从备份恢复；"
+	} else if bothCorrupt {
+		a.stateRecoveryNote += "delays.json 主文件与备份均损坏，已使用默认状态；"
+	}
+	if !ok {
 		return
 	}
 	var stored map[string]int

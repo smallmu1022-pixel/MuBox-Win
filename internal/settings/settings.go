@@ -5,12 +5,15 @@
 package settings
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
 
 	"mubox-win/internal/node"
+	"mubox-win/internal/rulevalidate"
 )
 
 const (
@@ -34,15 +37,25 @@ const (
 	LanguageZhCN            = "zh-CN"
 	LanguageEnUS            = "en-US"
 	// sing-box 1.15: sing-tun ships a new TCP/IP stack used when
-	// the deprecated "stack" option is absent; stack:"system"
-	// selects the old system stack. gvisor/mixed need the
-	// with_gvisor build tag (not in our build) and would only
-	// warn + fall back, so they are NOT offered as档位.
-	DefaultTunStack     = "default" // new sing-tun stack, no stack field written
-	DefaultTunMTU       = 1400      // current TUN MTU
-	DNSStrategyAuto     = "auto"
-	DNSStrategyIPv4Only = "ipv4_only"
-	DNSStrategyIPv6Only = "ipv6_only"
+	// the deprecated "stack" option is absent. Batch 3: only
+	// the new stack remains — the old system stack
+	// option/setting/code are deleted, and a stale tunStack
+	// key in an old settings file is ignored on load (never
+	// written back), so an old "system" value migrates to the
+	// new stack without crashing.
+	DefaultTunMTU        = 1400 // current TUN MTU
+	DefaultTunUDPTimeout = 300  // seconds; kernel default udp_timeout 5m
+	DefaultUDPFiltering  = "endpoint_independent"
+	UDPFilteringEndpoint = "endpoint_independent"
+	UDPFilteringAddress  = "address_dependent"
+	UDPFilteringAddrPort = "address_and_port_dependent"
+	Hy2BBRConservative   = "conservative"
+	Hy2BBRStandard       = "standard"
+	Hy2BBRAggressive     = "aggressive"
+	MaxHy2Mbps           = 10000
+	DNSStrategyAuto      = "auto"
+	DNSStrategyIPv4Only  = "ipv4_only"
+	DNSStrategyIPv6Only  = "ipv6_only"
 )
 
 // ProcessExit pins one process to a named exit node (smart mode only).
@@ -132,13 +145,39 @@ type Settings struct {
 	// candidates gain the same merged view. Display only — nodes,
 	// groups and subscription updates stay per-group.
 	MergedSubscriptions bool `json:"mergedSubscriptions"`
-	// Throughput A/B knobs (Beta5, Liu speed-test round). Defaults
-	// equal the previous hard-coded behaviour exactly: default
-	// (new sing-tun) stack, MTU 1400. Changing either needs a
-	// reconnect to take effect. (Stale keys from removed knobs in
-	// old settings files are ignored on load.)
-	TunStack string `json:"tunStack"` // default (new sing-tun stack) | system (old stack)
-	TunMTU   int    `json:"tunMtu"`   // 1280|1400|1500
+	// TUN + throughput knobs (batch 3). Every default equals
+	// the previous hard-coded behaviour exactly; each knob is
+	// an opt-in A/B档位 and needs a reconnect to take effect.
+	// TunMTU 1280|1400|1500 manual档位; TunMTUAuto probes the
+	// physical interface MTU at connect time instead (default
+	// OFF, fallback 1400, manual档位 untouched).
+	TunMTU     int  `json:"tunMtu"` // 1280|1400|1500
+	TunMTUAuto bool `json:"tunMtuAuto"`
+	// TunStrictRoute writes strict_route:true (Windows WFP
+	// anti-leak). Default OFF: on Liu's PC it blocked the
+	// core's own egress (2026-12-23, connected but no
+	// webpage), so it stays an explicit opt-in test档位,
+	// never a new default.
+	TunStrictRoute bool `json:"tunStrictRoute"`
+	// TunUDPTimeoutSec is the TUN UDP NAT expiration
+	// (udp_timeout): 60|180|300|600, default 300 = kernel 5m.
+	TunUDPTimeoutSec int `json:"tunUdpTimeoutSec"`
+	// TunUDPNATMax caps UDP NAT sessions (udp_nat_max);
+	// 0 = kernel auto (4096..16384 by memory), else
+	// 4096|8192|16384.
+	TunUDPNATMax int `json:"tunUdpNatMax"`
+	// TunUDPFiltering is udp_filtering; udp_mapping stays
+	// endpoint_independent always (the old
+	// endpoint_independent_nat flag is a no-op since 1.14).
+	TunUDPFiltering string `json:"tunUdpFiltering"`
+	// Hysteria2 congestion档位, applied only where the node
+	// itself does not specify the field (node values win).
+	// Hy2BBRProfile "" = node/kernel default (standard);
+	// Hy2Up/DownMbps 0 = node value / BBR (setting both >0
+	// switches nodes without bandwidth to Hysteria Brutal CC).
+	Hy2BBRProfile string `json:"hy2BbrProfile"`
+	Hy2UpMbps     int    `json:"hy2UpMbps"`
+	Hy2DownMbps   int    `json:"hy2DownMbps"`
 }
 
 // CustomRuleSet is a user-added remote rule set (规则集中心).
@@ -147,6 +186,51 @@ type CustomRuleSet struct {
 	URL     string `json:"url"`
 	Action  string `json:"action"` // direct|proxy|reject
 	Enabled bool   `json:"enabled"`
+}
+
+// CustomRuleSetTag is the sing-box tag (and local file stem) for a
+// custom rule set: a readable slug plus a short hash of the exact
+// name. The slug alone collided — "a b" and "a-b" both became
+// custom-a-b, and a Chinese-only name became plain "custom", so
+// two sets silently shared one tag and one downloaded file. The
+// hash suffix keeps distinct names on distinct tags/files while
+// the same name always maps to the same tag.
+func CustomRuleSetTag(name string) string {
+	name = strings.TrimSpace(name)
+	sum := sha256.Sum256([]byte(name))
+	hash := hex.EncodeToString(sum[:])[:8]
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > 32 {
+		slug = strings.Trim(slug[:32], "-")
+	}
+	if slug == "" {
+		return "custom-" + hash
+	}
+	return "custom-" + slug + "-" + hash
+}
+
+// LegacyCustomRuleSetTag is the pre-hash slug-only tag, kept so a
+// file downloaded by an older build is still found (and used)
+// until the next update writes the hashed name.
+func LegacyCustomRuleSetTag(name string) string {
+	var b strings.Builder
+	b.WriteString("custom-")
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }
 
 // Combo is a custom combination config: exit + chain fronts + mode.
@@ -164,6 +248,25 @@ type CustomRule struct {
 	Type     string `json:"type"`
 	Value    string `json:"value"`
 	Outbound string `json:"outbound"`
+}
+
+// ValidateCustomRules checks every custom routing rule value
+// for save-time rejection: the first invalid rule is reported
+// with its 1-based position so the user can fix that line
+// instead of discovering it as a kernel connect failure.
+// Completely empty entries are ignored (Normalize drops them).
+func ValidateCustomRules(rules []CustomRule) error {
+	for i, r := range rules {
+		typ := strings.ToLower(strings.TrimSpace(r.Type))
+		value := strings.TrimSpace(r.Value)
+		if typ == "" && value == "" {
+			continue
+		}
+		if err := rulevalidate.ValidateValue(typ, value); err != nil {
+			return fmt.Errorf("第 %d 条自定义规则（%s:%s）无效：%w", i+1, typ, value, err)
+		}
+	}
+	return nil
 }
 
 // Default mirrors Android defaults: global mode, QUIC blocked, all five
@@ -189,8 +292,47 @@ func Default() Settings {
 		DNSStrategy:  DefaultDNSStrategy,
 		DelayTestURL: DefaultDelayTestURL,
 		TakeoverMode: "tun", DNSTimeoutSec: 10,
-		TunStack: DefaultTunStack, TunMTU: DefaultTunMTU,
+		TunMTU: DefaultTunMTU, TunUDPTimeoutSec: DefaultTunUDPTimeout,
+		TunUDPFiltering: DefaultUDPFiltering,
 	}
+}
+
+// Clone returns a deep copy: every slice and map (including
+// nested Combo.Fronts and ChainFrontsByExit values) is copied, so
+// a caller mutating the returned settings — the frontend object
+// behind GetSettings, or a SaveSettings argument — can never
+// alias or corrupt the app's live settings.
+func (s Settings) Clone() Settings {
+	out := s
+	out.ChainFronts = append([]string(nil), s.ChainFronts...)
+	if s.ChainFrontsByExit != nil {
+		out.ChainFrontsByExit = make(map[string][]string, len(s.ChainFrontsByExit))
+		for k, v := range s.ChainFrontsByExit {
+			out.ChainFrontsByExit[k] = append([]string(nil), v...)
+		}
+	}
+	out.DirectProcesses = append([]string(nil), s.DirectProcesses...)
+	out.ManualProcesses = append([]string(nil), s.ManualProcesses...)
+	out.ProcessExits = append([]ProcessExit(nil), s.ProcessExits...)
+	if s.RuleSets != nil {
+		out.RuleSets = make(map[string]bool, len(s.RuleSets))
+		for k, v := range s.RuleSets {
+			out.RuleSets[k] = v
+		}
+	}
+	out.BlockProcesses = append([]string(nil), s.BlockProcesses...)
+	out.CustomRules = append([]CustomRule(nil), s.CustomRules...)
+	out.CustomRuleSets = append([]CustomRuleSet(nil), s.CustomRuleSets...)
+	if s.Combos != nil {
+		out.Combos = make([]Combo, len(s.Combos))
+		for i, c := range s.Combos {
+			c.Fronts = append([]string(nil), c.Fronts...)
+			out.Combos[i] = c
+		}
+	}
+	out.FailoverCandidates = append([]string(nil), s.FailoverCandidates...)
+	out.CollapsedGroups = append([]string(nil), s.CollapsedGroups...)
+	return out
 }
 
 // Normalize fills defaults for zero values from older files and
@@ -292,23 +434,39 @@ func (s *Settings) Normalize() {
 	default:
 		s.TakeoverMode = "tun"
 	}
-	// Throughput A/B knobs: old files lack the fields (zero
-	// values) and any illegal value falls back to the previous
+	// TUN/throughput knobs: old files lack the fields (zero
+	// values; a stale tunStack key is simply not a field any
+	// more) and any illegal value falls back to the previous
 	// hard-coded behaviour, never to an untested档位.
-	s.TunStack = strings.ToLower(strings.TrimSpace(s.TunStack))
-	switch s.TunStack {
-	case "default", "system":
-	default:
-		// Includes stale gvisor/mixed values: without with_gvisor
-		// they would silently fall back in the kernel, so the
-		// setting itself falls back to default explicitly.
-		s.TunStack = DefaultTunStack
-	}
 	switch s.TunMTU {
 	case 1280, 1400, 1500:
 	default:
 		s.TunMTU = DefaultTunMTU
 	}
+	switch s.TunUDPTimeoutSec {
+	case 60, 180, 300, 600:
+	default:
+		s.TunUDPTimeoutSec = DefaultTunUDPTimeout
+	}
+	switch s.TunUDPNATMax {
+	case 0, 4096, 8192, 16384:
+	default:
+		s.TunUDPNATMax = 0
+	}
+	s.TunUDPFiltering = strings.ToLower(strings.TrimSpace(s.TunUDPFiltering))
+	switch s.TunUDPFiltering {
+	case UDPFilteringEndpoint, UDPFilteringAddress, UDPFilteringAddrPort:
+	default:
+		s.TunUDPFiltering = DefaultUDPFiltering
+	}
+	s.Hy2BBRProfile = strings.ToLower(strings.TrimSpace(s.Hy2BBRProfile))
+	switch s.Hy2BBRProfile {
+	case "", Hy2BBRConservative, Hy2BBRStandard, Hy2BBRAggressive:
+	default:
+		s.Hy2BBRProfile = ""
+	}
+	s.Hy2UpMbps = clampHy2Mbps(s.Hy2UpMbps)
+	s.Hy2DownMbps = clampHy2Mbps(s.Hy2DownMbps)
 	switch s.DNSTimeoutSec {
 	case 3, 5, 10, 20:
 	default:
@@ -317,21 +475,28 @@ func (s *Settings) Normalize() {
 	if s.HealthIntervalSec < 10 || s.HealthIntervalSec > 3600 {
 		s.HealthIntervalSec = 60
 	}
-	// Custom rule sets: valid http(s) URL, known action, unique name.
+	// Custom rule sets: valid http(s) URL, known action, unique
+	// name and unique tag. A tag collision (or a name differing
+	// only by case) would make two sets share one sing-box tag
+	// and one local file, so the later entry is dropped here;
+	// SaveCustomRuleSet rejects it explicitly at save time.
 	{
 		seen := map[string]bool{}
+		seenTag := map[string]bool{}
 		out := s.CustomRuleSets[:0]
 		for _, r := range s.CustomRuleSets {
 			r.Name = strings.TrimSpace(r.Name)
 			r.URL = strings.TrimSpace(r.URL)
 			r.Action = strings.ToLower(strings.TrimSpace(r.Action))
-			if r.Name == "" || seen[r.Name] || !validHTTPURL(r.URL) {
+			tag := CustomRuleSetTag(r.Name)
+			if r.Name == "" || seen[strings.ToLower(r.Name)] || seenTag[tag] || !validHTTPURL(r.URL) {
 				continue
 			}
+			seenTag[tag] = true
 			if r.Action != "direct" && r.Action != "reject" {
 				r.Action = "proxy"
 			}
-			seen[r.Name] = true
+			seen[strings.ToLower(r.Name)] = true
 			out = append(out, r)
 		}
 		s.CustomRuleSets = out
@@ -383,6 +548,13 @@ func (s *Settings) Normalize() {
 		if r.Value == "" {
 			continue
 		}
+		// A value the kernel would reject (bad CIDR/domain/port
+		// from an old settings file) is dropped here so it
+		// cannot drag the whole connection down; saving a new
+		// one is rejected explicitly by ValidateCustomRules.
+		if rulevalidate.ValidateValue(r.Type, r.Value) != nil {
+			continue
+		}
 		if r.Outbound != "direct" && r.Outbound != "reject" {
 			r.Outbound = "proxy"
 		}
@@ -432,16 +604,7 @@ func (s *Settings) Normalize() {
 	}
 }
 
-// EffectiveTunStack returns the whitelisted TUN stack even when
-// Normalize has not run (connect log / configgen input).
-func (s Settings) EffectiveTunStack() string {
-	if strings.EqualFold(strings.TrimSpace(s.TunStack), "system") {
-		return "system"
-	}
-	return DefaultTunStack
-}
-
-// EffectiveTunMTU returns the whitelisted TUN MTU.
+// EffectiveTunMTU returns the whitelisted manual TUN MTU.
 func (s Settings) EffectiveTunMTU() int {
 	switch s.TunMTU {
 	case 1280, 1500:
@@ -450,6 +613,65 @@ func (s Settings) EffectiveTunMTU() int {
 		return DefaultTunMTU
 	}
 }
+
+// EffectiveTunUDPTimeoutSec returns the whitelisted UDP NAT
+// timeout even when Normalize has not run.
+func (s Settings) EffectiveTunUDPTimeoutSec() int {
+	switch s.TunUDPTimeoutSec {
+	case 60, 180, 600:
+		return s.TunUDPTimeoutSec
+	default:
+		return DefaultTunUDPTimeout
+	}
+}
+
+// EffectiveTunUDPNATMax returns the whitelisted NAT session cap
+// (0 = kernel auto).
+func (s Settings) EffectiveTunUDPNATMax() int {
+	switch s.TunUDPNATMax {
+	case 4096, 8192, 16384:
+		return s.TunUDPNATMax
+	default:
+		return 0
+	}
+}
+
+// EffectiveTunUDPFiltering returns the whitelisted UDP NAT
+// filtering behaviour.
+func (s Settings) EffectiveTunUDPFiltering() string {
+	switch strings.ToLower(strings.TrimSpace(s.TunUDPFiltering)) {
+	case UDPFilteringAddress, UDPFilteringAddrPort:
+		return strings.ToLower(strings.TrimSpace(s.TunUDPFiltering))
+	default:
+		return DefaultUDPFiltering
+	}
+}
+
+// EffectiveHy2BBRProfile returns the whitelisted HY2 BBR
+// profile ("" = node/kernel default).
+func (s Settings) EffectiveHy2BBRProfile() string {
+	switch strings.ToLower(strings.TrimSpace(s.Hy2BBRProfile)) {
+	case Hy2BBRConservative, Hy2BBRStandard, Hy2BBRAggressive:
+		return strings.ToLower(strings.TrimSpace(s.Hy2BBRProfile))
+	default:
+		return ""
+	}
+}
+
+func clampHy2Mbps(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > MaxHy2Mbps {
+		return MaxHy2Mbps
+	}
+	return v
+}
+
+// EffectiveHy2UpMbps / EffectiveHy2DownMbps return the clamped
+// HY2 bandwidth档位 (0 = node value / BBR).
+func (s Settings) EffectiveHy2UpMbps() int   { return clampHy2Mbps(s.Hy2UpMbps) }
+func (s Settings) EffectiveHy2DownMbps() int { return clampHy2Mbps(s.Hy2DownMbps) }
 
 // FrontNamesFor returns the saved chain fronts for one exit node.
 func (s Settings) FrontNamesFor(exitName string) []string {
@@ -645,6 +867,94 @@ func (s *Settings) MigrateChainFrontRefs(nodes []*node.Node) (rewritten, kept, t
 		s.Combos[i].Fronts = migrate(append([]string(nil), s.Combos[i].Fronts...))
 	}
 	return rewritten, kept, total
+}
+
+// MigrateRefsByPairing rewrites stored references after a
+// subscription update changed node parameters (and therefore
+// fingerprints): pairing maps old fingerprint ID -> new fingerprint
+// ID for unambiguously paired nodes (node.DiffSubscription), and
+// renames maps old display name -> new display name. Every holder
+// is covered — per-exit front lists and their exit-name keys, the
+// legacy mirror, combos (fronts and exit name), process pinned
+// exits and failover candidates — because a holder left behind
+// breaks the chain exactly like a missing front. References not in
+// the maps are kept verbatim so genuinely removed nodes still
+// surface as stale references instead of being silently dropped or
+// guessed onto another node. Returns how many references moved
+// (the legacy mirror is rewritten but not counted: it duplicates
+// the per-exit entry).
+func (s *Settings) MigrateRefsByPairing(pairing, renames map[string]string) int {
+	if len(pairing) == 0 && len(renames) == 0 {
+		return 0
+	}
+	migrated := 0
+	rewriteFronts := func(refs []string, count bool) []string {
+		out := make([]string, 0, len(refs))
+		seen := map[string]bool{}
+		for _, ref := range refs {
+			next := ref
+			if nid, ok := pairing[strings.TrimSpace(ref)]; ok && nid != "" {
+				next = nid
+				if count && next != ref {
+					migrated++
+				}
+			}
+			if seen[next] {
+				continue
+			}
+			seen[next] = true
+			out = append(out, next)
+		}
+		return out
+	}
+	if len(s.ChainFrontsByExit) > 0 {
+		next := make(map[string][]string, len(s.ChainFrontsByExit))
+		for exit, fronts := range s.ChainFrontsByExit {
+			name := exit
+			if renamed, ok := renames[exit]; ok && renamed != "" {
+				name = renamed
+				migrated++
+			}
+			merged := append(append([]string(nil), next[name]...),
+				rewriteFronts(fronts, true)...)
+			// A renamed exit may land on an existing key: merge
+			// with dedupe, never overwrite the other chain.
+			seen := map[string]bool{}
+			kept := merged[:0]
+			for _, ref := range merged {
+				if !seen[ref] {
+					seen[ref] = true
+					kept = append(kept, ref)
+				}
+			}
+			next[name] = kept
+		}
+		s.ChainFrontsByExit = next
+	}
+	s.ChainFronts = rewriteFronts(s.ChainFronts, false)
+	if renamed, ok := renames[s.ChainExit]; ok && renamed != "" {
+		s.ChainExit = renamed
+	}
+	for i := range s.Combos {
+		s.Combos[i].Fronts = rewriteFronts(s.Combos[i].Fronts, true)
+		if renamed, ok := renames[s.Combos[i].ExitNode]; ok && renamed != "" {
+			s.Combos[i].ExitNode = renamed
+			migrated++
+		}
+	}
+	for i := range s.ProcessExits {
+		if renamed, ok := renames[s.ProcessExits[i].NodeName]; ok && renamed != "" {
+			s.ProcessExits[i].NodeName = renamed
+			migrated++
+		}
+	}
+	for i, name := range s.FailoverCandidates {
+		if renamed, ok := renames[name]; ok && renamed != "" {
+			s.FailoverCandidates[i] = renamed
+			migrated++
+		}
+	}
+	return migrated
 }
 
 // MissingChainFrontRef is one checked front reference that no

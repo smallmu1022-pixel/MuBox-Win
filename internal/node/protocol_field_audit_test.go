@@ -165,16 +165,16 @@ func TestAuditEditRoundTripKeepsFields(t *testing.T) {
 }
 
 // Six-protocol re-audit (Liu, 2026-12-23 evening): generated
-// outbounds were fed to the beta.4 option structs with unknown
+// outbounds were fed to the pinned kernel (now v1.15.0-beta.8) option structs with unknown
 // fields disallowed. Only HY2 failed: disable_mtu_discovery is
-// the hysteria-v1 spelling; beta.4 wants
+// the hysteria-v1 spelling; the kernel wants
 // disable_path_mtu_discovery, and the wrong name rejects the
 // whole kernel config. The rest below were silent import drops.
 func TestAuditHY2MTUFieldName(t *testing.T) {
 	for _, param := range []string{"disable_mtu_discovery=1", "disable_path_mtu_discovery=1"} {
 		out := mustOutbound(t, "hysteria2://pass@example.com:443?"+param+"&initial_packet_size=1200#x")
 		if out["disable_path_mtu_discovery"] != true {
-			t.Fatalf("%s not emitted under beta.4 name: %v", param, out)
+			t.Fatalf("%s not emitted under kernel name: %v", param, out)
 		}
 		if _, bad := out["disable_mtu_discovery"]; bad {
 			t.Fatalf("unknown field disable_mtu_discovery emitted: %v", out)

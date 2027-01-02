@@ -1,13 +1,12 @@
 package main
 
 // Fix-round backend (Liu confirmed): manual-node editing with chain
-// fronts, hand-added SOCKS nodes, clipboard import, and real
+// fronts, hand-added SOCKS nodes, and real
 // rule-set downloads. Frontend contract (camelCase JSON):
 //
 //	GetManualNodeEdit(id) ManualNodeEdit
 //	EditManualNode(id, name, frontNames) Status
 //	AddSocksNode(name, server, port, username, password) ImportSummary
-//	ImportFromClipboard() ImportSummary
 //	ListRuleSets() []RuleSetView
 //	UpdateRuleSet(key) Status / UpdateAllRuleSets() Status
 //
@@ -456,50 +455,6 @@ func (a *App) PreviewClipboardImport() ImportPreview {
 	}
 }
 
-// ImportFromClipboard imports whatever is on the clipboard: a
-// single http(s) URL is treated as a subscription (airport name
-// recognised from its headers), anything else as node links / a
-// base64 subscription body. Empty clipboard and read failures are
-// explicit errors; the message always carries the success count.
-func (a *App) ImportFromClipboard() ImportSummary {
-	if a.ctx == nil {
-		return ImportSummary{Errors: []string{"剪贴板不可用（应用未就绪）"}}
-	}
-	text, err := runtime.ClipboardGetText(a.ctx)
-	if err != nil {
-		return ImportSummary{Errors: []string{"读取剪贴板失败: " + err.Error()}}
-	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ImportSummary{Errors: []string{"剪贴板为空，请先复制节点链接或订阅地址"}}
-	}
-	var lines []string
-	for _, line := range strings.FieldsFunc(text, func(r rune) bool {
-		return r == '\n' || r == '\r'
-	}) {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	if len(lines) == 1 && isHTTPURL(lines[0]) {
-		sum := a.AddSubscription("", lines[0])
-		if len(sum.Errors) == 0 || sum.Added > 0 {
-			sum.Message += fmt.Sprintf("，成功 %d 个节点", sum.Added)
-		}
-		return sum
-	}
-	sum := a.importText(text, "")
-	if sum.Added > 0 {
-		sum.Message = fmt.Sprintf("剪贴板导入完成：成功 %d 个节点", sum.Added)
-		if sum.Skipped > 0 {
-			sum.Message += fmt.Sprintf("，跳过 %d 个（重复/信息节点）", sum.Skipped)
-		}
-	} else {
-		sum.Message = "剪贴板导入失败：没有可导入的节点"
-	}
-	return sum
-}
-
 func isHTTPURL(s string) bool {
 	if strings.ContainsAny(s, " \t") {
 		return false
@@ -575,6 +530,18 @@ func (a *App) localRuleSetPathsLocked() map[string]string {
 		}
 		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 			paths[rs.Tag] = path
+			continue
+		}
+		// Custom sets downloaded by an older build live under
+		// the legacy slug-only tag; keep using that file until
+		// the next update writes the hashed name.
+		if strings.HasPrefix(rs.Key, "custom:") {
+			name := strings.TrimPrefix(rs.Key, "custom:")
+			if legacy, err := customRuleSetExistingPath(name, ext); err == nil {
+				if info, err := os.Stat(legacy); err == nil && info.Size() > 0 {
+					paths[rs.Tag] = legacy
+				}
+			}
 		}
 	}
 	return paths
@@ -614,6 +581,11 @@ var ruleSetUpdateMu sync.Mutex
 // while disconnected it is direct only. The app lock is not held
 // during the download, so the UI stays responsive.
 func (a *App) updateRuleSet(key string) (ruleset.Route, error) {
+	// Custom sets share the same entry via their "custom:<name>"
+	// key so UpdateAll and the scheduler treat every set alike.
+	if strings.HasPrefix(key, "custom:") {
+		return a.updateCustomRuleSet(strings.TrimPrefix(key, "custom:"))
+	}
 	var target *configgen.RuleSet
 	for _, rs := range ruleSetCatalog() {
 		if rs.Key == key {
@@ -692,6 +664,12 @@ func (a *App) updateAllRuleSets() (Status, int, int) {
 	for _, rs := range ruleSetCatalog() {
 		if a.ruleSetEnabledLocked(rs.Key) {
 			keys = append(keys, rs.Key)
+		}
+	}
+	// Enabled custom rule sets update with the built-ins.
+	for _, r := range a.settings.CustomRuleSets {
+		if r.Enabled {
+			keys = append(keys, "custom:"+r.Name)
 		}
 	}
 	running := a.engine.Running()
@@ -784,6 +762,22 @@ func (a *App) ruleSetAutoUpdateOnce(now time.Time) {
 			a.ruleSetEnabledLocked(rs.Key), intervalMin,
 			a.ruleSetAutoLastAttempt[rs.Key]) {
 			due = append(due, rs.Key)
+		}
+	}
+	// Enabled custom rule sets ride the same scheduler/interval
+	// and failure backoff as the built-ins.
+	for _, r := range a.settings.CustomRuleSets {
+		key := "custom:" + r.Name
+		var mtime time.Time
+		exists := false
+		if path, err := customRuleSetExistingPath(r.Name, customRuleSetExt(r.URL)); err == nil {
+			if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+				mtime, exists = info.ModTime(), true
+			}
+		}
+		if ruleSetAutoDue(now, mtime, exists, autoUpdate,
+			r.Enabled, intervalMin, a.ruleSetAutoLastAttempt[key]) {
+			due = append(due, key)
 		}
 	}
 	a.mu.Unlock()

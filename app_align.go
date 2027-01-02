@@ -55,28 +55,6 @@ func (a *App) CreateManualNode(fields node.EditFields, frontNames []string) Impo
 	return ImportSummary{Added: 1, Total: len(a.nodes), Message: "已添加节点「" + n.Name + "」"}
 }
 
-// SetGroupAutoUpdate toggles background auto-update for one
-// subscription (interval minutes, minimum 15, Android default 1440).
-func (a *App) SetGroupAutoUpdate(id string, enabled bool, intervalMin int) Status {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if intervalMin < 15 {
-		intervalMin = 15
-	}
-	for i := range a.groups {
-		if a.groups[i].ID == id {
-			a.groups[i].AutoUpdate = enabled
-			a.groups[i].UpdateIntervalMin = intervalMin
-			a.saveNodesLocked()
-			if enabled {
-				return a.statusLocked(fmt.Sprintf("订阅「%s」已开启自动更新（每 %d 分钟）", a.groups[i].Name, intervalMin))
-			}
-			return a.statusLocked("订阅「" + a.groups[i].Name + "」已关闭自动更新")
-		}
-	}
-	return a.statusLocked("订阅分组不存在")
-}
-
 // autoUpdateLoop checks once a minute for due subscriptions and
 // refreshes them in the background (no polling of the network when
 // nothing is due).
@@ -111,7 +89,7 @@ func (a *App) autoUpdateLoop() {
 	}
 }
 
-var secretJSONRe = regexp.MustCompile(`(?i)("(?:uuid|password|username|public_key|short_id)"\s*:\s*")[^"]*(")`)
+var secretJSONRe = regexp.MustCompile(`(?i)("(?:uuid|password|username|public_key|short_id|secret)"\s*:\s*")[^"]*(")`)
 
 // ExportRunningConfig returns the generated sing-box config with
 // credentials masked, for diagnostics (Android 查看运行配置）.
@@ -220,32 +198,6 @@ func customRulesForConfig(in []settings.CustomRule) []configgen.CustomRule {
 		out = append(out, configgen.CustomRule{Type: r.Type, Value: r.Value, Outbound: r.Outbound})
 	}
 	return out
-}
-
-// SetGroupDNSPreResolve toggles per-subscription DNS pre-resolution
-// (Android ProfileImportDialogs toggle, default on).
-func (a *App) SetGroupDNSPreResolve(id string, enabled bool) Status {
-	a.mu.Lock()
-	for i := range a.groups {
-		if a.groups[i].ID == id {
-			a.groups[i].SetPreResolveEnabled(enabled)
-			a.saveNodesLocked()
-			name := a.groups[i].Name
-			msg := "订阅「" + name + "」已关闭 DNS 预解析"
-			if enabled {
-				msg = "DNS 预解析已开启"
-			}
-			st := a.statusLocked(msg)
-			a.mu.Unlock()
-			if enabled {
-				go a.preResolveGroup(id)
-			}
-			return st
-		}
-	}
-	st := a.statusLocked("订阅分组不存在")
-	a.mu.Unlock()
-	return st
 }
 
 // SetGroupOptions saves the Android subscription-options dialog

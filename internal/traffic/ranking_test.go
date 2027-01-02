@@ -253,3 +253,62 @@ func TestConnectionDecodesClashPayload(t *testing.T) {
 		t.Fatalf("clash payload attribution wrong: %+v", r)
 	}
 }
+
+// Bucket cap: distinct domains past MaxRankingBuckets fold into
+// Other with totals preserved; loaded oversized maps are capped.
+func TestRankingBucketCap(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.Local)
+	tr := NewWithClock(func() time.Time { return now })
+	total := MaxRankingBuckets + 50
+	var snap []Connection
+	for i := 0; i < total; i++ {
+		snap = append(snap, conn(string(rune('a'))+itoa(i), 0, 0,
+			"host"+itoa(i)+".example", "p.exe", "proxy"))
+	}
+	tr.ObserveConnections(snap) // baselines
+	for i := range snap {
+		snap[i].Download = 100
+	}
+	tr.ObserveConnections(snap)
+	domains := tr.RankingBy(ByDomain, 0)
+	if len(domains) > MaxRankingBuckets {
+		t.Fatalf("domain buckets = %d, cap %d", len(domains), MaxRankingBuckets)
+	}
+	var sum int64
+	foundOther := false
+	for _, e := range domains {
+		sum += e.Total
+		if e.Name == Other {
+			foundOther = true
+		}
+	}
+	if !foundOther || sum != int64(total)*100 {
+		t.Fatalf("other=%v sum=%d want %d", foundOther, sum, int64(total)*100)
+	}
+	// Oversized persisted map is folded on load.
+	big := map[string]Bucket{}
+	for i := 0; i < MaxRankingBuckets+10; i++ {
+		big["d"+itoa(i)] = Bucket{Download: int64(i + 1)}
+	}
+	data, _ := json.Marshal(map[string]any{
+		"day": now.Format("2006-01-02"), "domains": big})
+	tr2 := NewWithClock(func() time.Time { return now })
+	if err := tr2.Unmarshal(data); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(tr2.RankingBy(ByDomain, 0)); got > MaxRankingBuckets {
+		t.Fatalf("loaded buckets = %d, cap %d", got, MaxRankingBuckets)
+	}
+}
+
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	var b []byte
+	for i > 0 {
+		b = append([]byte{byte('0' + i%10)}, b...)
+		i /= 10
+	}
+	return string(b)
+}

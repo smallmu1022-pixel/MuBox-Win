@@ -43,8 +43,9 @@ func TestDownloadUpdateAssetRouteFallback(t *testing.T) {
 	defer srv.Close()
 	a := &App{engine: core.New(), settings: settings.Settings{ProxyPort: 1}}
 	dest := filepath.Join(dir, "MuBox-Slim-Setup-1.0.4.exe")
-	route, fe := a.downloadUpdateAsset(srv.URL+"/MuBox-Slim-Setup.exe",
-		int64(len(body)), dest, []ruleset.Route{ruleset.RouteProxy, ruleset.RouteDirect})
+	route, fe := a.downloadUpdateAssetAllow(srv.URL+"/MuBox-Slim-Setup.exe",
+		int64(len(body)), "", dest, []ruleset.Route{ruleset.RouteProxy, ruleset.RouteDirect},
+		func(string) bool { return true }) // httptest host: bypass allowlist in test only
 	if fe != nil {
 		t.Fatalf("download failed: %+v", fe)
 	}

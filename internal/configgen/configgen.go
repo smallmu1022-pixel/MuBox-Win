@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"mubox-win/internal/node"
+	"mubox-win/internal/rulevalidate"
 )
 
 // RuleSet is one remote rule set definition. Key is the settings
@@ -140,7 +141,13 @@ type Options struct {
 	ServerIP map[string]string
 	// ClashAPI enables the local clash_api controller used for traffic
 	// counters and current-front display. Loopback only.
-	ClashAPI        bool
+	ClashAPI bool
+	// ClashSecret, when non-empty and ClashAPI is on, is written
+	// as clash_api.secret: the loopback controller then requires
+	// "Authorization: Bearer <secret>", so another local process
+	// cannot read connections or switch the chain selector. The
+	// app generates it per process start and never persists it.
+	ClashSecret     string
 	MixedListen     string // default 127.0.0.1; 0.0.0.0 when LAN allowed
 	DefaultRule     string // smart-mode final: direct|proxy|reject
 	BypassLAN       *bool  // nil = true (private IPs direct)
@@ -175,34 +182,120 @@ type Options struct {
 	BlockProcesses     []string
 	CustomRules        []CustomRule
 	DNSTimeoutSec      int
-	// Throughput A/B knobs (Beta5). TunStack default|system:
-	// "default" writes NO stack field (sing-box 1.15 sing-tun new
-	// stack, the previous behaviour); "system" writes
-	// stack:"system" (old system stack) for comparison. Empty,
-	// illegal and stale gvisor/mixed values all mean default —
-	// gvisor/mixed need with_gvisor (not in our build) and would
-	// only warn + fall back in the kernel, a fake A/B.
-	// TunMTU 1280|1400|1500 (0/illegal = 1400, previous value).
-	TunStack string
-	TunMTU   int
+	// TUN + throughput knobs (batch 3). Only the new sing-tun
+	// stack exists: no "stack" field is ever written (the old
+	// system stack option was deleted at Liu's direction).
+	// TunMTU accepts 1280..1500 (manual档位 1280/1400/1500 or
+	// an auto-probed value); 0/illegal = 1400, previous value.
+	TunMTU int
+	// TunStrictRoute writes strict_route:true. Default false:
+	// Windows WFP strict routing blocked the core's own egress
+	// on Liu's PC (2026-12-23); opt-in test档位 only.
+	TunStrictRoute bool
+	// TunUDPTimeoutSec -> udp_timeout (60|180|300|600;
+	// 0/illegal = 300, the kernel 5m default).
+	TunUDPTimeoutSec int
+	// TunUDPNATMax -> udp_nat_max; 0 = omit (kernel auto
+	// 4096..16384 by memory), else 4096|8192|16384.
+	TunUDPNATMax int
+	// TunUDPFiltering -> udp_filtering; udp_mapping is always
+	// endpoint_independent. Illegal = endpoint_independent.
+	TunUDPFiltering string
+	// Hysteria2 congestion档位, filled only where the node
+	// itself does not specify the field (node values win):
+	// Hy2BBRProfile -> bbr_profile, Hy2Up/DownMbps ->
+	// up_mbps/down_mbps (both >0 switches a bandwidth-less
+	// node from BBR to Hysteria Brutal CC).
+	Hy2BBRProfile string
+	Hy2UpMbps     int
+	Hy2DownMbps   int
 }
 
-// normalizeTunStack whitelists the TUN stack档位: only "system"
-// is explicit; everything else is the default new sing-tun stack.
-func normalizeTunStack(v string) string {
-	if strings.EqualFold(strings.TrimSpace(v), "system") {
-		return "system"
-	}
-	return "default"
-}
-
-// normalizeTunMTU whitelists the TUN MTU档位.
+// normalizeTunMTU bounds the TUN MTU: manual档位 and
+// auto-probed values inside 1280..1500 pass, anything else
+// falls back to 1400 (the previous hard-coded value).
 func normalizeTunMTU(v int) int {
+	if v >= 1280 && v <= 1500 {
+		return v
+	}
+	return 1400
+}
+
+func normalizeUDPTimeoutSec(v int) int {
 	switch v {
-	case 1280, 1500:
+	case 60, 180, 600:
 		return v
 	default:
-		return 1400
+		return 300
+	}
+}
+
+func normalizeUDPNATMax(v int) int {
+	switch v {
+	case 4096, 8192, 16384:
+		return v
+	default:
+		return 0
+	}
+}
+
+func normalizeUDPFiltering(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "address_dependent", "address_and_port_dependent":
+		return strings.ToLower(strings.TrimSpace(v))
+	default:
+		return "endpoint_independent"
+	}
+}
+
+func normalizeHy2BBRProfile(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "conservative", "standard", "aggressive":
+		return strings.ToLower(strings.TrimSpace(v))
+	default:
+		return ""
+	}
+}
+
+func clampHy2Mbps(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 10000 {
+		return 10000
+	}
+	return v
+}
+
+// applyHy2Tuning fills the batch-3 HY2 congestion档位 into a
+// hysteria2 outbound, only where the node itself left the
+// field unset — a subscription/manual node value always wins
+// over the global档位, and non-HY2 outbounds are untouched.
+// bbr_profile is filled only when the final outbound carries
+// no Brutal bandwidth: with up/down_mbps set the kernel uses
+// Hysteria CC, so an inert bbr_profile would be a fake档位.
+func applyHy2Tuning(n *node.Node, out map[string]any, opts Options) {
+	if n == nil || n.Protocol != "hysteria2" {
+		return
+	}
+	if _, has := out["up_mbps"]; !has {
+		if up := clampHy2Mbps(opts.Hy2UpMbps); up > 0 {
+			out["up_mbps"] = up
+		}
+	}
+	if _, has := out["down_mbps"]; !has {
+		if down := clampHy2Mbps(opts.Hy2DownMbps); down > 0 {
+			out["down_mbps"] = down
+		}
+	}
+	_, hasUp := out["up_mbps"]
+	_, hasDown := out["down_mbps"]
+	if !hasUp && !hasDown {
+		if _, has := out["bbr_profile"]; !has {
+			if profile := normalizeHy2BBRProfile(opts.Hy2BBRProfile); profile != "" {
+				out["bbr_profile"] = profile
+			}
+		}
 	}
 }
 
@@ -213,6 +306,7 @@ type CustomRule struct {
 
 func outboundFor(n *node.Node, tag string, opts Options) map[string]any {
 	out := n.Outbound(tag)
+	applyHy2Tuning(n, out, opts)
 	if ip, ok := opts.ServerIP[n.Name]; ok && ip != "" && ip != n.Server {
 		out["server"] = ip
 		delete(out, "domain_resolver")
@@ -362,30 +456,35 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			// (tun0) collides with other sing-box clients'
 			// adapters/routes on the same PC, and a stale tun0
 			// from a crashed session can leave auto_route
-			// pointing at a dead adapter. endpoint_independent_nat
-			// keeps UDP (QUIC/DNS) mappings stable across
-			// destinations.
-			// strict_route stays OFF on Windows: its WFP filters
-			// block egress outside the TUN interface, including
-			// the core's own bootstrap/node dials when the
-			// exemption does not match — TUN then shows connected
-			// while no webpage opens, even though the same node
-			// works via system proxy (Liu 2026-12-23, #87 still
-			// dead). auto_route still captures the default route
-			// and the hijack-dns rules below still own DNS, so
-			// leak protection does not depend on strict_route.
-			"interface_name":           "MuBox",
-			"address":                  []string{"172.19.0.1/30", "fd00::1/126"},
-			"mtu":                      normalizeTunMTU(opts.TunMTU),
-			"auto_route":               true,
-			"strict_route":             false,
-			"endpoint_independent_nat": true,
+			// pointing at a dead adapter.
+			// No "stack" field, ever: only the new sing-tun
+			// stack remains (batch 3 deleted the old system
+			// stack option). UDP NAT uses the real 1.14+ fields:
+			// endpoint_independent_nat is a documented no-op
+			// since 1.14, so mapping/filtering/timeout are
+			// written explicitly instead of pretending it works.
+			// strict_route defaults OFF on Windows: its WFP
+			// filters block egress outside the TUN interface,
+			// including the core's own bootstrap/node dials
+			// when the exemption does not match — TUN then shows
+			// connected while no webpage opens, even though the
+			// same node works via system proxy (Liu 2026-12-23,
+			// #87 still dead). It is an explicit opt-in档位
+			// (TunStrictRoute) for leak testing, never a silent
+			// new default. auto_route still captures the default
+			// route and the hijack-dns rules below still own
+			// DNS, so leak protection does not depend on it.
+			"interface_name": "MuBox",
+			"address":        []string{"172.19.0.1/30", "fd00::1/126"},
+			"mtu":            normalizeTunMTU(opts.TunMTU),
+			"auto_route":     true,
+			"strict_route":   opts.TunStrictRoute,
+			"udp_timeout":    fmt.Sprintf("%ds", normalizeUDPTimeoutSec(opts.TunUDPTimeoutSec)),
+			"udp_mapping":    "endpoint_independent",
+			"udp_filtering":  normalizeUDPFiltering(opts.TunUDPFiltering),
 		}
-		// Only the old system stack is written explicitly; the
-		// default档位 omits "stack" so sing-tun uses its new
-		// 1.15 stack (identical to pre-Beta5 configs).
-		if normalizeTunStack(opts.TunStack) == "system" {
-			tunIn["stack"] = "system"
+		if natMax := normalizeUDPNATMax(opts.TunUDPNATMax); natMax > 0 {
+			tunIn["udp_nat_max"] = natMax
 		}
 		inbounds = append([]map[string]any{tunIn}, inbounds...)
 	}
@@ -439,14 +538,20 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			})
 		}
 		for _, cr := range opts.CustomRules {
+			// Defense in depth: an invalid value that reached
+			// generation (old settings file) is skipped, never
+			// emitted for the kernel to reject the whole config.
+			// Port parsing is strict ("80abc" is not 80).
+			if rulevalidate.ValidateValue(cr.Type, cr.Value) != nil {
+				continue
+			}
 			rule := map[string]any{}
 			switch cr.Type {
 			case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "process_name":
 				rule[cr.Type] = []string{cr.Value}
 			case "port":
-				p := 0
-				fmt.Sscanf(cr.Value, "%d", &p)
-				if p < 1 || p > 65535 {
+				p, err := rulevalidate.ParsePort(cr.Value)
+				if err != nil {
 					continue
 				}
 				rule["port"] = p
@@ -623,9 +728,13 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 		"cache_file": map[string]any{"enabled": true, "store_fakeip": false},
 	}
 	if opts.ClashAPI {
-		experimental["clash_api"] = map[string]any{
+		clashAPI := map[string]any{
 			"external_controller": "127.0.0.1:9090",
 		}
+		if opts.ClashSecret != "" {
+			clashAPI["secret"] = opts.ClashSecret
+		}
+		experimental["clash_api"] = clashAPI
 	}
 
 	config := map[string]any{
@@ -685,6 +794,16 @@ func GenerateDelayTestWithChain(nodes []*node.Node, clashPort int, testURL strin
 	return GenerateDelayTestWithChainLog(nodes, clashPort, testURL, chainFronts, serverIP, "")
 }
 
+// GenerateDelayTestWithChainLogSecret is
+// GenerateDelayTestWithChainLog with a clash_api secret for the
+// throwaway core and a caller-chosen mixed-inbound port, so
+// concurrent/leftover cores never collide on fixed ports and no
+// other local process can drive the delay controller. mixedPort
+// <= 0 keeps DelayMixedPort.
+func GenerateDelayTestWithChainLogSecret(nodes []*node.Node, clashPort, mixedPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath, secret string) ([]byte, []string, error) {
+	return generateDelayTest(nodes, clashPort, mixedPort, testURL, chainFronts, serverIP, logOutputPath, secret)
+}
+
 // logOptions builds the kernel log block; output only when a path
 // is given (running log on), otherwise stdout as before.
 func logOptions(level, outputPath string) map[string]any {
@@ -700,6 +819,16 @@ func logOptions(level, outputPath string) map[string]any {
 // exit handshake failure (SOCKS auth/timeout) is visible in the
 // running log instead of only clash_api 503/504.
 func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath string) ([]byte, []string, error) {
+	return generateDelayTest(nodes, clashPort, DelayMixedPort, testURL, chainFronts, serverIP, logOutputPath, "")
+}
+
+func generateDelayTest(nodes []*node.Node, clashPort, mixedPort int, testURL string, chainFronts map[string][]*node.Node, serverIP map[string]string, logOutputPath, secret string) ([]byte, []string, error) {
+	if mixedPort <= 0 {
+		mixedPort = DelayMixedPort
+	}
+	if mixedPort > 65535 {
+		return nil, nil, fmt.Errorf("延迟测试 mixed 端口无效: %d", mixedPort)
+	}
 	if u := strings.TrimSpace(testURL); u != "" {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" ||
@@ -785,7 +914,7 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 		"dns": dns,
 		"inbounds": []map[string]any{{
 			"type": "mixed", "tag": "mixed-in",
-			"listen": "127.0.0.1", "listen_port": DelayMixedPort, "reuse_addr": true,
+			"listen": "127.0.0.1", "listen_port": mixedPort, "reuse_addr": true,
 		}},
 		"outbounds": outbounds,
 		"route": map[string]any{
@@ -800,9 +929,7 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 		},
 		"experimental": map[string]any{
 			"cache_file": map[string]any{"enabled": false, "store_fakeip": false},
-			"clash_api": map[string]any{
-				"external_controller": fmt.Sprintf("127.0.0.1:%d", clashPort),
-			},
+			"clash_api":  delayClashAPI(clashPort, secret),
 		},
 	}
 	raw, err := json.MarshalIndent(config, "", "  ")
@@ -810,6 +937,16 @@ func GenerateDelayTestWithChainLog(nodes []*node.Node, clashPort int, testURL st
 		return nil, nil, err
 	}
 	return raw, tags, nil
+}
+
+func delayClashAPI(clashPort int, secret string) map[string]any {
+	m := map[string]any{
+		"external_controller": fmt.Sprintf("127.0.0.1:%d", clashPort),
+	}
+	if secret != "" {
+		m["secret"] = secret
+	}
+	return m
 }
 
 func delayLogLevel(logOutputPath string) string {

@@ -53,6 +53,9 @@ type TagRef struct {
 // Client talks to one clash_api controller, e.g. http://127.0.0.1:19090.
 type Client struct {
 	BaseURL string
+	// Secret is the clash_api secret of the delay core; sent as
+	// "Authorization: Bearer <secret>" when non-empty.
+	Secret string
 	// TestURL is the probe target handed to clash_api (延迟测试地址).
 	// Empty means the package default TestURL constant.
 	TestURL string
@@ -65,11 +68,24 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+// sharedTransport pools clash_api connections across every
+// probe: a full-group delay test fires hundreds of requests at
+// one loopback controller, and per-probe transports (or an
+// undrained body) turned each into a fresh TCP handshake.
+var sharedTransport = &http.Transport{
+	MaxIdleConns:        32,
+	MaxIdleConnsPerHost: 32,
+	IdleConnTimeout:     90 * time.Second,
+}
+
 func (c *Client) httpClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: time.Duration(c.timeoutMs()+1500) * time.Millisecond}
+	return &http.Client{
+		Timeout:   time.Duration(c.timeoutMs()+1500) * time.Millisecond,
+		Transport: sharedTransport,
+	}
 }
 
 // MaxTimeoutMs bounds the probe timeout: the core clash_api delay
@@ -127,6 +143,9 @@ func (c *Client) TestOne(ctx context.Context, tag string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	if c != nil && c.Secret != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Secret)
+	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -134,8 +153,11 @@ func (c *Client) TestOne(ctx context.Context, tag string) (int, error) {
 		}
 		return -1, err
 	}
-	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	// Drain any remainder so the connection returns to the
+	// shared pool for the next probe.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg := strings.TrimSpace(string(body))
 		if msg != "" {

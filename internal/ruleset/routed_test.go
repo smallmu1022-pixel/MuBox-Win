@@ -32,7 +32,7 @@ func (f failTransport) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 func TestDownloadRoutedProxyFirstAndFallback(t *testing.T) {
-	body := []byte("SRSrouted")
+	body := makeSRS(3, []byte("routed-rules"))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 	}))

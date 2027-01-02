@@ -29,20 +29,19 @@ import (
 const chainFrontPinWindow = 10 * time.Minute
 
 // selectDetourMember switches the nested selector via clash_api.
-func selectDetourMember(member string) error {
+func selectDetourMember(member, secret string) error {
 	body, _ := json.Marshal(map[string]string{"name": member})
-	req, err := http.NewRequest(http.MethodPut,
-		"http://127.0.0.1:9090/proxies/detour-sel", bytes.NewReader(body))
+	req, err := clashRequest(http.MethodPut,
+		"http://127.0.0.1:9090/proxies/detour-sel", secret, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := clashHTTPClient(2 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	drainClose(resp.Body, 4096)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("clash_api select %s: HTTP %d", member, resp.StatusCode)
 	}
@@ -91,13 +90,13 @@ func chainFrontName(tag string, frontNames []string) string {
 // single (one front, no selector), auto (urltest group in
 // charge), pinned (detour-sel fixed on one front-*), unknown
 // (clash_api did not answer yet — logged as such, never guessed).
-func currentChainFront(frontNames []string) (name, mode string) {
+func currentChainFront(frontNames []string, secret string) (name, mode string) {
 	if len(frontNames) == 1 {
 		return frontNames[0], "single"
 	}
-	now := clashNow("detour-sel")
+	now := clashNow("detour-sel", secret)
 	if now == "front" || now == "" {
-		if name := chainFrontName(clashNow("front"), frontNames); name != "" {
+		if name := chainFrontName(clashNow("front", secret), frontNames); name != "" {
 			return name, "auto"
 		}
 		return "unknown", "unknown"
@@ -117,7 +116,7 @@ func currentChainFront(frontNames []string) (name, mode string) {
 // failure logs still_failed and never loops. With no fronts this
 // is the single-node pinned probe (only launched when pinned or
 // fallback, so 覆写-off single nodes keep zero extra probes).
-func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, frontLabels []string, gen uint64, pinnedHosts []string, pinFallback bool) {
+func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, frontLabels []string, gen uint64, pinnedHosts []string, pinFallback bool, secret string) {
 	// label renders a front for logs: name（source·fp8） when the
 	// parallel labels slice is present, plain name otherwise.
 	label := func(name string) string {
@@ -148,7 +147,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		}
 		return
 	}
-	frontName, frontMode := currentChainFront(frontNames)
+	frontName, frontMode := currentChainFront(frontNames, secret)
 	if err == nil {
 		a.chainLog("chain probe ok exit=%s front=%s front_mode=%s ms=%d",
 			exitName, label(frontName), frontMode, time.Since(start).Milliseconds())
@@ -175,7 +174,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 			return
 		}
 		member := fmt.Sprintf("front-%d", i)
-		if serr := selectDetourMember(member); serr != nil {
+		if serr := selectDetourMember(member, secret); serr != nil {
 			lastErr = serr
 			continue
 		}
@@ -190,8 +189,8 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 			// the user disconnected or reconnected another chain.
 			time.AfterFunc(chainFrontPinWindow, func() {
 				if a.chainStillActive(gen, frontNames) {
-					if serr := selectDetourMember("front"); serr == nil {
-						name, mode := currentChainFront(frontNames)
+					if serr := selectDetourMember("front", secret); serr == nil {
+						name, mode := currentChainFront(frontNames, secret)
 						a.chainLog("chain front returned to auto exit=%s front=%s front_mode=%s",
 							exitName, label(name), mode)
 					}
@@ -204,7 +203,7 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 		}
 	}
 	if a.chainStillActive(gen, frontNames) {
-		_ = selectDetourMember("front")
+		_ = selectDetourMember("front", secret)
 	}
 	a.chainLog("chain probe FAILED exit=%s all %d fronts failed err=%v",
 		exitName, len(frontNames), lastErr)
@@ -219,17 +218,25 @@ func (a *App) chainProbeAsync(port int, testURL, exitName string, frontNames, fr
 }
 
 // clashNow returns the "now" member of a clash_api proxy group.
-func clashNow(group string) string {
-	client := &http.Client{Timeout: 800 * time.Millisecond}
-	resp, err := client.Get("http://127.0.0.1:9090/proxies/" + group)
+func clashNow(group, secret string) string {
+	req, err := clashRequest(http.MethodGet, "http://127.0.0.1:9090/proxies/"+group, secret, nil)
 	if err != nil {
 		return ""
 	}
-	defer resp.Body.Close()
+	resp, err := clashHTTPClient(800 * time.Millisecond).Do(req)
+	if err != nil {
+		return ""
+	}
+	if resp.StatusCode != http.StatusOK {
+		drainClose(resp.Body, 4096)
+		return ""
+	}
 	var body struct {
 		Now string `json:"now"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+	decodeErr := json.NewDecoder(resp.Body).Decode(&body)
+	drainClose(resp.Body, 4096)
+	if decodeErr != nil {
 		return ""
 	}
 	return strings.TrimSpace(body.Now)

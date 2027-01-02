@@ -309,6 +309,30 @@ type UpdateResult struct {
 	ReleaseURL     string `json:"releaseUrl"`
 	Notes          string `json:"notes"`
 	DownloadURL    string `json:"downloadUrl"`
+	// SHA256 is the expected installer digest (64 lowercase hex)
+	// when version.json carries "sha256" or the GitHub API asset
+	// carries a "sha256:..." digest; "" = not published, the
+	// download then relies on the domain allowlist + size/MZ
+	// checks only. Never fabricated.
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// NormalizeSHA256 canonicalises a published digest: trims space,
+// strips a "sha256:" prefix and lower-cases. Anything that is
+// not exactly 64 hex chars becomes "" (unusable, treated as
+// unpublished rather than a digest that can never match).
+func NormalizeSHA256(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "sha256:")
+	if len(s) != 64 {
+		return ""
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return ""
+		}
+	}
+	return s
 }
 
 // CompareVersions compares two semver-ish versions ("v1.2.3",
@@ -493,13 +517,13 @@ func applyUpdateVerdict(res *UpdateResult, current, latest string) {
 		// Preview of the next formal, online formal is still the
 		// base (or older): no update, no download button.
 		res.Message = fmt.Sprintf("当前为预览版 v%s，线上最新正式版 v%s", current, latest)
-		res.ReleaseURL, res.DownloadURL = "", ""
+		res.ReleaseURL, res.DownloadURL, res.SHA256 = "", "", ""
 	case err == nil && cmp > 0:
 		res.Message = fmt.Sprintf("当前版本 v%s，高于线上最新正式版 v%s，无需更新", current, latest)
-		res.ReleaseURL, res.DownloadURL = "", ""
+		res.ReleaseURL, res.DownloadURL, res.SHA256 = "", "", ""
 	default:
 		res.Message = fmt.Sprintf("已是最新版本 v%s", current)
-		res.ReleaseURL, res.DownloadURL = "", ""
+		res.ReleaseURL, res.DownloadURL, res.SHA256 = "", "", ""
 	}
 }
 
@@ -546,8 +570,9 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 		HTMLURL string `json:"html_url"`
 		Body    string `json:"body"`
 		Assets  []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
+			Name   string `json:"name"`
+			URL    string `json:"browser_download_url"`
+			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
@@ -565,6 +590,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 	for _, a := range payload.Assets {
 		if a.Name == "MuBox-Slim-Setup.exe" {
 			res.DownloadURL = a.URL
+			res.SHA256 = NormalizeSHA256(a.Digest)
 		}
 	}
 	applyUpdateVerdict(&res, current, latest)
@@ -574,7 +600,7 @@ func CheckUpdate(client *http.Client, apiURL, current string) UpdateResult {
 // CheckUpdateWithFallback follows the Android MuBox-Slim flow:
 // the latest release's version.json asset first, anonymous GitHub
 // API as fallback. version.json shape:
-// {"version":"1.0.0","notes":"...","downloadUrl":"...","releaseUrl":"..."}
+// {"version":"1.0.0","notes":"...","downloadUrl":"...","sha256":"<optional 64-hex>","releaseUrl":"..."}
 func CheckUpdateWithFallback(client *http.Client, versionJSONURL, apiURL, current string) UpdateResult {
 	if res, ok := checkVersionJSON(client, versionJSONURL, current); ok {
 		return res
@@ -609,6 +635,7 @@ func checkVersionJSON(client *http.Client, versionJSONURL, current string) (Upda
 		Notes       string `json:"notes"`
 		Body        string `json:"body"`
 		DownloadURL string `json:"downloadUrl"`
+		SHA256      string `json:"sha256"`
 		URL         string `json:"url"`
 		ReleaseURL  string `json:"releaseUrl"`
 		HTMLURL     string `json:"html_url"`
@@ -632,6 +659,7 @@ func checkVersionJSON(client *http.Client, versionJSONURL, current string) (Upda
 	if res.DownloadURL == "" {
 		res.DownloadURL = payload.URL
 	}
+	res.SHA256 = NormalizeSHA256(payload.SHA256)
 	res.ReleaseURL = payload.ReleaseURL
 	if res.ReleaseURL == "" {
 		res.ReleaseURL = payload.HTMLURL
@@ -806,6 +834,19 @@ type DNSCheck struct {
 	Answers   []string `json:"answers"`
 	LatencyMs int64    `json:"latencyMs"`
 	Error     string   `json:"error"`
+	// Kind is the machine-readable check identity for UI
+	// localisation (system|remote|local|backup|whoami); Name and
+	// Server stay human strings for logs/older frontends.
+	Kind string `json:"kind,omitempty"`
+	// QueryName/Direct describe a whoami probe structurally so
+	// the UI can label "via system resolver" vs "direct query"
+	// in its own language instead of parsing ServerLabel.
+	QueryName string `json:"queryName,omitempty"`
+	Direct    bool   `json:"direct,omitempty"`
+	// ErrorCode classifies backend-generated errors for UI
+	// localisation (timeout|no-ip|not-run); raw transport errors
+	// keep Error verbatim and leave this empty.
+	ErrorCode string `json:"errorCode,omitempty"`
 }
 
 // DNSLeakResult aggregates the system-resolver and DoH checks.
@@ -818,6 +859,14 @@ type DNSLeakResult struct {
 	// (no-leak|leak-risk|evidence-no-leak|inconclusive|disconnected).
 	// Additive: older frontends ignore it, older callers leave it "".
 	VerdictLevel string `json:"verdictLevel,omitempty"`
+	// Structured verdict parameters so the UI renders the verdict
+	// in its own language; Verdict remains the Chinese sentence
+	// for logs and older frontends.
+	ResolverIPs []string   `json:"resolverIps,omitempty"`
+	FailedCount int        `json:"failedCount,omitempty"`
+	DoHOK       bool       `json:"dohOk,omitempty"`
+	ViaTUN      bool       `json:"viaTun,omitempty"`
+	Whoami      []DNSCheck `json:"whoami,omitempty"`
 }
 
 // ---------- multi-service whoami probing ----------
@@ -989,9 +1038,12 @@ func ProbeWhoami(ctx context.Context, services []WhoamiService,
 				resCh <- result{answers, err}
 			}()
 			check := DNSCheck{
-				Name:    svc.Name,
-				Server:  svc.ServerLabel(),
-				Answers: []string{},
+				Name:      svc.Name,
+				Server:    svc.ServerLabel(),
+				Answers:   []string{},
+				Kind:      "whoami",
+				QueryName: svc.QueryName,
+				Direct:    svc.Server != "",
 			}
 			select {
 			case r := <-resCh:
@@ -1004,6 +1056,7 @@ func ProbeWhoami(ctx context.Context, services []WhoamiService,
 			case <-sctx.Done():
 				check.LatencyMs = time.Since(start).Milliseconds()
 				check.Error = fmt.Sprintf("查询超时（%s）", formatApproxSeconds(timeout))
+				check.ErrorCode = "timeout"
 			}
 			checks[i] = check
 			done <- i
@@ -1046,7 +1099,7 @@ func ExtractIPs(answers []string) []string {
 // upgrades a caller that still feeds checks[0] into LeakVerdict:
 // one backup service succeeding is enough to judge.
 func MergeWhoamiChecks(checks []DNSCheck) DNSCheck {
-	merged := DNSCheck{Name: "系统解析器", Answers: []string{}}
+	merged := DNSCheck{Name: "系统解析器", Answers: []string{}, Kind: "system"}
 	var servers, failures []string
 	latencySet := false
 	for _, c := range checks {
@@ -1084,6 +1137,7 @@ func MergeWhoamiChecks(checks []DNSCheck) DNSCheck {
 	if len(merged.Answers) == 0 {
 		if len(failures) == 0 {
 			merged.Error = "未执行 whoami 查询"
+			merged.ErrorCode = "not-run"
 		} else {
 			merged.Error = strings.Join(failures, "；")
 		}
@@ -1115,6 +1169,10 @@ type LeakEvidence struct {
 type LeakAssessment struct {
 	Level   string `json:"level"`
 	Verdict string `json:"verdict"`
+	// ResolverIPs/FailedCount are the structured parameters
+	// behind Verdict, for UI localisation.
+	ResolverIPs []string `json:"resolverIps,omitempty"`
+	FailedCount int      `json:"failedCount,omitempty"`
 }
 
 func truncateRunes(s string, max int) string {
@@ -1134,8 +1192,8 @@ func truncateRunes(s string, max int) string {
 // labelled evidence-based inference, not a measurement.
 func AssessLeak(ev LeakEvidence) LeakAssessment {
 	if !ev.Connected {
-		return LeakAssessment{"disconnected",
-			"未连接：系统解析器出口为本地网络出口，连接后再检测才能判断是否泄露"}
+		return LeakAssessment{Level: "disconnected",
+			Verdict: "未连接：系统解析器出口为本地网络出口，连接后再检测才能判断是否泄露"}
 	}
 	type success struct {
 		name string
@@ -1159,6 +1217,20 @@ func AssessLeak(ev LeakEvidence) LeakAssessment {
 	if len(failures) > 0 {
 		failDetail = strings.Join(failures, "；")
 	}
+	var resolverIPs []string
+	seenIP := map[string]bool{}
+	for _, s := range successes {
+		for _, ip := range s.ips {
+			if !seenIP[ip] {
+				seenIP[ip] = true
+				resolverIPs = append(resolverIPs, ip)
+			}
+		}
+	}
+	finish := func(level, verdict string) LeakAssessment {
+		return LeakAssessment{Level: level, Verdict: verdict,
+			ResolverIPs: resolverIPs, FailedCount: len(failures)}
+	}
 
 	exitIP := strings.TrimSpace(ev.ExitIP)
 	if ip := net.ParseIP(exitIP); ip != nil {
@@ -1168,16 +1240,16 @@ func AssessLeak(ev LeakEvidence) LeakAssessment {
 	}
 	if exitIP == "" {
 		if len(successes) == 0 {
-			return LeakAssessment{"inconclusive", fmt.Sprintf(
-				"无法判定：已连接但未取得出口 IP，且 whoami 查询全部失败（%s）", failDetail)}
+			return finish("inconclusive", fmt.Sprintf(
+				"无法判定：已连接但未取得出口 IP，且 whoami 查询全部失败（%s）", failDetail))
 		}
 		var seen []string
 		for _, s := range successes {
 			seen = append(seen, s.name+"="+strings.Join(s.ips, ","))
 		}
-		return LeakAssessment{"inconclusive", fmt.Sprintf(
+		return finish("inconclusive", fmt.Sprintf(
 			"无法判定：已连接但未取得出口 IP，无法与解析器出口（%s）比对",
-			strings.Join(seen, "；"))}
+			strings.Join(seen, "；")))
 	}
 
 	var mismatched []string
@@ -1194,16 +1266,16 @@ func AssessLeak(ev LeakEvidence) LeakAssessment {
 					verdict += fmt.Sprintf("（%d 个 whoami 服务查询失败，不影响已测得的结论）",
 						len(failures))
 				}
-				return LeakAssessment{"no-leak", verdict}
+				return finish("no-leak", verdict)
 			}
 		}
 		mismatched = append(mismatched, s.name+"="+strings.Join(s.ips, ","))
 	}
 	if len(successes) > 0 {
-		return LeakAssessment{"leak-risk", fmt.Sprintf(
+		return finish("leak-risk", fmt.Sprintf(
 			"解析器出口（%s）与出口 IP（%s）不一致，存在 DNS 泄露风险；"+
 				"也可能是远程 DoH 服务商出口与节点出口不同所致，请结合远程 DNS 检查结果判断",
-			strings.Join(mismatched, "；"), exitIP)}
+			strings.Join(mismatched, "；"), exitIP))
 	}
 
 	// Every whoami probe failed: no measurement exists. Only the
@@ -1211,12 +1283,12 @@ func AssessLeak(ev LeakEvidence) LeakAssessment {
 	// through the TUN supports even an inference, and it is
 	// labelled as inference, never as a measured no-leak.
 	if ev.DoHOK && ev.SystemViaTUN {
-		return LeakAssessment{"evidence-no-leak", fmt.Sprintf(
+		return finish("evidence-no-leak", fmt.Sprintf(
 			"无法直接判定：%d 个 whoami 服务全部失败（%s），没有实测到解析器出口；"+
 				"但远程 DoH 查询正常、且系统 DNS 查询经 TUN 进入核心，"+
 				"基于这两项证据推断未见泄露迹象——这是推断，不是 whoami 实测结论，"+
 				"whoami 服务恢复后请复测确认",
-			len(ev.Whoami), failDetail)}
+			len(ev.Whoami), failDetail))
 	}
 	missing := []string{}
 	if !ev.DoHOK {
@@ -1225,9 +1297,9 @@ func AssessLeak(ev LeakEvidence) LeakAssessment {
 	if !ev.SystemViaTUN {
 		missing = append(missing, "未确认系统 DNS 查询经 TUN")
 	}
-	return LeakAssessment{"inconclusive", fmt.Sprintf(
+	return finish("inconclusive", fmt.Sprintf(
 		"无法判定：%d 个 whoami 服务全部失败（%s），且%s，证据不足以推断是否泄露",
-		len(ev.Whoami), failDetail, strings.Join(missing, "、"))}
+		len(ev.Whoami), failDetail, strings.Join(missing, "、")))
 }
 
 // LeakVerdictEvidence is AssessLeak's verdict text only.

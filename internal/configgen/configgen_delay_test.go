@@ -224,3 +224,44 @@ func TestGenerateDelayTestServerIPOverride(t *testing.T) {
 		t.Fatalf("unresolved node must keep bootstrap: %v", ob2)
 	}
 }
+
+// Clash secret lands in both the main and delay-test configs;
+// without one, no secret key is emitted (old behaviour).
+func TestClashSecretInjection(t *testing.T) {
+	nodes := delayTestNodes(t)
+	raw, _, err := GenerateDelayTestWithChainLogSecret(nodes, 19090, 19091, "", nil, nil, "", "s3cr3t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	clash := cfg["experimental"].(map[string]any)["clash_api"].(map[string]any)
+	if clash["secret"] != "s3cr3t" ||
+		clash["external_controller"] != "127.0.0.1:19090" {
+		t.Fatalf("delay clash_api = %v", clash)
+	}
+	mixed := cfg["inbounds"].([]any)[0].(map[string]any)
+	if mixed["listen_port"] != float64(19091) {
+		t.Fatalf("delay mixed port = %v", mixed["listen_port"])
+	}
+	raw, err = Generate(nodes[0], Options{ClashAPI: true, ClashSecret: "main-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	clash = cfg["experimental"].(map[string]any)["clash_api"].(map[string]any)
+	if clash["secret"] != "main-secret" {
+		t.Fatalf("main clash_api = %v", clash)
+	}
+	raw, err = Generate(nodes[0], Options{ClashAPI: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"secret"`) {
+		t.Fatal("no secret must be emitted when unset")
+	}
+}

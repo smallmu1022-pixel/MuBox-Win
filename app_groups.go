@@ -13,7 +13,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -255,7 +257,7 @@ func (a *App) fetchSubscription(rawURL string, preferred diag.SubscriptionRoute)
 		}
 	}
 	// Recognised airport name only: ProfileName's host fallback is
-	// cleared here so AddSubscription can prefer an existing group
+	// cleared here so saving can prefer an existing group
 	// name over the bare domain (user name > recognised > existing
 	// > host).
 	recognised := group.ProfileName(header, rawURL)
@@ -414,6 +416,9 @@ func (a *App) RenameGroup(id, name string) Status {
 				n.Source = g.Name
 			}
 		}
+		// Persist: groups + node Source live in nodes.json; a
+		// rename that only changed memory reverted on restart.
+		a.saveNodesLocked()
 		return a.statusLocked("分组已改名为「" + g.Name + "」")
 	}
 	return a.statusLocked("分组不存在")
@@ -535,21 +540,6 @@ func (a *App) CancelImportPreview(token string) {
 	if a.pendingImp != nil && a.pendingImp.token == token {
 		a.pendingImp = nil
 	}
-}
-
-// AddSubscription creates a subscription group (or updates the group
-// with the same URL) and imports its nodes into that group only.
-// Legacy direct-save entry: a new group defaults DNS 预解析 on, an
-// existing group keeps its saved choice.
-func (a *App) AddSubscription(name, rawURL string) ImportSummary {
-	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := a.fetchSubscription(rawURL, a.rememberedRoute(rawURL))
-	if err != nil {
-		return ImportSummary{Errors: []string{err.Error()}}
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.saveSubscriptionLocked(name, rawURL, fetched, nil)
 }
 
 // saveSubscriptionLocked persists a fetched subscription. A non-nil
@@ -689,7 +679,36 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 //	subscription update failed group=<name> err=<category>: <route failures>
 //
 // The subscription URL and its query token are never logged.
+// tryBeginSubUpdate claims the per-group single-flight gate;
+// false means an update for this group is already in flight.
+func (a *App) tryBeginSubUpdate(id string) bool {
+	a.subUpdateMu.Lock()
+	defer a.subUpdateMu.Unlock()
+	if a.subUpdating == nil {
+		a.subUpdating = map[string]bool{}
+	}
+	if a.subUpdating[id] {
+		return false
+	}
+	a.subUpdating[id] = true
+	return true
+}
+
+func (a *App) endSubUpdate(id string) {
+	a.subUpdateMu.Lock()
+	defer a.subUpdateMu.Unlock()
+	delete(a.subUpdating, id)
+}
+
 func (a *App) UpdateSubscription(id string) ImportSummary {
+	// Per-group single-flight: a manual update, UpdateAll and
+	// the background auto-update racing the same group would
+	// fetch twice and the staler writeback could win.
+	if !a.tryBeginSubUpdate(id) {
+		line := "该订阅正在更新中，请稍候再试"
+		return ImportSummary{Errors: []string{line}, Details: []string{line}}
+	}
+	defer a.endSubUpdate(id)
 	a.mu.Lock()
 	g, ok := a.groupByIDLocked(id)
 	var oldNodes []*node.Node
@@ -715,16 +734,56 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	defer a.mu.Unlock()
 	for i := range a.groups {
 		if a.groups[i].ID == id {
+			// The URL may have been edited while the fetch was
+			// in flight; writing nodes fetched from the old URL
+			// into the edited group would silently mix panels.
+			if a.groups[i].URL != g.URL {
+				a.appendLogLine(fmt.Sprintf(
+					"subscription update discarded group=%s reason=url_changed_during_fetch",
+					a.groups[i].Name))
+				line := "订阅「" + a.groups[i].Name + "」地址已在更新期间变更，已放弃本次拉取结果，请重新更新"
+				return ImportSummary{Errors: []string{line}, Details: []string{line}}
+			}
+			// Re-read the group's current nodes under the lock:
+			// the pre-fetch snapshot may be stale if nodes were
+			// edited while the fetch was in flight. Diff and
+			// pairing must describe the actual replacement.
+			oldNodes = oldNodes[:0]
+			for _, n := range a.nodes {
+				if n.GroupID == id {
+					oldNodes = append(oldNodes, n)
+				}
+			}
 			changed := node.FingerprintSetChanged(oldNodes, fetched.nodes)
-			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
+			diff := node.DiffSubscription(oldNodes, dedupeFetchedNodes(fetched.nodes))
+			msg := a.replaceGroupNodesPairedLocked(&a.groups[i], fetched, diff.Pairing)
 			a.groups[i].LastRoute = string(fetched.route)
+			// Anti-breakage migration: nodes whose parameters
+			// changed (new fingerprint) but paired unambiguously
+			// carry every stored reference to the successor, so
+			// checked chain fronts survive an airport rotating
+			// ports/UUIDs. Unpaired references stay verbatim and
+			// surface as stale below — never guessed.
+			pairingIDs := make(map[string]string, len(diff.Pairing))
+			for oldID, successor := range diff.Pairing {
+				pairingIDs[oldID] = successor.ID()
+				// The old delay measured the old parameters;
+				// keeping it would fake a tested node. Delete
+				// it so the successor shows as untested.
+				if _, ok := a.delays[oldID]; ok {
+					delete(a.delays, oldID)
+					defer a.saveDelaysLocked()
+				}
+			}
+			migrated := a.settings.MigrateRefsByPairing(pairingIDs, diff.Renames)
 			// Fingerprint refs survive renames; migrate any
 			// legacy name/ID refs and report 勾选保留数.
 			_, kept, total := a.settings.MigrateChainFrontRefs(a.nodes)
 			a.saveSettingsLocked()
 			a.appendLogLine(fmt.Sprintf(
-				"subscription updated group=%s route=%s route_memory=%s nodes=%d changed=%v chain_fronts_kept=%d/%d",
-				a.groups[i].Name, fetched.route, fetched.routeMemory, len(fetched.nodes), changed, kept, total))
+				"subscription updated group=%s route=%s route_memory=%s nodes=%d changed=%v chain_fronts_kept=%d/%d added=%d removed=%d renamed=%d param_changed=%d migrated_refs=%d",
+				a.groups[i].Name, fetched.route, fetched.routeMemory, len(fetched.nodes), changed, kept, total,
+				len(diff.Added), len(diff.Removed), len(diff.Renamed), len(diff.ParamChanged), migrated))
 			a.saveNodesLocked()
 			go a.preResolveGroup(id) // DNS 预解析 after subscription update
 			changeText := "内容无变化"
@@ -734,6 +793,9 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 			line := fmt.Sprintf("订阅「%s」已更新：%d 个节点（%s拉取，%s）",
 				a.groups[i].Name, len(fetched.nodes), fetched.route.Label(), changeText)
 			details := []string{line}
+			if diffLine := subDiffSummaryLine(diff, migrated); diffLine != "" {
+				details = append(details, diffLine)
+			}
 			m := line
 			if msg != "" {
 				m += "；" + msg
@@ -782,10 +844,96 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	return ImportSummary{Errors: []string{"订阅分组不存在"}}
 }
 
+// dedupeFetchedNodes drops duplicate fingerprints (first wins),
+// mirroring replaceGroupNodesLocked, so diff counts describe the
+// node set that will actually be stored.
+func dedupeFetchedNodes(nodes []*node.Node) []*node.Node {
+	seen := map[string]bool{}
+	out := make([]*node.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n == nil || seen[n.ID()] {
+			continue
+		}
+		seen[n.ID()] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+// subDiffSummaryLine renders the change summary for the update
+// dialog: counts first, then capped name lists for removals and
+// parameter changes. Field names only — never parameter values or
+// credentials. Empty when nothing changed (the main line already
+// says 内容无变化）.
+func subDiffSummaryLine(diff node.SubDiff, migrated int) string {
+	if !diff.Changed() {
+		return ""
+	}
+	parts := []string{}
+	if len(diff.Added) > 0 {
+		parts = append(parts, fmt.Sprintf("新增 %d", len(diff.Added)))
+	}
+	if len(diff.Removed) > 0 {
+		parts = append(parts, fmt.Sprintf("删除 %d（%s）",
+			len(diff.Removed), cappedChangeNames(diff.Removed, 5)))
+	}
+	if len(diff.Renamed) > 0 {
+		parts = append(parts, fmt.Sprintf("改名 %d", len(diff.Renamed)))
+	}
+	if len(diff.ParamChanged) > 0 {
+		parts = append(parts, fmt.Sprintf("参数变更 %d（%s）",
+			len(diff.ParamChanged), cappedParamChanges(diff.ParamChanged, 5)))
+	}
+	if diff.Kept > 0 {
+		parts = append(parts, fmt.Sprintf("未变 %d", diff.Kept))
+	}
+	line := "变更摘要：" + strings.Join(parts, " · ")
+	if migrated > 0 {
+		line += fmt.Sprintf("；已迁移引用 %d 处，勾选前置不断链", migrated)
+	}
+	return line
+}
+
+func cappedChangeNames(changes []node.NodeChange, max int) string {
+	names := make([]string, 0, len(changes))
+	for _, c := range changes {
+		names = append(names, c.Name)
+	}
+	if len(names) > max {
+		return strings.Join(names[:max], "、") +
+			fmt.Sprintf(" 等 %d 个", len(names))
+	}
+	return strings.Join(names, "、")
+}
+
+func cappedParamChanges(changes []node.NodeChange, max int) string {
+	items := make([]string, 0, len(changes))
+	for _, c := range changes {
+		item := c.Name
+		if len(c.Fields) > 0 {
+			item += " 改 " + strings.Join(c.Fields, "/")
+		}
+		items = append(items, item)
+	}
+	if len(items) > max {
+		return strings.Join(items[:max], "、") +
+			fmt.Sprintf(" 等 %d 个", len(items))
+	}
+	return strings.Join(items, "、")
+}
+
 // replaceGroupNodesLocked swaps a group's nodes for freshly fetched
 // ones, preserving the selected node by name. Returns a warning when
 // the previously selected node vanished.
 func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) string {
+	return a.replaceGroupNodesPairedLocked(g, fetched, nil)
+}
+
+// replaceGroupNodesPairedLocked is replaceGroupNodesLocked plus the
+// subscription pairing: a selected node whose parameters changed
+// (new fingerprint, maybe new name) is restored to its successor
+// instead of being reported vanished.
+func (a *App) replaceGroupNodesPairedLocked(g *group.Group, fetched *fetchedSub, pairing map[string]*node.Node) string {
 	selectedName := ""
 	selectedID := ""
 	selectedInGroup := false
@@ -830,12 +978,25 @@ func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) strin
 		g.Expire = fetched.info.Expire
 	}
 	// Restore selection by fingerprint first (rename-proof),
-	// then by name (same group first, then anywhere).
+	// then by pairing successor (parameter change), then by name
+	// (same group first, then anywhere).
+	selectedPaired := false
 	a.selected = -1
-	for i, n := range a.nodes {
-		if selectedID != "" && n.ID() == selectedID && n.GroupID == g.ID {
-			a.selected = i
-			break
+	if successor, ok := pairing[selectedID]; ok && successor != nil {
+		for i, n := range a.nodes {
+			if n.ID() == successor.ID() && n.GroupID == g.ID {
+				a.selected = i
+				selectedPaired = true
+				break
+			}
+		}
+	}
+	if a.selected < 0 {
+		for i, n := range a.nodes {
+			if selectedID != "" && n.ID() == selectedID && n.GroupID == g.ID {
+				a.selected = i
+				break
+			}
 		}
 	}
 	if a.selected < 0 {
@@ -865,7 +1026,7 @@ func (a *App) replaceGroupNodesLocked(g *group.Group, fetched *fetchedSub) strin
 	if a.selected < 0 && len(a.nodes) > 0 && !selectedInGroup {
 		a.selected = 0
 	}
-	if selectedInGroup && !group.PreserveSelection(selectedName, fetched.nodes) {
+	if selectedInGroup && !selectedPaired && !group.PreserveSelection(selectedName, fetched.nodes) {
 		return "原选中节点「" + selectedName + "」已不在订阅中，请重新选择（不会静默直连）"
 	}
 	return ""
@@ -1039,7 +1200,48 @@ func (a *App) SelectFastestInGroup(groupID string) Status {
 
 // ---------- delay test (TCP ping + core URL test) ----------
 
-const delayClashPort = 19090
+// snapshotNodes deep-copies nodes (JSON round-trip: every Node
+// field is exported) so a delay test measures the nodes as they
+// were when it started — a concurrent subscription update /
+// edit mutating the live nodes cannot change targets mid-test
+// or race the test goroutines. Caller holds a.mu.
+func snapshotNodes(nodes []*node.Node) []*node.Node {
+	out := make([]*node.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		data, err := json.Marshal(n)
+		if err != nil {
+			cp := *n
+			out = append(out, &cp)
+			continue
+		}
+		var cp node.Node
+		if json.Unmarshal(data, &cp) != nil {
+			shallow := *n
+			out = append(out, &shallow)
+			continue
+		}
+		out = append(out, &cp)
+	}
+	return out
+}
+
+// allocateFreeLoopbackPort reserves-then-releases an ephemeral
+// loopback port for the throwaway delay core, so it never
+// collides with a leftover/concurrent core on a fixed port.
+// The tiny TOCTOU window is covered by runDelayCore retrying
+// engine start on a fresh port.
+func allocateFreeLoopbackPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port, nil
+}
 
 // nodesInGroupLocked returns enabled nodes of one group only.
 // Manual group id "manual" also covers legacy nodes with empty
@@ -1105,30 +1307,9 @@ func (a *App) testDelays(groupID string) []delay.Result {
 			}
 		}
 	}
+	nodes = snapshotNodes(nodes)
 	a.mu.Unlock()
 	return a.runDelayTest(nodes)
-}
-
-// TestNodeDelay measures one node's delay (TCP ping or core).
-func (a *App) TestNodeDelay(id string) delay.Result {
-	a.mu.Lock()
-	idx := a.indexByIDLocked(id)
-	if idx < 0 {
-		a.mu.Unlock()
-		return delay.Result{ID: id, DelayMs: -1, Error: "节点不存在"}
-	}
-	n := a.nodes[idx]
-	disabled := a.nodeDisabledLocked(n)
-	a.mu.Unlock()
-	if disabled {
-		return delay.Result{ID: id, Name: n.Name, DelayMs: -1,
-			Error: "所属分组已禁用"}
-	}
-	results := a.runDelayTest([]*node.Node{n})
-	if len(results) == 0 {
-		return delay.Result{ID: id, Name: n.Name, DelayMs: -1, Error: "测速失败"}
-	}
-	return results[0]
 }
 
 // CancelDelayTest aborts a running delay test.
@@ -1198,6 +1379,20 @@ func (a *App) runDelayTest(nodes []*node.Node) []delay.Result {
 	if len(nodes) == 0 {
 		return []delay.Result{}
 	}
+	// Single-flight: a second concurrent test would overwrite
+	// delayCancel, double-emit progress and race recordDelays.
+	// Reject it explicitly (results are NOT recorded, so stored
+	// delays survive) instead of queueing a stale test behind
+	// the running one.
+	if !a.delayRunMu.TryLock() {
+		results := make([]delay.Result, len(nodes))
+		for i, n := range nodes {
+			results[i] = delay.Result{ID: n.ID(), Name: n.Name, DelayMs: -1,
+				Error: "已有测速正在进行，请等待完成或先取消"}
+		}
+		return results
+	}
+	defer a.delayRunMu.Unlock()
 	a.mu.Lock()
 	timeoutMs := a.settings.LatencyTimeout
 	concurrency := a.settings.LatencyConcurrency
@@ -1357,7 +1552,6 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 	delayTestURL string, timeoutMs, concurrency int,
 	onResult func(delay.Result),
 ) ([]delay.Result, string) {
-	engine := core.New()
 	a.mu.Lock()
 	runningLog := a.settings.RunningLog
 	a.mu.Unlock()
@@ -1373,30 +1567,73 @@ func (a *App) runDelayCore(ctx context.Context, nodes []*node.Node,
 			_ = os.WriteFile(p, nil, 0o600)
 		}
 	}
-	cfg, tags, err := configgen.GenerateDelayTestWithChainLog(nodes, delayClashPort, delayTestURL, chainFronts, serverIP, logOutputPath)
-	if err != nil {
-		return nil, err.Error()
+	// Fresh secret per throwaway core: its clash_api requires
+	// the Bearer token, like the main core's.
+	secret, serr := newClashSecret()
+	if serr != nil {
+		return nil, "生成测速核心密钥失败: " + serr.Error()
 	}
-	if err := engine.Start(cfg); err != nil {
-		return nil, "测速核心启动失败: " + err.Error()
+	// Dynamic clash+mixed ports (never the old fixed
+	// 19090/19091): a leftover core or another app holding the
+	// fixed port used to fail every HY2 rescue. Start is
+	// retried on fresh ports to cover the allocate-then-bind
+	// race.
+	var engine core.Engine
+	var tags []string
+	var clashPort int
+	var startErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		var mixedPort int
+		clashPort, startErr = allocateFreeLoopbackPort()
+		if startErr != nil {
+			break
+		}
+		mixedPort, startErr = allocateFreeLoopbackPort()
+		if startErr != nil {
+			break
+		}
+		if mixedPort == clashPort {
+			continue
+		}
+		var cfg []byte
+		cfg, tags, startErr = configgen.GenerateDelayTestWithChainLogSecret(
+			nodes, clashPort, mixedPort, delayTestURL, chainFronts, serverIP, logOutputPath, secret)
+		if startErr != nil {
+			return nil, startErr.Error()
+		}
+		engine = core.New()
+		if startErr = engine.Start(cfg); startErr == nil {
+			break
+		}
+		_ = engine.Stop()
+		engine = nil
+	}
+	if engine == nil {
+		if startErr == nil {
+			startErr = fmt.Errorf("无法分配测速端口")
+		}
+		return nil, "测速核心启动失败: " + startErr.Error()
 	}
 	defer engine.Stop()
 
 	client := &delay.Client{
-		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", delayClashPort),
+		BaseURL:           fmt.Sprintf("http://127.0.0.1:%d", clashPort),
+		Secret:            secret,
 		TimeoutMsOverride: timeoutMs,
 		TestURL:           delayTestURL,
 	}
 	ready := false
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, herr := (&http.Client{Timeout: time.Second}).Get(
-			client.BaseURL + "/proxies")
-		if herr == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				ready = true
-				break
+		req, rerr := clashRequest(http.MethodGet, client.BaseURL+"/proxies", secret, nil)
+		if rerr == nil {
+			resp, herr := clashHTTPClient(time.Second).Do(req)
+			if herr == nil {
+				drainClose(resp.Body, 4096)
+				if resp.StatusCode == http.StatusOK {
+					ready = true
+					break
+				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -1545,6 +1782,9 @@ func (a *App) ClearRunningLog() string {
 	}
 	if corePath, cerr := configFilePath("core.log"); cerr == nil {
 		_ = os.WriteFile(corePath, nil, 0o600)
+	}
+	if corePath, cerr := configFilePath("core.log.1"); cerr == nil {
+		_ = os.Remove(corePath)
 	}
 	return "运行日志已清空"
 }

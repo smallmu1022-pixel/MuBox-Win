@@ -6,7 +6,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,7 +24,7 @@ import (
 func (a *App) SetCollapsedGroups(ids []string) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.settings.CollapsedGroups = ids
+	a.settings.CollapsedGroups = append([]string(nil), ids...)
 	a.settings.Normalize()
 	a.saveSettingsLocked()
 	return a.statusLocked("")
@@ -33,17 +32,42 @@ func (a *App) SetCollapsedGroups(ids []string) Status {
 
 // ---------- rule-set center / custom rule sets ----------
 
+// customRuleSetTag delegates to settings.CustomRuleSetTag: slug
+// plus a short hash of the exact name, so "a b" vs "a-b" and
+// Chinese-only names no longer collide on one tag/file.
 func customRuleSetTag(name string) string {
-	var b strings.Builder
-	b.WriteString("custom-")
-	for _, r := range strings.ToLower(name) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('-')
+	return settings.CustomRuleSetTag(name)
+}
+
+// customRuleSetExt is the local file extension for a custom set:
+// .json for source-format URLs, .srs otherwise.
+func customRuleSetExt(rawURL string) string {
+	if strings.HasSuffix(strings.ToLower(strings.Split(rawURL, "?")[0]), ".json") {
+		return ".json"
+	}
+	return ".srs"
+}
+
+// customRuleSetExistingPath returns the downloaded file for a
+// custom set: the hashed-tag name, falling back to the legacy
+// slug-only name an older build downloaded (still used until the
+// next update writes the hashed name). When neither exists the
+// hashed path is returned (the download destination).
+func customRuleSetExistingPath(name, ext string) (string, error) {
+	path, err := configFilePath(filepath.Join("rulesets", customRuleSetTag(name)+ext))
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return path, nil
+	}
+	if legacy, err := configFilePath(filepath.Join("rulesets",
+		settings.LegacyCustomRuleSetTag(name)+ext)); err == nil {
+		if info, err := os.Stat(legacy); err == nil && info.Size() > 0 {
+			return legacy, nil
 		}
 	}
-	return strings.Trim(b.String(), "-")
+	return path, nil
 }
 
 func customRuleSetsForConfig(in []settings.CustomRuleSet) []configgen.RuleSet {
@@ -76,11 +100,7 @@ func (a *App) ListCustomRuleSets() []CustomRuleSetView {
 	out := []CustomRuleSetView{}
 	for _, r := range a.settings.CustomRuleSets {
 		v := CustomRuleSetView{CustomRuleSet: r, Tag: customRuleSetTag(r.Name)}
-		ext := ".srs"
-		if strings.HasSuffix(strings.ToLower(strings.Split(r.URL, "?")[0]), ".json") {
-			ext = ".json"
-		}
-		if path, err := configFilePath(filepath.Join("rulesets", v.Tag+ext)); err == nil {
+		if path, err := customRuleSetExistingPath(r.Name, customRuleSetExt(r.URL)); err == nil {
 			if info, err := os.Stat(path); err == nil {
 				v.UpdatedAt = info.ModTime().Unix()
 			}
@@ -103,6 +123,19 @@ func (a *App) SaveCustomRuleSet(name, rawURL, action string, enabled bool) Statu
 	}
 	if action != "direct" && action != "reject" {
 		action = "proxy"
+	}
+	// Reject tag collisions explicitly instead of letting two
+	// sets share one sing-box tag / downloaded file (a name
+	// differing only by case is the same set to the user).
+	for _, r := range a.settings.CustomRuleSets {
+		if r.Name == name {
+			continue
+		}
+		if strings.EqualFold(r.Name, name) ||
+			customRuleSetTag(r.Name) == customRuleSetTag(name) {
+			return a.statusLocked("自定义规则集名称与已有规则集「" + r.Name +
+				"」冲突（标签碰撞），请换一个名称")
+		}
 	}
 	found := false
 	for i := range a.settings.CustomRuleSets {
@@ -134,7 +167,25 @@ func (a *App) DeleteCustomRuleSet(name string) Status {
 	return a.statusLocked("自定义规则集已删除")
 }
 
+// UpdateCustomRuleSet downloads one custom rule set now.
 func (a *App) UpdateCustomRuleSet(name string) Status {
+	_, err := a.updateCustomRuleSet(name)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "自定义规则集不存在") {
+			return a.statusLocked(err.Error())
+		}
+		return a.statusLocked(a.ruleSetFailMessageLocked(name, err))
+	}
+	return a.statusLocked("规则集已更新")
+}
+
+// updateCustomRuleSet is the shared download path for a custom
+// set: manual update, UpdateAllRuleSets and the automatic
+// scheduler all go through it (validated content, atomic
+// replace, old file kept on failure).
+func (a *App) updateCustomRuleSet(name string) (ruleset.Route, error) {
 	a.mu.Lock()
 	var target *settings.CustomRuleSet
 	for i := range a.settings.CustomRuleSets {
@@ -148,31 +199,19 @@ func (a *App) UpdateCustomRuleSet(name string) Status {
 	running := a.engine.Running()
 	a.mu.Unlock()
 	if target == nil {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.statusLocked("自定义规则集不存在: " + name)
+		return ruleset.RouteDirect, fmt.Errorf("自定义规则集不存在: %s", name)
 	}
-	ext := ".srs"
-	if strings.HasSuffix(strings.ToLower(strings.Split(target.URL, "?")[0]), ".json") {
-		ext = ".json"
-	}
+	ext := customRuleSetExt(target.URL)
 	path, err := configFilePath(filepath.Join("rulesets", customRuleSetTag(name)+ext))
 	if err != nil {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.statusLocked(err.Error())
+		return ruleset.RouteDirect, err
 	}
 	ruleSetUpdateMu.Lock()
 	route, err := ruleset.DownloadRouted(configgen.MirrorRuleSetURL(target.URL, mirror), path,
 		ruleset.Options{Timeout: 30 * time.Second, AllowJSON: ext == ".json"}, running, proxyPort)
 	ruleSetUpdateMu.Unlock()
 	a.logRuleSetResult(name, route, err)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err != nil {
-		return a.statusLocked(a.ruleSetFailMessageLocked(name, err))
-	}
-	return a.statusLocked("规则集已更新")
+	return route, err
 }
 
 // ---------- custom combination configs ----------
@@ -192,7 +231,7 @@ func (a *App) SaveCombo(name, exitNode string, fronts []string, mode string) Sta
 			return a.statusLocked("组合前置" + err.Error())
 		}
 	}
-	combo := settings.Combo{Name: name, ExitNode: exitNode, Fronts: fronts, Mode: mode}
+	combo := settings.Combo{Name: name, ExitNode: exitNode, Fronts: append([]string(nil), fronts...), Mode: mode}
 	found := false
 	for i := range a.settings.Combos {
 		if a.settings.Combos[i].Name == name {
@@ -318,20 +357,15 @@ func probeViaProxyErrTimeout(port int, testURL string, timeout time.Duration) er
 	if testURL == "" {
 		testURL = "https://www.gstatic.com/generate_204"
 	}
-	proxyURL, err := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
-	if err != nil {
-		return err
-	}
-	client := &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
-	}
+	// Shared per-port pool: repeated chain/health probes reuse
+	// the pooled connection through the mixed inbound instead
+	// of paying a fresh handshake chain every probe.
+	client := &http.Client{Timeout: timeout, Transport: proxyTransport(port)}
 	resp, err := client.Get(testURL)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	drainClose(resp.Body, 4096)
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		return fmt.Errorf("probe HTTP %d", resp.StatusCode)
 	}
