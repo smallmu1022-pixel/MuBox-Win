@@ -143,17 +143,32 @@
     <!-- 网络诊断（左侧栏独立入口） -->
     <section class="page" id="page-diagnose">
       <h1 class="pageTitle" data-i18n="navDiagnose">网络诊断</h1>
+      <div class="leakCards">
+        <div class="card leakCard">
+          <div class="leakCardHead">
+            <span class="rowText"><span data-i18n="dnsLeak">DNS 泄露检测</span><span class="rowSub" data-i18n="dnsLeakSub">检测解析服务器是否与出口一致，泄露时给出判定</span></span>
+            <span class="leakBadge" id="dnsLeakBadge" hidden></span>
+          </div>
+          <div id="dnsLeakVerdict" class="leakVerdict muted"></div>
+          <div id="dnsLeakDetail" class="leakDetail"></div>
+          <button id="dnsLeakBtn" class="leakBtn" type="button" data-i18n="dnsLeakBtn">开始检测</button>
+        </div>
+        <div class="card leakCard">
+          <div class="leakCardHead">
+            <span class="rowText"><span data-i18n="ipv6Leak">IPv6 泄露检测</span><span class="rowSub" data-i18n="ipv6LeakSub">检测 IPv6 是否经代理出口、是否会原生直连泄露</span></span>
+            <span class="leakBadge" id="ipv6LeakBadge" hidden></span>
+          </div>
+          <div id="ipv6LeakVerdict" class="leakVerdict muted"></div>
+          <div id="ipv6LeakDetail" class="leakDetail"></div>
+          <button id="ipv6LeakBtn" class="leakBtn" type="button" data-i18n="ipv6LeakBtn">开始检测</button>
+        </div>
+      </div>
       <div class="card formCard">
         <div class="diagRow">
           <span class="rowText"><span data-i18n="diagConn">连通性检查</span><span class="rowSub" data-i18n="diagConnSub">查询当前出口 IP</span></span>
           <button id="diagConnBtn" type="button" data-i18n="check">检查</button>
         </div>
         <div id="diagConnResult" class="diagResult muted"></div>
-        <div class="diagRow">
-          <span class="rowText"><span data-i18n="dnsLeak">DNS 泄露检测</span><span class="rowSub" data-i18n="dnsLeakSub">检测解析服务器是否与出口一致，泄露时给出判定</span></span>
-          <button id="dnsLeakBtn" type="button" data-i18n="dnsLeakBtn">开始检测</button>
-        </div>
-        <div id="dnsLeakResult" class="diagResult muted" style="white-space:pre-line"></div>
         <div class="diagRow">
           <span class="rowText"><span data-i18n="routeTest">路由测试</span><span class="rowSub" data-i18n="routeTestSub">输入域名或 IP（可选进程名），查看命中的规则与出口</span></span>
           <button id="diagRouteBtn" type="button" data-i18n="test">测试</button>

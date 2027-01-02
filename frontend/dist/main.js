@@ -179,7 +179,36 @@ const I18N = {
     diagConnFail: "查询失败（未连接或网络不通）",
     dnsLeak: "DNS 泄露检测", dnsLeakSub: "检测解析服务器是否与出口一致，泄露时给出判定",
     dnsLeakBtn: "开始检测", dnsLeakChecking: "检测中…",
-    dnsLeakUnsupported: "此构建不支持 DNS 泄露检测。",
+        dnsLeakUnsupported: "此构建不支持 DNS 泄露检测。",
+    ipv6Leak: "IPv6 泄露检测", ipv6LeakSub: "检测 IPv6 是否经代理出口、是否会原生直连泄露",
+    ipv6LeakBtn: "开始检测", ipv6LeakChecking: "检测中…",
+    ipv6LeakUnsupported: "此构建不支持 IPv6 泄露检测。",
+    leakBadgeNoLeak: "未泄露", leakBadgeLeakRisk: "泄露风险", leakBadgeEvidence: "推断未泄露",
+    leakBadgeInconclusive: "无法判定", leakBadgeDisconnected: "未连接",
+    leakBadgeNoSurface: "无泄漏面", leakBadgeBrokenV6: "IPv6 不通",
+    dnsVerdictNoLeak: "解析器出口（{ips}）与出口 IP（{exit}）一致，未见 DNS 泄露。",
+    dnsVerdictLeakRisk: "解析器出口（{ips}）与出口 IP（{exit}）不一致，存在 DNS 泄露风险；也可能是远程 DoH 服务商出口与节点出口不同，请结合远程 DNS 检查判断。",
+    dnsVerdictEvidence: "whoami 服务全部失败（{n} 个），没有实测到解析器出口；但远程 DoH 正常且系统 DNS 经 TUN 进入核心，推断未见泄露——这是推断，不是实测，服务恢复后请复测。",
+    dnsVerdictInconclusive: "无法判定：证据不足（whoami 失败 {n} 个），请结合下方明细判断。",
+    dnsVerdictDisconnected: "未连接：系统解析器出口为本地网络出口，连接后再检测才能判断是否泄露。",
+    ipv6VerdictNoSurface: "本机没有全局 IPv6 地址，没有原生 IPv6 泄漏面。",
+    ipv6VerdictDisconnected: "未连接：连接后再检测才能判断 IPv6 是否泄露（当前原生 IPv6 出口：{native}）。",
+    ipv6VerdictLeakRiskNative: "当前接管模式不是 TUN，未走代理的应用可经原生 IPv6（{native}）直连，存在 IPv6 泄露风险；切换 TUN 接管可捕获 IPv6 流量。",
+    ipv6VerdictLeakRiskSame: "代理 IPv6 出口与原生 IPv6 出口相同（{addr}），IPv6 可能未真正经节点出口，请检查链路。",
+    ipv6VerdictNoLeak: "IPv6 经代理出口（{proxy}），未见 IPv6 泄露。",
+    ipv6VerdictEvidence: "解析策略为仅 IPv4：AAAA 查询被拦截、应用拿不到 IPv6 地址，字面 IPv6 流量由 TUN 捕获；推断未见 IPv6 泄露（代理 IPv6 探针因此无法实测，这不是泄漏）。",
+    ipv6VerdictBroken: "IPv6 地址已放行但代理 IPv6 出口不通（原生 IPv6 可达）：IPv6 目标会失败或重试，这不是泄漏；可将解析策略切为仅 IPv4 避免等待。",
+    ipv6VerdictInconclusive: "无法判定：IPv6 探针证据不足（端点可能不可达），请结合下方明细判断。",
+    lblResolverEgress: "解析器出口", lblNativeV6: "原生 IPv6 出口", lblProxyV6: "代理 IPv6 出口",
+    lblGlobalV6: "本机全局 IPv6", lblTakeoverMode: "接管模式", lblDnsStrategy: "解析策略",
+    lblStrictRoute: "严格路由", lblViaSystem: "系统解析器", lblViaDirect: "直查",
+    lblRemoteDns: "远程 DNS", lblLocalDns: "本地 DNS", lblBackupDns: "备用 DNS",
+    lblOn: "开", lblOff: "关", lblNone: "无",
+    lblTakeoverTun: "TUN", lblTakeoverProxy: "代理", lblTakeoverSystem: "系统代理",
+    lblStrategyPreferIpv4: "自动（双栈，IPv4 优先）",
+    leakErrTimeout: "查询超时", leakErrNoIp: "回答中无可用 IP", leakErrNotRun: "未执行查询",
+    leakErrDns: "域名解析失败", leakErrConnect: "连接失败", leakErrHttp: "HTTP 错误",
+    leakErrNotV6: "返回的不是 IPv6 地址", leakErrNotConnected: "未连接，未测",
     routeTest: "路由测试", routeTestSub: "输入域名或 IP（可选进程名），查看命中的规则与出口",
     routeTestTargetPh: "域名或 IP，如 www.google.com",
     routeTestProcessPh: "进程名（可选），如 chrome.exe",
@@ -369,7 +398,36 @@ const I18N = {
     diagConnFail: "Check failed (not connected or network unreachable)",
     dnsLeak: "DNS Leak Test", dnsLeakSub: "Check whether resolvers match the exit; gives a verdict on leaks",
     dnsLeakBtn: "Run Test", dnsLeakChecking: "Testing…",
-    dnsLeakUnsupported: "This build does not support the DNS leak test.",
+        dnsLeakUnsupported: "This build does not support the DNS leak test.",
+    ipv6Leak: "IPv6 Leak Test", ipv6LeakSub: "Check whether IPv6 exits via the proxy or could leak natively",
+    ipv6LeakBtn: "Run Test", ipv6LeakChecking: "Testing…",
+    ipv6LeakUnsupported: "This build does not support the IPv6 leak test.",
+    leakBadgeNoLeak: "No leak", leakBadgeLeakRisk: "Leak risk", leakBadgeEvidence: "Inferred safe",
+    leakBadgeInconclusive: "Inconclusive", leakBadgeDisconnected: "Disconnected",
+    leakBadgeNoSurface: "No surface", leakBadgeBrokenV6: "IPv6 broken",
+    dnsVerdictNoLeak: "Resolver egress ({ips}) matches the exit IP ({exit}); no DNS leak seen.",
+    dnsVerdictLeakRisk: "Resolver egress ({ips}) differs from the exit IP ({exit}); DNS leak risk. It may also be the remote DoH provider egress differing from the node exit — check the remote DNS result.",
+    dnsVerdictEvidence: "All whoami services failed ({n}); no resolver egress was measured. Remote DoH works and system DNS enters the core via TUN, so no leak is inferred — an inference, not a measurement; retest when services recover.",
+    dnsVerdictInconclusive: "Inconclusive: not enough evidence ({n} whoami failures); see details below.",
+    dnsVerdictDisconnected: "Disconnected: the system resolver egress is the local network egress; connect and retest to judge leakage.",
+    ipv6VerdictNoSurface: "This machine has no global IPv6 address, so there is no native IPv6 leak surface.",
+    ipv6VerdictDisconnected: "Disconnected: connect and retest to judge IPv6 leakage (current native IPv6 egress: {native}).",
+    ipv6VerdictLeakRiskNative: "Takeover mode is not TUN: apps that ignore the proxy can go direct via native IPv6 ({native}); IPv6 leak risk. TUN takeover captures IPv6 traffic.",
+    ipv6VerdictLeakRiskSame: "Proxy IPv6 egress equals the native IPv6 egress ({addr}); IPv6 may not really exit via the node — check the chain.",
+    ipv6VerdictNoLeak: "IPv6 exits via the proxy ({proxy}); no IPv6 leak seen.",
+    ipv6VerdictEvidence: "Resolution strategy is IPv4 only: AAAA queries are intercepted so apps get no IPv6 addresses, and literal IPv6 traffic is captured by TUN; no IPv6 leak inferred (the proxy IPv6 probe therefore cannot measure — that is not a leak).",
+    ipv6VerdictBroken: "IPv6 addresses are allowed but the proxy IPv6 egress fails (native IPv6 works): IPv6 destinations will fail or retry. This is not a leak; switch the strategy to IPv4 only to avoid waits.",
+    ipv6VerdictInconclusive: "Inconclusive: IPv6 probe evidence is insufficient (endpoints may be unreachable); see details below.",
+    lblResolverEgress: "Resolver egress", lblNativeV6: "Native IPv6 egress", lblProxyV6: "Proxy IPv6 egress",
+    lblGlobalV6: "Global IPv6 addresses", lblTakeoverMode: "Takeover mode", lblDnsStrategy: "Resolution strategy",
+    lblStrictRoute: "Strict route", lblViaSystem: "system resolver", lblViaDirect: "direct query",
+    lblRemoteDns: "Remote DNS", lblLocalDns: "Local DNS", lblBackupDns: "Backup DNS",
+    lblOn: "On", lblOff: "Off", lblNone: "None",
+    lblTakeoverTun: "TUN", lblTakeoverProxy: "Proxy", lblTakeoverSystem: "System proxy",
+    lblStrategyPreferIpv4: "Auto (dual-stack, IPv4 first)",
+    leakErrTimeout: "Query timed out", leakErrNoIp: "No usable IP in answer", leakErrNotRun: "Not run",
+    leakErrDns: "DNS resolution failed", leakErrConnect: "Connection failed", leakErrHttp: "HTTP error",
+    leakErrNotV6: "Reply was not an IPv6 address", leakErrNotConnected: "Not connected, not tested",
     routeTest: "Route Test", routeTestSub: "Enter a domain or IP (optional process) to see the matched rule and exit",
     routeTestTargetPh: "Domain or IP, e.g. www.google.com",
     routeTestProcessPh: "Process name (optional), e.g. chrome.exe",
@@ -476,6 +534,8 @@ function applyLanguage(lang) {
   renderRuleSetTimes();
   if (!$("manualEditPanel").hidden) { captureCandidateChecks(); renderManualCandidates(); }
   if (fullLog) renderLog();
+  if (lastDnsLeak) renderDnsLeak(lastDnsLeak);
+  if (lastIpv6Leak) renderIpv6Leak(lastIpv6Leak);
 }
 /* 后端结果字段防御式读取：兼容 camelCase / PascalCase 等大小写变体 */
 function pick(obj) {
@@ -725,9 +785,12 @@ const pageHistory = [];
 // 网络诊断：点返回（或切走）恢复原样——清空全部检测结果/输入、收起排行与运行配置，
 // 下次进入是初始页面；在途检测用序号作废，迟到结果不再回写已清空的页面（Liu 2026-12-23）
 let diagRunSeq = 0;
+let lastDnsLeak = null;
+let lastIpv6Leak = null;
 function resetDiagnosePage() {
   diagRunSeq++;
-  ["diagConnResult", "dnsLeakResult", "diagRouteResult", "dnsQueryResult",
+  ["diagConnResult", "dnsLeakVerdict", "dnsLeakDetail", "ipv6LeakVerdict",
+   "ipv6LeakDetail", "diagRouteResult", "dnsQueryResult",
    "trafficRankResult", "exportConfigResult"].forEach((id) => {
     const el = $(id); if (el) el.textContent = "";
   });
@@ -740,7 +803,13 @@ function resetDiagnosePage() {
     if (el) el.hidden = true;
     if (btn) { btn.hidden = true; btn.textContent = "折叠"; btn.setAttribute("aria-expanded", "true"); }
   });
-  const leakBtn = $("dnsLeakBtn"); if (leakBtn) leakBtn.disabled = false;
+  ["dnsLeakBadge", "ipv6LeakBadge"].forEach((id) => {
+    const el = $(id); if (el) { el.hidden = true; el.textContent = ""; el.className = "leakBadge"; }
+  });
+  lastDnsLeak = null; lastIpv6Leak = null;
+  ["dnsLeakBtn", "ipv6LeakBtn"].forEach((id) => {
+    const btn = $(id); if (btn) btn.disabled = false;
+  });
   const content = document.querySelector(".content");
   if (content) content.scrollTop = 0;
 }
@@ -2796,44 +2865,174 @@ $("diagRouteBtn").onclick = () => run(async () => {
   if (detail !== undefined) lines.push(t("lblDetail") + "：" + detail);
   $("diagRouteResult").textContent = lines.length ? lines.join("\n") : JSON.stringify(res || {});
 });
+/* ---------- DNS / IPv6 泄漏双卡 ---------- */
+// 判定文案由结构化 level + 参数在前端按当前语言渲染；后端
+// verdict 中文句只作旧构建兜底。hideExitIp 时出口/解析器/原生
+// 与代理 IPv6 全部遮蔽，徽章与等级照常显示。
+function maskLeakIp(ip) {
+  if (!ip) return "—";
+  return (settings && settings.hideExitIp) ? t("exitIpHidden") : String(ip);
+}
+function maskLeakIps(ips) {
+  if (!Array.isArray(ips) || !ips.length) return "—";
+  if (settings && settings.hideExitIp) return t("exitIpHidden");
+  return ips.join(", ");
+}
+function leakBadge(el, level) {
+  const map = {
+    "no-leak": ["leakBadgeNoLeak", "ok"], "no-surface": ["leakBadgeNoSurface", "ok"],
+    "evidence-no-leak": ["leakBadgeEvidence", "warn"],
+    "leak-risk": ["leakBadgeLeakRisk", "bad"], "broken-v6": ["leakBadgeBrokenV6", "warn"],
+    "inconclusive": ["leakBadgeInconclusive", "warn"],
+    "disconnected": ["leakBadgeDisconnected", ""],
+  };
+  const entry = map[level];
+  if (!entry) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = t(entry[0]);
+  el.className = "leakBadge" + (entry[1] ? " " + entry[1] : "");
+}
+function leakRow(parent, label, value) {
+  const row = document.createElement("div"); row.className = "leakRow";
+  const l = document.createElement("span"); l.className = "leakRowLabel"; l.textContent = label;
+  const v = document.createElement("span"); v.className = "leakRowValue"; v.textContent = value;
+  row.append(l, v); parent.appendChild(row);
+}
+function leakErrorText(check) {
+  const codes = {
+    "timeout": "leakErrTimeout", "no-ip": "leakErrNoIp", "not-run": "leakErrNotRun",
+    "dns": "leakErrDns", "connect": "leakErrConnect", "http": "leakErrHttp",
+    "not-v6": "leakErrNotV6", "not-connected": "leakErrNotConnected",
+  };
+  const code = pick(check, "errorCode");
+  if (code && codes[code]) return t(codes[code]);
+  return pick(check, "error") || "";
+}
+function renderDnsLeak(res) {
+  const level = pick(res, "verdictLevel", "level") || "";
+  leakBadge($("dnsLeakBadge"), level);
+  const ips = maskLeakIps(pick(res, "resolverIps"));
+  const exit = maskLeakIp(pick(res, "exitIp", "exitIP"));
+  const n = pick(res, "failedCount") || 0;
+  const verdicts = {
+    "no-leak": () => t("dnsVerdictNoLeak", { ips, exit }),
+    "leak-risk": () => t("dnsVerdictLeakRisk", { ips, exit }),
+    "evidence-no-leak": () => t("dnsVerdictEvidence", { n }),
+    "inconclusive": () => t("dnsVerdictInconclusive", { n }),
+    "disconnected": () => t("dnsVerdictDisconnected"),
+  };
+  $("dnsLeakVerdict").textContent =
+    verdicts[level] ? verdicts[level]() : (pick(res, "verdict") || "");
+  const detail = $("dnsLeakDetail");
+  detail.textContent = "";
+  if (pick(res, "exitIp", "exitIP")) leakRow(detail, t("lblExitIp"), exit);
+  const kindLabels = {
+    system: () => t("lblSystemResolver"), remote: () => t("lblRemoteDns"),
+    local: () => t("lblLocalDns"), backup: () => t("lblBackupDns"),
+  };
+  (pick(res, "checks") || []).forEach((check) => {
+    const kind = pick(check, "kind") || "";
+    const label = kindLabels[kind] ? kindLabels[kind]() : (pick(check, "name") || kind);
+    const answers = pick(check, "answers") || [];
+    const err = leakErrorText(check);
+    let value = kind === "system" ? maskLeakIps(answers)
+      : (answers.length ? answers.join(", ") : "—");
+    const server = pick(check, "server");
+    if (kind !== "system" && server) value = server + " → " + value;
+    const latency = pick(check, "latencyMs");
+    if (latency) value += " · " + latency + " ms";
+    if (err) value += (value === "—" ? "" : " · ") + t("lblError") + "：" + err;
+    leakRow(detail, label, value);
+  });
+  (pick(res, "whoami") || []).forEach((check) => {
+    const via = pick(check, "direct") ? t("lblViaDirect") : t("lblViaSystem");
+    const label = (pick(check, "name") || "whoami") + "（" + via + "）";
+    const answers = pick(check, "answers") || [];
+    const err = leakErrorText(check);
+    let value = answers.length ? maskLeakIps(answers) : "—";
+    const latency = pick(check, "latencyMs");
+    if (latency) value += " · " + latency + " ms";
+    if (err) value += (value === "—" ? "" : " · ") + t("lblError") + "：" + err;
+    leakRow(detail, label, value);
+  });
+}
+function renderIpv6Leak(res) {
+  const level = pick(res, "level", "verdictLevel") || "";
+  leakBadge($("ipv6LeakBadge"), level);
+  const native = pick(res, "native") || {};
+  const proxy = pick(res, "proxy") || {};
+  const nativeAddr = pick(native, "address") || "";
+  const proxyAddr = pick(proxy, "address") || "";
+  let verdict = "";
+  if (level === "no-surface") verdict = t("ipv6VerdictNoSurface");
+  else if (level === "disconnected") {
+    verdict = t("ipv6VerdictDisconnected", { native: maskLeakIp(nativeAddr) });
+  } else if (level === "leak-risk" && proxyAddr && proxyAddr === nativeAddr) {
+    verdict = t("ipv6VerdictLeakRiskSame", { addr: maskLeakIp(proxyAddr) });
+  } else if (level === "leak-risk") {
+    verdict = t("ipv6VerdictLeakRiskNative", { native: maskLeakIp(nativeAddr) });
+  } else if (level === "no-leak") {
+    verdict = t("ipv6VerdictNoLeak", { proxy: maskLeakIp(proxyAddr) });
+  } else if (level === "evidence-no-leak") verdict = t("ipv6VerdictEvidence");
+  else if (level === "broken-v6") verdict = t("ipv6VerdictBroken");
+  else if (level === "inconclusive") verdict = t("ipv6VerdictInconclusive");
+  else verdict = pick(res, "verdict") || "";
+  $("ipv6LeakVerdict").textContent = verdict;
+  const detail = $("ipv6LeakDetail");
+  detail.textContent = "";
+  const globals = pick(res, "globalAddresses") || [];
+  leakRow(detail, t("lblGlobalV6"),
+    globals.length ? maskLeakIps(globals) : t("lblNone"));
+  const probeValue = (check, addr) => {
+    const err = leakErrorText(check);
+    let value = addr ? maskLeakIp(addr) : "—";
+    const latency = pick(check, "latencyMs");
+    if (latency) value += " · " + latency + " ms";
+    if (err) value += (value === "—" ? "" : " · ") + t("lblError") + "：" + err;
+    return value;
+  };
+  leakRow(detail, t("lblNativeV6"), probeValue(native, nativeAddr));
+  leakRow(detail, t("lblProxyV6"), probeValue(proxy, proxyAddr));
+  const takeover = pick(res, "takeoverMode") || "";
+  const takeoverLabels = { tun: "lblTakeoverTun", proxy: "lblTakeoverProxy", system: "lblTakeoverSystem" };
+  leakRow(detail, t("lblTakeoverMode"),
+    takeoverLabels[takeover] ? t(takeoverLabels[takeover]) : (takeover || "—"));
+  const strategy = pick(res, "effectiveStrategy") || "";
+  const strategyLabels = {
+    ipv4_only: "strategyIpv4Only", ipv6_only: "strategyIpv6Only",
+    prefer_ipv4: "lblStrategyPreferIpv4", auto: "strategyAuto",
+  };
+  leakRow(detail, t("lblDnsStrategy"),
+    strategyLabels[strategy] ? t(strategyLabels[strategy]) : (strategy || "—"));
+  leakRow(detail, t("lblStrictRoute"),
+    pick(res, "strictRoute") ? t("lblOn") : t("lblOff"));
+}
 $("dnsLeakBtn").onclick = () => run(async () => {
-  if (!hasMethod("DNSLeakTest")) { $("dnsLeakResult").textContent = t("dnsLeakUnsupported"); return; }
+  if (!hasMethod("DNSLeakTest")) { $("dnsLeakVerdict").textContent = t("dnsLeakUnsupported"); return; }
   const seq = diagRunSeq;
   $("dnsLeakBtn").disabled = true;
-  $("dnsLeakResult").textContent = t("dnsLeakChecking");
+  $("dnsLeakVerdict").textContent = t("dnsLeakChecking");
   try {
     const res = await App().DNSLeakTest();
     if (seq !== diagRunSeq) return;
-    const lines = [];
-    const verdict = pick(res, "verdict", "result", "message");
-    const resolver = pick(res, "systemResolver", "resolver", "systemDns");
-    const exitIp = pick(res, "exitIp", "exitIP", "ip");
-    if (verdict !== undefined) lines.push(t("lblVerdict") + "：" + verdict);
-    if (resolver !== undefined) lines.push(t("lblSystemResolver") + "：" + resolver);
-    if (exitIp !== undefined) {
-      lines.push(t("lblExitIp") + "：" + ((settings && settings.hideExitIp) ? t("exitIpHidden") : exitIp));
-    }
-    const items = pick(res, "checks", "items", "servers", "results");
-    if (Array.isArray(items)) {
-      items.forEach((it) => {
-        if (!it || typeof it !== "object") { lines.push(String(it)); return; }
-        const parts = [];
-        const server = pick(it, "server", "resolver", "address", "name");
-        const answers = pick(it, "answers", "answer", "ips", "result");
-        const latency = pick(it, "latencyMs", "latency", "ms", "durationMs");
-        const error = pick(it, "error", "err");
-        if (server !== undefined) parts.push(t("lblServer") + " " + server);
-        if (answers !== undefined) {
-          parts.push(t("lblAnswers") + " " + (Array.isArray(answers) ? answers.join(", ") : answers));
-        }
-        if (latency !== undefined) parts.push(t("lblLatency") + " " + latency + " ms");
-        if (error !== undefined) parts.push(t("lblError") + " " + error);
-        if (parts.length) lines.push(parts.join(" · "));
-      });
-    }
-    $("dnsLeakResult").textContent = lines.length ? lines.join("\n") : JSON.stringify(res || {});
+    lastDnsLeak = res;
+    renderDnsLeak(res);
   } finally {
     $("dnsLeakBtn").disabled = false;
+  }
+});
+$("ipv6LeakBtn").onclick = () => run(async () => {
+  if (!hasMethod("IPv6LeakTest")) { $("ipv6LeakVerdict").textContent = t("ipv6LeakUnsupported"); return; }
+  const seq = diagRunSeq;
+  $("ipv6LeakBtn").disabled = true;
+  $("ipv6LeakVerdict").textContent = t("ipv6LeakChecking");
+  try {
+    const res = await App().IPv6LeakTest();
+    if (seq !== diagRunSeq) return;
+    lastIpv6Leak = res;
+    renderIpv6Leak(res);
+  } finally {
+    $("ipv6LeakBtn").disabled = false;
   }
 });
 let updateDownloading = false;

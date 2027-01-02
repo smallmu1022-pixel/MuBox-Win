@@ -455,6 +455,25 @@ input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
 .smallBtn.active { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 
 /* ---------- 诊断 / 流量 ---------- */
+/* DNS/IPv6 泄漏双卡：并排两卡，英文长标签换行、按钮不挤出；
+   颜色只用主题变量，浅/深自动跟随。 */
+.leakCards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.leakCard { padding: 14px 16px; margin-bottom: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.leakCardHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.leakCardHead .rowText { min-width: 0; overflow-wrap: anywhere; }
+.leakBadge { flex: 0 0 auto; white-space: nowrap; padding: 2px 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; border: 1px solid var(--border); color: var(--muted); }
+.leakBadge.ok { color: var(--green); border-color: var(--green); background: var(--green-soft); }
+.leakBadge.bad { color: var(--danger); border-color: var(--danger); }
+.leakBadge.warn { color: var(--amber-text); border-color: var(--amber); background: var(--amber-soft); }
+.leakVerdict { font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.leakVerdict:empty { display: none; }
+.leakDetail { font-size: 12px; line-height: 1.5; max-height: 168px; overflow-y: auto; }
+.leakDetail:empty { display: none; }
+.leakRow { display: flex; gap: 8px; padding: 3px 0; border-top: 1px solid var(--border); }
+.leakRowLabel { flex: 0 0 38%; color: var(--muted); overflow-wrap: anywhere; }
+.leakRowValue { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+.leakBtn { align-self: flex-start; white-space: nowrap; margin-top: auto; }
 .diagResult { font-size: 13px; padding: 0 2px 8px; min-height: 1em; word-break: break-all; }
 .diagResult:empty { display: none; }
 .diagBtns { display: flex; gap: 8px; flex: 0 0 auto; }

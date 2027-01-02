@@ -869,6 +869,94 @@ func (s *Settings) MigrateChainFrontRefs(nodes []*node.Node) (rewritten, kept, t
 	return rewritten, kept, total
 }
 
+// MigrateRefsByPairing rewrites stored references after a
+// subscription update changed node parameters (and therefore
+// fingerprints): pairing maps old fingerprint ID -> new fingerprint
+// ID for unambiguously paired nodes (node.DiffSubscription), and
+// renames maps old display name -> new display name. Every holder
+// is covered — per-exit front lists and their exit-name keys, the
+// legacy mirror, combos (fronts and exit name), process pinned
+// exits and failover candidates — because a holder left behind
+// breaks the chain exactly like a missing front. References not in
+// the maps are kept verbatim so genuinely removed nodes still
+// surface as stale references instead of being silently dropped or
+// guessed onto another node. Returns how many references moved
+// (the legacy mirror is rewritten but not counted: it duplicates
+// the per-exit entry).
+func (s *Settings) MigrateRefsByPairing(pairing, renames map[string]string) int {
+	if len(pairing) == 0 && len(renames) == 0 {
+		return 0
+	}
+	migrated := 0
+	rewriteFronts := func(refs []string, count bool) []string {
+		out := make([]string, 0, len(refs))
+		seen := map[string]bool{}
+		for _, ref := range refs {
+			next := ref
+			if nid, ok := pairing[strings.TrimSpace(ref)]; ok && nid != "" {
+				next = nid
+				if count && next != ref {
+					migrated++
+				}
+			}
+			if seen[next] {
+				continue
+			}
+			seen[next] = true
+			out = append(out, next)
+		}
+		return out
+	}
+	if len(s.ChainFrontsByExit) > 0 {
+		next := make(map[string][]string, len(s.ChainFrontsByExit))
+		for exit, fronts := range s.ChainFrontsByExit {
+			name := exit
+			if renamed, ok := renames[exit]; ok && renamed != "" {
+				name = renamed
+				migrated++
+			}
+			merged := append(append([]string(nil), next[name]...),
+				rewriteFronts(fronts, true)...)
+			// A renamed exit may land on an existing key: merge
+			// with dedupe, never overwrite the other chain.
+			seen := map[string]bool{}
+			kept := merged[:0]
+			for _, ref := range merged {
+				if !seen[ref] {
+					seen[ref] = true
+					kept = append(kept, ref)
+				}
+			}
+			next[name] = kept
+		}
+		s.ChainFrontsByExit = next
+	}
+	s.ChainFronts = rewriteFronts(s.ChainFronts, false)
+	if renamed, ok := renames[s.ChainExit]; ok && renamed != "" {
+		s.ChainExit = renamed
+	}
+	for i := range s.Combos {
+		s.Combos[i].Fronts = rewriteFronts(s.Combos[i].Fronts, true)
+		if renamed, ok := renames[s.Combos[i].ExitNode]; ok && renamed != "" {
+			s.Combos[i].ExitNode = renamed
+			migrated++
+		}
+	}
+	for i := range s.ProcessExits {
+		if renamed, ok := renames[s.ProcessExits[i].NodeName]; ok && renamed != "" {
+			s.ProcessExits[i].NodeName = renamed
+			migrated++
+		}
+	}
+	for i, name := range s.FailoverCandidates {
+		if renamed, ok := renames[name]; ok && renamed != "" {
+			s.FailoverCandidates[i] = renamed
+			migrated++
+		}
+	}
+	return migrated
+}
+
 // MissingChainFrontRef is one checked front reference that no
 // longer resolves to any node, with the exit it belongs to.
 // Ref is a fingerprint ID or legacy name — never credentials.
