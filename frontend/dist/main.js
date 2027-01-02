@@ -1053,8 +1053,12 @@ $("catBtn").onclick = () => run(async () => {
   connecting = true;
   renderStatus(status || {});
   try {
-    const op = (status && status.connected) ? App().Disconnect() : App().Connect();
-    const st = await Promise.race([op, new Promise((_, rej) => setTimeout(() => rej(new Error("连接超时，请重试")), 20000))]);
+    // No frontend-invented timeout: the backend connect may
+    // legitimately take longer than any UI guess, and declaring
+    // "连接超时" while it later succeeds (or is still working)
+    // is a fake state. Stay in the honest connecting state
+    // until the backend itself returns, then render its status.
+    const st = await ((status && status.connected) ? App().Disconnect() : App().Connect());
     connecting = false;
     renderStatus(st);
     if (st && st.message) setMessage(st.message);

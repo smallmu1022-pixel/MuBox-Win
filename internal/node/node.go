@@ -989,11 +989,11 @@ func (n *Node) Outbound(tag string) map[string]any {
 			out["network"] = n.Network
 		}
 		if n.DisableMTUDiscovery {
-			// beta.4 Hysteria2OutboundOptions embeds QUICOptions:
+			// the pinned kernel's (v1.15.0-beta.8) Hysteria2OutboundOptions embeds QUICOptions:
 			// the field is disable_path_mtu_discovery. Emitting
 			// disable_mtu_discovery (hysteria v1 spelling) is an
 			// unknown field and the kernel rejects the WHOLE
-			// config (verified against beta.4 option structs).
+			// config (verified against the pinned kernel option structs).
 			out["disable_path_mtu_discovery"] = true
 		}
 		if n.InitialPacketSize > 0 {

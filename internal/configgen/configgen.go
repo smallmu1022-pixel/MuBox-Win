@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"mubox-win/internal/node"
+	"mubox-win/internal/rulevalidate"
 )
 
 // RuleSet is one remote rule set definition. Key is the settings
@@ -445,14 +446,20 @@ func Generate(exit *node.Node, opts Options) ([]byte, error) {
 			})
 		}
 		for _, cr := range opts.CustomRules {
+			// Defense in depth: an invalid value that reached
+			// generation (old settings file) is skipped, never
+			// emitted for the kernel to reject the whole config.
+			// Port parsing is strict ("80abc" is not 80).
+			if rulevalidate.ValidateValue(cr.Type, cr.Value) != nil {
+				continue
+			}
 			rule := map[string]any{}
 			switch cr.Type {
 			case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "process_name":
 				rule[cr.Type] = []string{cr.Value}
 			case "port":
-				p := 0
-				fmt.Sscanf(cr.Value, "%d", &p)
-				if p < 1 || p > 65535 {
+				p, err := rulevalidate.ParsePort(cr.Value)
+				if err != nil {
 					continue
 				}
 				rule["port"] = p

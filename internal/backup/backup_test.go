@@ -74,3 +74,61 @@ func TestManualGroupsRoundTripAndOldFormat(t *testing.T) {
 		t.Fatalf("old backup import wrong: %+v", res)
 	}
 }
+
+func TestImportStrictTrailingGarbage(t *testing.T) {
+	good, _ := Export([]string{"socks://u:p@203.0.113.1:1080#a"}, nil)
+	for _, data := range [][]byte{
+		append(append([]byte{}, good...), []byte("junk")...),
+		append(append([]byte{}, good...), good...),
+		[]byte(`{"version":2,"nodes":[],"subscriptions":[]} {"x":1}`),
+	} {
+		if _, err := Import(data); err == nil {
+			t.Fatalf("trailing garbage accepted: %s", data)
+		}
+	}
+	// Trailing whitespace is fine.
+	if _, err := Import(append(append([]byte{}, good...), '\n', ' ')); err != nil {
+		t.Fatalf("trailing whitespace rejected: %v", err)
+	}
+}
+
+func TestImportLimitsAndDedupe(t *testing.T) {
+	// Node cap: one over the limit rejects the whole file.
+	nodes := make([]string, MaxNodes+1)
+	for i := range nodes {
+		nodes[i] = "socks://u:p@203.0.113.1:1080#n"
+	}
+	data, _ := Export(nodes, nil)
+	if _, err := Import(data); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("over-cap nodes err = %v", err)
+	}
+	// Group cap.
+	groups := make([]GroupBackup, MaxGroups+1)
+	for i := range groups {
+		groups[i] = GroupBackup{Name: "g", URL: "https://example.com/sub"}
+	}
+	data, _ = ExportAll(nil, nil, groups)
+	if _, err := Import(data); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("over-cap groups err = %v", err)
+	}
+	// Dedupe: same node twice in a list, same subscription twice,
+	// same group twice — restored once, counted as skipped.
+	data, _ = ExportAll(
+		[]string{"socks://u:p@203.0.113.1:1080#a", "socks://u:p@203.0.113.1:1080#a-renamed"},
+		[]GroupBackup{{Name: "英国", Nodes: []string{"socks://u:p@203.0.113.2:9800#uk"}},
+			{Name: "英国", Nodes: []string{"socks://u:p@203.0.113.2:9800#uk"}}},
+		[]GroupBackup{{Name: "机场", URL: "https://example.com/sub",
+			Nodes: []string{"socks://u:p@203.0.113.3:1080#jp", "socks://u:p@203.0.113.3:1080#jp2"}}},
+	)
+	res, err := Import(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Nodes) != 1 || len(res.ManualGroups) != 1 || len(res.Groups) != 1 ||
+		len(res.Groups[0].Nodes) != 1 || len(res.Subscriptions) != 1 {
+		t.Fatalf("dedupe wrong: %+v", res)
+	}
+	if res.Skipped < 3 {
+		t.Fatalf("duplicates must count as skipped: %d", res.Skipped)
+	}
+}

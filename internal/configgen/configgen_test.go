@@ -128,3 +128,34 @@ func TestCustomRulesBlockAndNoTun(t *testing.T) {
 		t.Fatal("pure-proxy mode must not create TUN inbound")
 	}
 }
+
+// Invalid custom-rule values are skipped at generation (strict
+// port parse, CIDR/domain validation) instead of reaching the
+// kernel and failing the whole connect; valid rules survive.
+func TestCustomRulesInvalidSkipped(t *testing.T) {
+	raw, err := Generate(testNode(t), Options{
+		Smart: true, TUNEnabled: true,
+		CustomRules: []CustomRule{
+			{Type: "port", Value: "80abc", Outbound: "direct"},
+			{Type: "port", Value: "8443", Outbound: "direct"},
+			{Type: "ip_cidr", Value: "10.0.0.1", Outbound: "direct"},
+			{Type: "ip_cidr", Value: "10.0.0.0/8", Outbound: "direct"},
+			{Type: "domain", Value: "https://bad.example", Outbound: "proxy"},
+			{Type: "domain_suffix", Value: "good.example", Outbound: "proxy"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, bad := range []string{"80abc", `"10.0.0.1"`, "https://bad.example"} {
+		if strings.Contains(s, bad) {
+			t.Fatalf("invalid rule value emitted: %s in %s", bad, s)
+		}
+	}
+	for _, good := range []string{"8443", "10.0.0.0/8", "good.example"} {
+		if !strings.Contains(s, good) {
+			t.Fatalf("valid rule missing %s in %s", good, s)
+		}
+	}
+}

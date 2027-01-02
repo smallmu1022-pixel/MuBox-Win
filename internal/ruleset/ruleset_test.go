@@ -19,7 +19,7 @@ func serve(t *testing.T, handler http.HandlerFunc) string {
 }
 
 func TestDownloadSuccessAtomic(t *testing.T) {
-	body := append([]byte("SRS"), 0x01, 0x02, 0x03)
+	body := makeSRS(3, []byte("rules-payload"))
 	url := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 	})

@@ -8,7 +8,9 @@ package ruleset
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -249,18 +251,102 @@ func Download(rawURL, destPath string, opts Options) error {
 		return &FetchError{Category: "invalid", Host: host,
 			Label: fmt.Sprintf("文件过大（超过 %d MB 上限），已拒绝保存", maxBytes>>20)}
 	}
-	if opts.AllowJSON {
-		trimmed := bytes.TrimSpace(body)
-		if len(trimmed) == 0 || trimmed[0] != '{' {
-			return &FetchError{Category: "invalid", Host: host,
-				Label: "下载内容不是有效的 JSON 规则集"}
-		}
-	} else if !bytes.HasPrefix(body, Magic) {
-		return &FetchError{Category: "invalid", Host: host,
-			Label: "下载内容不是有效的规则集（缺少 SRS 头）"}
+	if err := ValidateContent(body, opts.AllowJSON); err != nil {
+		fe := Classify(err)
+		fe.Host = host
+		return fe
 	}
 	if err := writeAtomic(destPath, body); err != nil {
 		return &FetchError{Category: "io", Host: host, Label: "本地保存失败"}
+	}
+	return nil
+}
+
+// MaxSRSVersion is the highest binary rule-set version the
+// pinned kernel (sing-box v1.15.0-beta.8) is known to load. A
+// newer version byte means the file was built for a newer kernel:
+// reject it at download time and keep the old file instead of
+// letting the next connect fail inside the kernel.
+const MaxSRSVersion = 4
+
+// ValidateContent structurally validates a downloaded rule set
+// before it replaces the previous file (trial load): a source
+// (.json) set must strictly parse as one JSON object carrying a
+// rules array (no trailing garbage, sane version when present);
+// a binary (.srs) set must carry the SRS magic, a supported
+// version byte, and a zlib payload that fully decompresses
+// (checksum included) within a sane size. Anything else — HTML
+// error pages, truncated bodies, corrupt payloads — is rejected
+// and the caller keeps the old file.
+func ValidateContent(body []byte, allowJSON bool) error {
+	if allowJSON {
+		return validateJSONContent(body)
+	}
+	return validateSRSContent(body)
+}
+
+func validateJSONContent(body []byte) error {
+	invalid := func(label string) error {
+		return &FetchError{Category: "invalid", Label: label}
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var doc map[string]json.RawMessage
+	if err := dec.Decode(&doc); err != nil || doc == nil {
+		return invalid("下载内容不是有效的 JSON 规则集")
+	}
+	// Strict: nothing but whitespace may follow the object.
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return invalid("下载内容不是有效的 JSON 规则集（尾部有多余数据）")
+	}
+	if raw, ok := doc["version"]; ok {
+		var version float64
+		if err := json.Unmarshal(raw, &version); err != nil ||
+			version != float64(int(version)) || version < 1 || version > MaxSRSVersion {
+			return invalid("JSON 规则集版本不受支持")
+		}
+	}
+	raw, ok := doc["rules"]
+	if !ok {
+		return invalid("JSON 规则集缺少 rules 字段")
+	}
+	var rules []json.RawMessage
+	if err := json.Unmarshal(raw, &rules); err != nil {
+		return invalid("JSON 规则集 rules 字段不是数组")
+	}
+	for _, rule := range rules {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(rule, &obj); err != nil || obj == nil {
+			return invalid("JSON 规则集 rules 条目不是对象")
+		}
+	}
+	return nil
+}
+
+func validateSRSContent(body []byte) error {
+	invalid := func(label string) error {
+		return &FetchError{Category: "invalid", Label: label}
+	}
+	if !bytes.HasPrefix(body, Magic) {
+		return invalid("下载内容不是有效的规则集（缺少 SRS 头）")
+	}
+	// Header is magic + one version byte, then the zlib payload.
+	if len(body) < len(Magic)+3 {
+		return invalid("下载内容不是有效的规则集（文件过短）")
+	}
+	if version := body[len(Magic)]; version < 1 || version > MaxSRSVersion {
+		return invalid("规则集版本不受当前内核支持")
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(body[len(Magic)+1:]))
+	if err != nil {
+		return invalid("下载内容不是有效的规则集（数据损坏）")
+	}
+	defer zr.Close()
+	// Trial-decompress fully (verifies the zlib checksum) with a
+	// cap so a zip bomb cannot expand without bound.
+	n, err := io.Copy(io.Discard, io.LimitReader(zr, (256<<20)+1))
+	if err != nil || n == 0 || n > 256<<20 {
+		return invalid("下载内容不是有效的规则集（数据损坏）")
 	}
 	return nil
 }

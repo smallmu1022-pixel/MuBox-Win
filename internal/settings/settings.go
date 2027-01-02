@@ -5,12 +5,15 @@
 package settings
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
 
 	"mubox-win/internal/node"
+	"mubox-win/internal/rulevalidate"
 )
 
 const (
@@ -149,6 +152,51 @@ type CustomRuleSet struct {
 	Enabled bool   `json:"enabled"`
 }
 
+// CustomRuleSetTag is the sing-box tag (and local file stem) for a
+// custom rule set: a readable slug plus a short hash of the exact
+// name. The slug alone collided — "a b" and "a-b" both became
+// custom-a-b, and a Chinese-only name became plain "custom", so
+// two sets silently shared one tag and one downloaded file. The
+// hash suffix keeps distinct names on distinct tags/files while
+// the same name always maps to the same tag.
+func CustomRuleSetTag(name string) string {
+	name = strings.TrimSpace(name)
+	sum := sha256.Sum256([]byte(name))
+	hash := hex.EncodeToString(sum[:])[:8]
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > 32 {
+		slug = strings.Trim(slug[:32], "-")
+	}
+	if slug == "" {
+		return "custom-" + hash
+	}
+	return "custom-" + slug + "-" + hash
+}
+
+// LegacyCustomRuleSetTag is the pre-hash slug-only tag, kept so a
+// file downloaded by an older build is still found (and used)
+// until the next update writes the hashed name.
+func LegacyCustomRuleSetTag(name string) string {
+	var b strings.Builder
+	b.WriteString("custom-")
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
 // Combo is a custom combination config: exit + chain fronts + mode.
 type Combo struct {
 	Name     string   `json:"name"`
@@ -164,6 +212,25 @@ type CustomRule struct {
 	Type     string `json:"type"`
 	Value    string `json:"value"`
 	Outbound string `json:"outbound"`
+}
+
+// ValidateCustomRules checks every custom routing rule value
+// for save-time rejection: the first invalid rule is reported
+// with its 1-based position so the user can fix that line
+// instead of discovering it as a kernel connect failure.
+// Completely empty entries are ignored (Normalize drops them).
+func ValidateCustomRules(rules []CustomRule) error {
+	for i, r := range rules {
+		typ := strings.ToLower(strings.TrimSpace(r.Type))
+		value := strings.TrimSpace(r.Value)
+		if typ == "" && value == "" {
+			continue
+		}
+		if err := rulevalidate.ValidateValue(typ, value); err != nil {
+			return fmt.Errorf("第 %d 条自定义规则（%s:%s）无效：%w", i+1, typ, value, err)
+		}
+	}
+	return nil
 }
 
 // Default mirrors Android defaults: global mode, QUIC blocked, all five
@@ -355,21 +422,28 @@ func (s *Settings) Normalize() {
 	if s.HealthIntervalSec < 10 || s.HealthIntervalSec > 3600 {
 		s.HealthIntervalSec = 60
 	}
-	// Custom rule sets: valid http(s) URL, known action, unique name.
+	// Custom rule sets: valid http(s) URL, known action, unique
+	// name and unique tag. A tag collision (or a name differing
+	// only by case) would make two sets share one sing-box tag
+	// and one local file, so the later entry is dropped here;
+	// SaveCustomRuleSet rejects it explicitly at save time.
 	{
 		seen := map[string]bool{}
+		seenTag := map[string]bool{}
 		out := s.CustomRuleSets[:0]
 		for _, r := range s.CustomRuleSets {
 			r.Name = strings.TrimSpace(r.Name)
 			r.URL = strings.TrimSpace(r.URL)
 			r.Action = strings.ToLower(strings.TrimSpace(r.Action))
-			if r.Name == "" || seen[r.Name] || !validHTTPURL(r.URL) {
+			tag := CustomRuleSetTag(r.Name)
+			if r.Name == "" || seen[strings.ToLower(r.Name)] || seenTag[tag] || !validHTTPURL(r.URL) {
 				continue
 			}
+			seenTag[tag] = true
 			if r.Action != "direct" && r.Action != "reject" {
 				r.Action = "proxy"
 			}
-			seen[r.Name] = true
+			seen[strings.ToLower(r.Name)] = true
 			out = append(out, r)
 		}
 		s.CustomRuleSets = out
@@ -419,6 +493,13 @@ func (s *Settings) Normalize() {
 			continue
 		}
 		if r.Value == "" {
+			continue
+		}
+		// A value the kernel would reject (bad CIDR/domain/port
+		// from an old settings file) is dropped here so it
+		// cannot drag the whole connection down; saving a new
+		// one is rejected explicitly by ValidateCustomRules.
+		if rulevalidate.ValidateValue(r.Type, r.Value) != nil {
 			continue
 		}
 		if r.Outbound != "direct" && r.Outbound != "reject" {

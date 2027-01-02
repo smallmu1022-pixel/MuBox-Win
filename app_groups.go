@@ -257,7 +257,7 @@ func (a *App) fetchSubscription(rawURL string, preferred diag.SubscriptionRoute)
 		}
 	}
 	// Recognised airport name only: ProfileName's host fallback is
-	// cleared here so AddSubscription can prefer an existing group
+	// cleared here so saving can prefer an existing group
 	// name over the bare domain (user name > recognised > existing
 	// > host).
 	recognised := group.ProfileName(header, rawURL)
@@ -542,21 +542,6 @@ func (a *App) CancelImportPreview(token string) {
 	}
 }
 
-// AddSubscription creates a subscription group (or updates the group
-// with the same URL) and imports its nodes into that group only.
-// Legacy direct-save entry: a new group defaults DNS 预解析 on, an
-// existing group keeps its saved choice.
-func (a *App) AddSubscription(name, rawURL string) ImportSummary {
-	rawURL = strings.TrimSpace(rawURL)
-	fetched, err := a.fetchSubscription(rawURL, a.rememberedRoute(rawURL))
-	if err != nil {
-		return ImportSummary{Errors: []string{err.Error()}}
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.saveSubscriptionLocked(name, rawURL, fetched, nil)
-}
-
 // saveSubscriptionLocked persists a fetched subscription. A non-nil
 // opts is the explicit pre-save options-dialog choice and is
 // stored on the group; nil preserves the existing/default state.
@@ -694,7 +679,36 @@ func (a *App) saveSubscriptionToLocked(name, rawURL string, fetched *fetchedSub,
 //	subscription update failed group=<name> err=<category>: <route failures>
 //
 // The subscription URL and its query token are never logged.
+// tryBeginSubUpdate claims the per-group single-flight gate;
+// false means an update for this group is already in flight.
+func (a *App) tryBeginSubUpdate(id string) bool {
+	a.subUpdateMu.Lock()
+	defer a.subUpdateMu.Unlock()
+	if a.subUpdating == nil {
+		a.subUpdating = map[string]bool{}
+	}
+	if a.subUpdating[id] {
+		return false
+	}
+	a.subUpdating[id] = true
+	return true
+}
+
+func (a *App) endSubUpdate(id string) {
+	a.subUpdateMu.Lock()
+	defer a.subUpdateMu.Unlock()
+	delete(a.subUpdating, id)
+}
+
 func (a *App) UpdateSubscription(id string) ImportSummary {
+	// Per-group single-flight: a manual update, UpdateAll and
+	// the background auto-update racing the same group would
+	// fetch twice and the staler writeback could win.
+	if !a.tryBeginSubUpdate(id) {
+		line := "该订阅正在更新中，请稍候再试"
+		return ImportSummary{Errors: []string{line}, Details: []string{line}}
+	}
+	defer a.endSubUpdate(id)
 	a.mu.Lock()
 	g, ok := a.groupByIDLocked(id)
 	var oldNodes []*node.Node
@@ -720,6 +734,16 @@ func (a *App) UpdateSubscription(id string) ImportSummary {
 	defer a.mu.Unlock()
 	for i := range a.groups {
 		if a.groups[i].ID == id {
+			// The URL may have been edited while the fetch was
+			// in flight; writing nodes fetched from the old URL
+			// into the edited group would silently mix panels.
+			if a.groups[i].URL != g.URL {
+				a.appendLogLine(fmt.Sprintf(
+					"subscription update discarded group=%s reason=url_changed_during_fetch",
+					a.groups[i].Name))
+				line := "订阅「" + a.groups[i].Name + "」地址已在更新期间变更，已放弃本次拉取结果，请重新更新"
+				return ImportSummary{Errors: []string{line}, Details: []string{line}}
+			}
 			changed := node.FingerprintSetChanged(oldNodes, fetched.nodes)
 			msg := a.replaceGroupNodesLocked(&a.groups[i], fetched)
 			a.groups[i].LastRoute = string(fetched.route)
@@ -1154,28 +1178,6 @@ func (a *App) testDelays(groupID string) []delay.Result {
 	nodes = snapshotNodes(nodes)
 	a.mu.Unlock()
 	return a.runDelayTest(nodes)
-}
-
-// TestNodeDelay measures one node's delay (TCP ping or core).
-func (a *App) TestNodeDelay(id string) delay.Result {
-	a.mu.Lock()
-	idx := a.indexByIDLocked(id)
-	if idx < 0 {
-		a.mu.Unlock()
-		return delay.Result{ID: id, DelayMs: -1, Error: "节点不存在"}
-	}
-	n := snapshotNodes([]*node.Node{a.nodes[idx]})[0]
-	disabled := a.nodeDisabledLocked(a.nodes[idx])
-	a.mu.Unlock()
-	if disabled {
-		return delay.Result{ID: id, Name: n.Name, DelayMs: -1,
-			Error: "所属分组已禁用"}
-	}
-	results := a.runDelayTest([]*node.Node{n})
-	if len(results) == 0 {
-		return delay.Result{ID: id, Name: n.Name, DelayMs: -1, Error: "测速失败"}
-	}
-	return results[0]
 }
 
 // CancelDelayTest aborts a running delay test.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -168,6 +169,13 @@ type App struct {
 	// ruleSetAutoLastAttempt backs off failed automatic
 	// rule-set updates (in-memory; a restart retries once).
 	ruleSetAutoLastAttempt map[string]time.Time
+	// subUpdating is the per-group subscription-update
+	// single-flight gate: manual update, UpdateAll and the
+	// background auto-update must never fetch/write the same
+	// group concurrently (the later writeback would clobber
+	// the earlier one with stale data). Guarded by subUpdateMu.
+	subUpdateMu sync.Mutex
+	subUpdating map[string]bool
 }
 
 func NewApp() *App {
@@ -519,12 +527,6 @@ func (a *App) importTextToGroup(text, source, groupID string) ImportSummary {
 	}
 }
 
-// FetchSubscription is the legacy entry: adds/updates a subscription
-// group named after the host. See AddSubscription.
-func (a *App) FetchSubscription(rawURL string) ImportSummary {
-	return a.AddSubscription("", rawURL)
-}
-
 // ListNodes returns credential-free node summaries (with source group).
 func (a *App) ListNodes() []node.Summary {
 	a.mu.Lock()
@@ -606,6 +608,15 @@ func (a *App) GetSettings() settings.Settings {
 // core restart (mode/chain/process/rules/QUIC) are saved as pending and
 // the message says so — they do not pretend to apply live.
 func (a *App) SaveSettings(s settings.Settings) Status {
+	// Custom-rule values are validated before anything is
+	// saved: a bad port/CIDR/domain is reported now, naming
+	// the rule, instead of failing inside the kernel at the
+	// next connect. Nothing is persisted on rejection.
+	if err := settings.ValidateCustomRules(s.CustomRules); err != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.statusLocked("设置未保存：" + err.Error())
+	}
 	s.Normalize()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1083,11 +1094,11 @@ func (a *App) Disconnect() Status {
 
 func (a *App) disconnectLocked() Status {
 	a.stopTrafficPoll()
-	if a.settings.TakeoverMode == "system" {
-		_ = winreg.ClearSystemProxy()
-	} else {
-		_ = winreg.ClearSystemProxyIfOurs(a.settings.ProxyPort)
-	}
+	// Every mode disconnects through ClearSystemProxyIfOurs:
+	// system-proxy mode restores the user's snapshotted
+	// originals, other modes clear only our own leftover, and
+	// a proxy another app set meanwhile is never touched.
+	_ = winreg.ClearSystemProxyIfOurs(a.settings.ProxyPort)
 	if a.settings.TakeoverMode == "tun" {
 		winreg.FlushDNSCache()
 	}
@@ -1311,6 +1322,13 @@ func (a *App) ExitIP() string {
 func (a *App) ExportBackup() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.exportBackupLocked()
+}
+
+// exportBackupLocked renders the current nodes/groups as backup
+// JSON; caller holds a.mu. Shared by ExportBackup and the
+// pre-restore snapshot.
+func (a *App) exportBackupLocked() string {
 	var manual []string
 	var groups, manualGroups []backup.GroupBackup
 	for _, g := range a.groups {
@@ -1351,6 +1369,15 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	defer a.mu.Unlock()
 	if a.engine.Running() {
 		return ImportSummary{Errors: []string{"已连接时不能恢复备份，请先断开"}}
+	}
+	// Snapshot the current nodes/groups before replacing them:
+	// restoring the wrong file must be undoable. Snapshots live
+	// in backup-snapshots/, pruned after 7 days and capped at
+	// the newest 10. If the snapshot cannot be written the
+	// restore aborts untouched.
+	snapshotName, err := a.writePreRestoreSnapshotLocked(time.Now())
+	if err != nil {
+		return ImportSummary{Errors: []string{"恢复前快照失败，已取消恢复（当前数据未动）: " + err.Error()}}
 	}
 	a.groups = []group.Group{group.ManualGroup()}
 	a.nodes = nil
@@ -1414,7 +1441,7 @@ func (a *App) ImportBackup(text string) ImportSummary {
 	return ImportSummary{
 		Added: len(a.nodes), Skipped: res.Skipped,
 		Errors: res.Errors, Total: len(a.nodes),
-		Message: "备份已恢复（节点与全部分组；设置与链式勾选不在备份内）",
+		Message: "备份已恢复（节点与全部分组；设置与链式勾选不在备份内；恢复前快照 " + snapshotName + " 保留 7 天）",
 	}
 }
 
@@ -1426,6 +1453,79 @@ func (a *App) ImportBackup(text string) ImportSummary {
 // core.log at info level grows unbounded between clears, and
 // reading it entire before truncating to 96 KB hung the log page
 // exactly when the log was needed most.
+
+// preRestoreSnapshotMaxAge / MaxCount bound pre-restore
+// snapshots: older than 7 days pruned, at most the newest 10 kept.
+const (
+	preRestoreSnapshotMaxAge   = 7 * 24 * time.Hour
+	preRestoreSnapshotMaxCount = 10
+)
+
+// writePreRestoreSnapshotLocked writes the current backup JSON
+// to backup-snapshots/pre-restore-<timestamp>.json (0600) and
+// prunes old snapshots. Returns the file name.
+func (a *App) writePreRestoreSnapshotLocked(now time.Time) (string, error) {
+	dir, err := configFilePath("backup-snapshots")
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name := "pre-restore-" + now.Format("20060102-150405") + ".json"
+	path := filepath.Join(dir, name)
+	// Same-second restores must not overwrite the earlier snapshot.
+	for i := 2; ; i++ {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			break
+		}
+		name = fmt.Sprintf("pre-restore-%s-%d.json", now.Format("20060102-150405"), i)
+		path = filepath.Join(dir, name)
+	}
+	if err := os.WriteFile(path, []byte(a.exportBackupLocked()), 0o600); err != nil {
+		return "", err
+	}
+	prunePreRestoreSnapshots(dir, now, preRestoreSnapshotMaxAge, preRestoreSnapshotMaxCount)
+	return name, nil
+}
+
+// prunePreRestoreSnapshots removes pre-restore-*.json files in
+// dir whose mtime is older than maxAge, then keeps only the
+// newest maxCount of the rest. Other files are never touched;
+// errors are best-effort.
+func prunePreRestoreSnapshots(dir string, now time.Time, maxAge time.Duration, maxCount int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type snap struct {
+		name string
+		mod  time.Time
+	}
+	var snaps []snap
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "pre-restore-") ||
+			!strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+			continue
+		}
+		snaps = append(snaps, snap{e.Name(), info.ModTime()})
+	}
+	sort.Slice(snaps, func(i, j int) bool { return snaps[i].mod.After(snaps[j].mod) })
+	if maxCount >= 0 && len(snaps) > maxCount {
+		for _, sn := range snaps[maxCount:] {
+			_ = os.Remove(filepath.Join(dir, sn.name))
+		}
+	}
+}
+
 func (a *App) GetRunningLog() string {
 	a.mu.Lock()
 	enabled := a.settings.RunningLog
@@ -2154,20 +2254,6 @@ type windowState struct {
 	Height int `json:"height"`
 	X      int `json:"x"`
 	Y      int `json:"y"`
-}
-
-// SaveWindowState records only the window position for the next launch.
-// The window size is fixed at 880x660 (Liu); any size the
-// frontend reports is ignored so an old window.json cannot resize it.
-func (a *App) SaveWindowState(width, height, x, y int) {
-	width, height = 880, 660
-	path, err := configFilePath("window.json")
-	if err != nil {
-		return
-	}
-	if data, err := json.Marshal(windowState{width, height, x, y}); err == nil {
-		writeFile600(path, data)
-	}
 }
 
 func (a *App) restoreWindowState(ctx context.Context) {
