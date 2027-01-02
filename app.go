@@ -181,6 +181,13 @@ type App struct {
 	// activeTunMTU is the MTU the running config was built
 	// with (manual档位 or auto-probed), for the connect log.
 	activeTunMTU int
+	// Disconnect watchdog (app_watchdog.go): consecutive failed
+	// probes of the running core, and the mixed port the running
+	// config actually listens on (settings.ProxyPort may already
+	// hold a pending new value awaiting reconnect).
+	watchdogFails           int
+	activeProxyPort         int
+	coreLogRotateFailLogged bool
 }
 
 func NewApp() *App {
@@ -209,6 +216,7 @@ func (a *App) startup(ctx context.Context) {
 	go a.autoUpdateLoop()
 	go a.ruleSetAutoUpdateLoop()
 	go a.healthLoop()
+	go a.watchdogLoop()
 	go a.midnightTrafficLoop()
 	// Autostart sync shells out to schtasks even when off (query +
 	// delete): never block first paint on it (Liu: 启动慢).
@@ -871,10 +879,12 @@ func (a *App) buildConfigLockedOpts(noPin bool) ([]byte, []string, []string, err
 	if p, perr := configFilePath("core.log"); perr == nil {
 		logOutputPath = p
 		_ = os.MkdirAll(filepath.Dir(p), 0o700)
-		// Kernel log is append-only; cap it before the core
-		// starts so it cannot grow to hundreds of MB and make
-		// the log page unreadable.
-		capLogFile(p, 8<<20, 1<<20)
+		// Kernel log is append-only; rotate it before the core
+		// opens it (rename to core.log.1 over the cap, one
+		// generation kept) so it cannot grow to hundreds of MB
+		// and make the log page unreadable. The watchdog tick
+		// keeps capping it while the core runs (app_watchdog.go).
+		rotateCoreLog(p)
 	}
 	mixedListen := "127.0.0.1"
 	if a.settings.AllowLAN {
@@ -1049,6 +1059,8 @@ func (a *App) startLocked(cfg []byte, frontNames, pinnedHosts []string, pinFallb
 	}
 	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = a.settings.Mode
+	a.activeProxyPort = a.settings.ProxyPort
+	a.watchdogFails = 0
 	a.activeChain = frontNames
 	a.connectedAt = time.Now().Unix()
 	a.exitIP = "" // frontend auto-fetches the new exit IP after connect
@@ -1138,6 +1150,8 @@ func (a *App) disconnectLocked() Status {
 	a.frontNameCache, a.frontNameAt = "", time.Time{}
 	a.activeMode = ""
 	a.activeChain = nil
+	a.activeProxyPort = 0
+	a.watchdogFails = 0
 	a.speedUp, a.speedDown, a.lastPoll = 0, 0, time.Time{}
 	a.connectedAt = 0
 	a.exitIP = ""
@@ -1568,6 +1582,16 @@ func (a *App) GetRunningLog() string {
 	// Kernel logs (core.log) carry the actual dial/handshake
 	// errors; without them a dead chain showed only "connected"
 	// in the app log.
+	// Rotated generation first (older), then the live file, so a
+	// rotation just before this start does not hide the errors
+	// that led to it.
+	if corePath, cerr := configFilePath("core.log.1"); cerr == nil {
+		if tail := readLogTail(corePath, 32<<10); tail != "" {
+			hasContent = true
+			b.WriteString("\n--- 内核日志 core.log.1（轮转） ---\n")
+			b.WriteString(tail)
+		}
+	}
 	if corePath, cerr := configFilePath("core.log"); cerr == nil {
 		if tail := readLogTail(corePath, 64<<10); tail != "" {
 			hasContent = true

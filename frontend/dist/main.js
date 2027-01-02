@@ -207,6 +207,9 @@ const I18N = {
     updateUnsupported: "此构建不支持检查更新。", updateDownload: "下载安装包", updateLater: "稍后", updateTitle: "发现新版本",
     opFailed: "操作失败：{err}",
     noticeTitle: "提示", errorTitle: "操作失败", connectFailedTitle: "连接失败",
+    watchdogTitle: "连接已断开",
+    watchdogBody1: "内核连续 3 次探活失败（每 3 秒一次，约 {sec} 秒窗口），已自动恢复系统代理并断开连接。",
+    watchdogBody2: "这不是 kill switch：窗口内流量可能已失败或直连。恢复系统代理后流量走直连，请重新连接后再使用。",
     addedFiltered: "新增 {added} 个，过滤 {skipped} 个，共 {total} 个。",
     errorsPrefix: "错误：{errors}", cannotEmpty: "不能为空，已恢复原值。",
     confirmUpdateAll: "更新全部订阅？", updatingAllSubs: "正在更新全部订阅…",
@@ -395,6 +398,9 @@ const I18N = {
     updateUnsupported: "This build does not support checking for updates.", updateDownload: "Download installer", updateLater: "Later", updateTitle: "New version available",
     opFailed: "Operation failed: {err}",
     noticeTitle: "Notice", errorTitle: "Operation Failed", connectFailedTitle: "Connection Failed",
+    watchdogTitle: "Connection Lost",
+    watchdogBody1: "The core failed 3 liveness probes in a row (one every 3s, about a {sec}s window). The system proxy has been restored and the connection closed.",
+    watchdogBody2: "This is not a kill switch: traffic in that window may have failed or gone direct. Traffic now goes direct; reconnect before use.",
     addedFiltered: "Added {added}, filtered {skipped}, {total} total.",
     errorsPrefix: "Errors: {errors}", cannotEmpty: "Cannot be empty; restored the previous value.",
     confirmUpdateAll: "Update all subscriptions?", updatingAllSubs: "Updating all subscriptions…",
@@ -2201,6 +2207,17 @@ try {
     // Scheduler updated rule sets in the background: reload the
     // 上次更新 times instead of showing the startup snapshot.
     window.runtime.EventsOn("ruleset-updated", () => { loadRuleSets(false).catch(() => null); });
+    // Disconnect watchdog: core died/wedged, backend already
+    // restored the system proxy. Show the disconnected status and
+    // pop the dialog (backend brings the window forward first);
+    // wording states the ~9s window and that it is not a kill
+    // switch, never implying traffic was blocked.
+    window.runtime.EventsOn("connection-watchdog", (ev) => {
+      if (ev && ev.status) renderStatus(ev.status);
+      const sec = ev && typeof ev.windowSeconds === "number" ? ev.windowSeconds : 9;
+      showMessageDialog(t("watchdogTitle"),
+        [t("watchdogBody1", { sec }), t("watchdogBody2")], { kind: "error" });
+    });
     window.runtime.EventsOn("window-visibility", (hidden) => {
       trayHidden = !!hidden;
       if (trayHidden) releaseVirtualDom();

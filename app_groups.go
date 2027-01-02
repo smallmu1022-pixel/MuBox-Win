@@ -1651,6 +1651,9 @@ func (a *App) ClearRunningLog() string {
 	if corePath, cerr := configFilePath("core.log"); cerr == nil {
 		_ = os.WriteFile(corePath, nil, 0o600)
 	}
+	if corePath, cerr := configFilePath("core.log.1"); cerr == nil {
+		_ = os.Remove(corePath)
+	}
 	return "运行日志已清空"
 }
 
